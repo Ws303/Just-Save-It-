@@ -68,52 +68,43 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
 
   if (viewMode === "forgot") {
     return `
-      <div class="figma-auth-subpage">
+      <div class="figma-auth-subpage" data-node-id="383:11560">
         <div class="figma-auth-topbar clean">
           <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="email">
             ${icons.back(18)}
-            <span>กลับ</span>
+            <span>กลับเข้าสู่ระบบ</span>
           </button>
         </div>
 
-        <div class="figma-auth-subhead">
-          ${renderSharelyCherryWordmark({ size: "sm" })}
+        <div class="figma-auth-subhead left">
+          ${desktop ? "" : renderSharelyCherryWordmark({ size: "sm" })}
           <h1 class="figma-auth-title">ลืมรหัสผ่าน?</h1>
-          <p class="figma-auth-sub">กรอกอีเมลที่ใช้สมัคร ระบบจะส่งลิงก์ตั้งรหัสผ่านใหม่ให้คุณ</p>
+          <p class="figma-auth-sub">กรอกอีเมลที่ใช้สมัคร เราจะส่งลิงก์สำหรับตั้งรหัสผ่านใหม่</p>
         </div>
 
         ${renderAuthBanner(state)}
 
         <div class="figma-field">
-          <label class="figma-label" for="forgotEmailInput">อีเมล</label>
           <input
             id="forgotEmailInput"
-            class="figma-input figma-input-soft"
+            class="figma-input"
             type="email"
             value="${escHtml(emailVal)}"
-            placeholder="name@email.com"
+            placeholder="name@example.com"
             data-bind-email-login="1"
           />
         </div>
 
         <button type="button" class="figma-primary-btn figma-red-pill" data-action="send-reset-link">
-          ส่งลิงก์รีเซ็ตรหัสผ่าน
+          ส่งลิงก์ตั้งรหัสผ่าน
         </button>
-
-        <p class="figma-forgot-hint">หากไม่พบอีเมล ลองตรวจสอบในโฟลเดอร์สแปม หรือ อีเมลขยะ</p>
-
-        <div class="figma-auth-footer">
-          <button type="button" class="figma-inline-link" data-action="set-auth-mode" data-mode="email">
-            กลับไปหน้าเข้าสู่ระบบ
-          </button>
-        </div>
       </div>
     `;
   }
 
   if (viewMode === "signup") {
     return `
-      <div class="figma-auth-subpage">
+      <div class="figma-auth-subpage" data-node-id="383:11574">
         <div class="figma-auth-topbar clean">
           <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="login">
             ${icons.back(18)}
@@ -121,10 +112,10 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
           </button>
         </div>
 
-        <div class="figma-auth-subhead">
-          ${renderSharelyCherryWordmark({ size: "sm", withCherry: true })}
+        <div class="figma-auth-subhead left">
+          ${desktop ? "" : renderSharelyCherryWordmark({ size: "sm", withCherry: true })}
           <h1 class="figma-auth-title">สมัครใช้งาน</h1>
-          <p class="figma-auth-sub">สร้างบัญชีเพื่อเริ่มบันทึกลิงก์และแชร์กับเพื่อน</p>
+          <p class="figma-auth-sub">สร้างบัญชีเพื่อเก็บและแชร์ลิงก์ของคุณ</p>
         </div>
 
         ${renderAuthBanner(state)}
@@ -133,10 +124,10 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
           <label class="figma-label" for="displayNameSignupInput">ชื่อเล่น</label>
           <input
             id="displayNameSignupInput"
-            class="figma-input figma-input-soft"
+            class="figma-input"
             type="text"
             value="${escHtml(nameVal)}"
-            placeholder="เช่น มิน, แพรว"
+            placeholder="ชื่อที่ต้องการแสดง"
             data-bind-displayname-signup="1"
           />
         </div>
@@ -145,34 +136,34 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
           <label class="figma-label" for="emailLoginInput">อีเมล</label>
           <input
             id="emailLoginInput"
-            class="figma-input figma-input-soft"
+            class="figma-input"
             type="email"
             value="${escHtml(emailVal)}"
-            placeholder="name@email.com"
+            placeholder="name@example.com"
             data-bind-email-login="1"
           />
         </div>
 
         <div class="figma-field">
           <label class="figma-label" for="passwordLoginInput">รหัสผ่าน</label>
-          <div class="figma-password-wrap figma-input-soft">
+          <div class="figma-password-wrap">
             <input
               id="passwordLoginInput"
               class="figma-input"
               type="${showPw ? "text" : "password"}"
               value="${escHtml(state.ui.authPassword || "")}"
-              placeholder="อย่างน้อย 8 ตัวอักษร"
+              placeholder="ตั้งรหัสผ่าน"
               data-bind-password-login="1"
             />
-            <button class="figma-pw-toggle" type="button" data-action="toggle-show-password">
-              ${showPw ? "ซ่อน" : "แสดง"}
+            <button class="figma-pw-toggle" type="button" data-action="toggle-show-password" aria-label="${showPw ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}">
+              ${showPw ? icons.eyeOff(18) : icons.eye(18)}
             </button>
           </div>
         </div>
 
         <div class="figma-field">
           <label class="figma-label" for="passwordConfirmInput">ยืนยันรหัสผ่าน</label>
-          <div class="figma-password-wrap figma-input-soft">
+          <div class="figma-password-wrap">
             <input
               id="passwordConfirmInput"
               class="figma-input"
@@ -200,7 +191,7 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
 
   if (viewMode === "email") {
     return `
-      <div class="figma-auth-subpage">
+      <div class="figma-auth-subpage" data-node-id="383:11530">
         <div class="figma-auth-topbar clean">
           <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="login">
             ${icons.back(18)}
@@ -208,10 +199,10 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
           </button>
         </div>
 
-        <div class="figma-auth-subhead">
-          ${renderSharelyCherryWordmark({ size: "sm" })}
+        <div class="figma-auth-subhead left">
+          ${desktop ? "" : renderSharelyCherryWordmark({ size: "sm" })}
           <h1 class="figma-auth-title">เข้าสู่ระบบด้วยอีเมล</h1>
-          <p class="figma-auth-sub">ยินดีต้อนรับกลับมา กรอกข้อมูลเพื่อเข้าสู่ระบบ</p>
+          <p class="figma-auth-sub">กรอกข้อมูลบัญชี Sherlink ของคุณ</p>
         </div>
 
         ${renderAuthBanner(state)}
@@ -220,10 +211,10 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
           <label class="figma-label" for="emailLoginInput">อีเมล</label>
           <input
             id="emailLoginInput"
-            class="figma-input figma-input-soft"
+            class="figma-input"
             type="email"
             value="${escHtml(emailVal)}"
-            placeholder="name@email.com"
+            placeholder="name@example.com"
             data-bind-email-login="1"
           />
         </div>
@@ -232,7 +223,7 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
           <div class="figma-label-row">
             <label class="figma-label" for="passwordLoginInput">รหัสผ่าน</label>
           </div>
-          <div class="figma-password-wrap figma-input-soft">
+          <div class="figma-password-wrap">
             <input
               id="passwordLoginInput"
               class="figma-input"
@@ -241,8 +232,8 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
               placeholder="กรอกรหัสผ่าน"
               data-bind-password-login="1"
             />
-            <button class="figma-pw-toggle" type="button" data-action="toggle-show-password">
-              ${showPw ? "ซ่อน" : "แสดง"}
+            <button class="figma-pw-toggle" type="button" data-action="toggle-show-password" aria-label="${showPw ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}">
+              ${showPw ? icons.eyeOff(18) : icons.eye(18)}
             </button>
           </div>
           <div style="display:flex;justify-content:flex-end;">
@@ -256,6 +247,8 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
           เข้าสู่ระบบ
         </button>
 
+        <div class="figma-auth-divider"></div>
+
         <div class="figma-auth-footer">
           <span>ยังไม่มีบัญชีใช่ไหม?</span>
           <button type="button" class="figma-inline-link" data-action="set-auth-mode" data-mode="signup">
@@ -268,12 +261,12 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
 
   // Landing mode (Figma 319:818 Mobile / 383:9076 Desktop right card)
   return `
-    <div class="figma-landing-card-body">
+    <div class="figma-landing-card-body" data-node-id="383:9076">
       ${
         desktop
           ? `<div class="figma-pc-card-header">
                <h1 class="figma-auth-title" style="font-size:28px;">เข้าสู่ระบบ</h1>
-               <p class="figma-auth-sub">เลือกวิธีเข้าสู่ระบบเพื่อใช้งานต่อ</p>
+               <p class="figma-auth-sub">เปิดคลังลิงก์ โฟลเดอร์ และรายการชื่นชอบของคุณ</p>
              </div>`
           : ""
       }
@@ -291,6 +284,8 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
           <span>ดำเนินการต่อด้วย Google</span>
         </button>
       </div>
+
+      <div class="figma-auth-divider"></div>
 
       <div class="figma-auth-footer landing">
         <span>ยังไม่มีบัญชีใช่ไหม?</span>
@@ -356,9 +351,43 @@ export function renderEmailLoginScreen(state) {
 export function renderCheckEmailScreen(state) {
   const isInvite = state.ui.authContext === "invite";
   const authMode = getAuthMode(state);
-  const targetEmail = state.ui.authEmail || state.data.user.email || "name@email.com";
+  const targetEmail = state.ui.authEmail || state.data.user.email || "name@example.com";
+  const verifyFailed = Boolean(state.ui.authVerifyFailed);
+
+  if (verifyFailed) {
+    return `
+      <div class="screen-scroll figma-auth-page clean-white" data-node-id="383:11637">
+        <div class="figma-auth-topbar clean">
+          <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="email">
+            ${icons.back(18)}
+            <span>กลับ</span>
+          </button>
+        </div>
+
+        <div class="figma-auth-body left-verify">
+          <div class="figma-verify-square-icon">${icons.alertCircle(20)}</div>
+          <h2 class="figma-auth-title">ยืนยันอีเมลไม่สำเร็จ</h2>
+          <p class="figma-auth-sub">
+            บัญชีของคุณยังไม่ได้ยืนยัน ลองเปิดลิงก์ล่าสุดจากอีเมล<br />
+            หรือตรวจดูในโฟลเดอร์สแปม
+          </p>
+
+          <div class="figma-verify-email-pill">${escHtml(targetEmail)}</div>
+
+          <button type="button" class="figma-primary-btn figma-red-pill" data-submit-email-login="1">
+            ส่งลิงก์ยืนยันอีกครั้ง
+          </button>
+
+          <button type="button" class="figma-text-link center" data-action="clear-verify-failed">
+            กลับไปตรวจสอบอีเมล
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
   return `
-    <div class="screen-scroll figma-auth-page clean-white" data-node-id="319:2988">
+    <div class="screen-scroll figma-auth-page clean-white" data-node-id="383:11615">
       <div class="figma-auth-topbar clean">
         <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="email">
           ${icons.back(18)}
@@ -366,32 +395,30 @@ export function renderCheckEmailScreen(state) {
         </button>
       </div>
 
-      <div class="figma-auth-body center-verify">
-        <div class="figma-verify-check-circle">${icons.check(28)}</div>
+      <div class="figma-auth-body left-verify">
+        <div class="figma-verify-square-icon">${icons.mail(20)}</div>
         <h2 class="figma-auth-title">ตรวจสอบอีเมลของคุณ</h2>
-        <p class="figma-auth-sub" style="text-align:center;">
-          เราได้ส่งลิงก์ยืนยันและลิงก์เข้าสู่ระบบไปที่<br />
-          <span class="figma-verify-email-badge">${escHtml(targetEmail)}</span>
+        <p class="figma-auth-sub">
+          เราได้ส่งลิงก์ยืนยันไปยังอีเมลของคุณแล้ว<br />
+          กรุณาเปิดอีเมลและกดลิงก์เพื่อยืนยันบัญชี
         </p>
+
+        <div class="figma-verify-email-pill">${escHtml(targetEmail)}</div>
 
         ${
           authMode === "supabase"
             ? `<button type="button" class="figma-primary-btn figma-red-pill" data-check-supabase-session="1">
-                ยืนยันแล้ว เข้าใช้งานเลย
+                ฉันยืนยันอีเมลแล้ว
               </button>`
             : `<button type="button" class="figma-primary-btn figma-red-pill" data-simulate-magic-link="${isInvite ? "invite" : "app"}">
-                ยืนยันแล้ว เข้าใช้งานเลย
+                ฉันยืนยันอีเมลแล้ว
               </button>`
         }
 
-        <div class="figma-auth-footer" style="margin-top:8px;">
-          <span>ไม่ได้รับอีเมลใช่ไหม?</span>
+        <div class="figma-auth-footer" style="margin-top:4px;">
+          <span>ยังไม่ได้รับอีเมล?</span>
           <button type="button" class="figma-inline-link" data-submit-email-login="1">ส่งอีกครั้ง</button>
         </div>
-
-        <button type="button" class="figma-text-link center" data-action="set-auth-mode" data-mode="email">
-          กลับไปหน้าเข้าสู่ระบบ
-        </button>
       </div>
     </div>
   `;
