@@ -2,6 +2,13 @@ import Combine
 import SwiftUI
 import UIKit
 
+enum ShareLoginStep {
+    case login
+    case forgotPassword
+    case forgotPasswordSent
+    case loginSuccess
+}
+
 @MainActor
 final class ShareSheetViewModel: ObservableObject {
     @Published var session: ShareAuthSession?
@@ -31,20 +38,32 @@ final class ShareSheetViewModel: ObservableObject {
     @Published var didSaveSuccess: Bool = false
     @Published var errorMessage: String? = nil
 
-    // Login state (one-time inside Share Sheet)
+    // Login state (shared with main Sherlink app via shared Keychain)
+    @Published var loginStep: ShareLoginStep = .login
     @Published var loginEmail: String = ""
     @Published var loginPassword: String = ""
+    @Published var loginPasswordVisible: Bool = false
+    @Published var forgotEmail: String = ""
     @Published var apiBaseInput: String = ShareKeychainStore.defaultApiBaseUrl
     @Published var showServerConfig: Bool = false
     @Published var isLoggingIn: Bool = false
+    @Published var isLoggingInWithGoogle: Bool = false
+    @Published var isSendingReset: Bool = false
+    @Published var loginErrorTitle: String? = nil
+    @Published var loginEmailError: Bool = false
+    @Published var loginPasswordError: Bool = false
+    @Published var loginForgotError: Bool = false
+
+    var presentationAnchorProvider: (() -> UIWindow?)?
 
     private var didUserEditTitle: Bool = false
 
     init() {
-        self.session = ShareKeychainStore.loadSession()
-        self.folders = ShareKeychainStore.loadCachedFolders()
-        self.userTags = ShareKeychainStore.loadCachedTags()
-        if let s = self.session {
+        let loaded = ShareKeychainStore.loadSession()
+        self.session = loaded
+        self.folders = ShareKeychainStore.loadCachedFolders(forUserId: loaded?.userId)
+        self.userTags = ShareKeychainStore.loadCachedTags(forUserId: loaded?.userId)
+        if let s = loaded {
             self.apiBaseInput = s.apiBaseUrl
         }
     }
@@ -115,22 +134,26 @@ final class ShareSheetViewModel: ObservableObject {
     }
 
     func loadInitialData() async {
-        guard session != nil, !sharedUrl.isEmpty else { return }
+        guard session != nil else { return }
         errorMessage = nil
-        isLoadingPreview = true
+        isLoadingPreview = !sharedUrl.isEmpty
 
         async let foldersTask: [ShareFolder]? = try? await ShareApiClient.shared.fetchFolders()
         async let tagsTask: [ShareTag]? = try? await ShareApiClient.shared.fetchTags()
-        async let previewTask: SharePreviewResponse? = try? await ShareApiClient.shared.fetchPreview(url: sharedUrl)
-
-        let (fetchedFolders, fetchedTags, fetchedPreview) = await (foldersTask, tagsTask, previewTask)
-
-        if let fetchedFolders {
-            self.folders = fetchedFolders
+        let fetchedPreview: SharePreviewResponse?
+        if !sharedUrl.isEmpty {
+            async let previewTask: SharePreviewResponse? = try? await ShareApiClient.shared.fetchPreview(url: sharedUrl)
+            let (fetchedFolders, fetchedTags, previewRes) = await (foldersTask, tagsTask, previewTask)
+            if let fetchedFolders { self.folders = fetchedFolders }
+            if let fetchedTags { self.userTags = fetchedTags }
+            fetchedPreview = previewRes
+        } else {
+            let (fetchedFolders, fetchedTags) = await (foldersTask, tagsTask)
+            if let fetchedFolders { self.folders = fetchedFolders }
+            if let fetchedTags { self.userTags = fetchedTags }
+            fetchedPreview = nil
         }
-        if let fetchedTags {
-            self.userTags = fetchedTags
-        }
+
         if let fetchedPreview {
             self.previewData = fetchedPreview
             if !didUserEditTitle && titleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -150,13 +173,22 @@ final class ShareSheetViewModel: ObservableObject {
     }
 
     func signIn() async {
+        guard !isLoggingIn && !isLoggingInWithGoogle else { return }
         let email = loginEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !email.isEmpty, !loginPassword.isEmpty else {
-            errorMessage = "กรุณากรอกอีเมลและรหัสผ่าน"
+        let missingEmail = email.isEmpty
+        let missingPassword = loginPassword.isEmpty
+        guard !missingEmail && !missingPassword else {
+            loginEmailError = missingEmail
+            loginPasswordError = missingPassword
+            loginErrorTitle = "ข้อมูลเข้าสู่ระบบไม่ครบถ้วน"
+            errorMessage = "กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน\nก่อนดำเนินการต่อ"
             return
         }
-        isLoggingIn = true
+        loginEmailError = false
+        loginPasswordError = false
+        loginErrorTitle = nil
         errorMessage = nil
+        isLoggingIn = true
         do {
             let newSession = try await ShareApiClient.shared.login(
                 email: email,
@@ -165,11 +197,107 @@ final class ShareSheetViewModel: ObservableObject {
             )
             self.session = newSession
             self.loginPassword = ""
-            await loadInitialData()
+            await completeAuthAndSaveIfNeeded()
         } catch {
+            self.loginEmailError = true
+            self.loginPasswordError = true
+            self.loginErrorTitle = "เข้าสู่ระบบไม่สำเร็จ"
             self.errorMessage = error.localizedDescription
         }
         isLoggingIn = false
+    }
+
+    func signInWithGoogle() async {
+        guard !isLoggingIn && !isLoggingInWithGoogle else { return }
+        loginEmailError = false
+        loginPasswordError = false
+        loginErrorTitle = nil
+        errorMessage = nil
+        isLoggingInWithGoogle = true
+        let anchorProvider = presentationAnchorProvider ?? { nil }
+        do {
+            let newSession = try await ShareApiClient.shared.loginWithGoogle(
+                apiBaseUrl: apiBaseInput,
+                anchorProvider: anchorProvider
+            )
+            self.session = newSession
+            self.loginPassword = ""
+            await completeAuthAndSaveIfNeeded()
+        } catch ShareApiError.oauthCancelled {
+            // User dismissed Google sign-in sheet; stay on login sheet cleanly
+        } catch {
+            self.loginErrorTitle = "เข้าสู่ระบบด้วย Google ไม่สำเร็จ"
+            self.errorMessage = error.localizedDescription
+        }
+        isLoggingInWithGoogle = false
+    }
+
+    private func completeAuthAndSaveIfNeeded() async {
+        let targetUrl = ShareUrlExtractor.cleanTrailingPunctuation(sharedUrl)
+        guard !targetUrl.isEmpty else {
+            await loadInitialData()
+            return
+        }
+
+        let fetchedPreview = try? await ShareApiClient.shared.fetchPreview(url: targetUrl)
+        if let fetchedPreview {
+            self.previewData = fetchedPreview
+            if !didUserEditTitle && titleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let candidate = ShareUrlExtractor.scrubGenericTitle(fetchedPreview.title ?? "")
+                if !candidate.isEmpty {
+                    self.titleText = candidate
+                }
+            }
+        }
+
+        let cleanTitle = titleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = ShareItemCreatePayload(
+            url: targetUrl,
+            title: cleanTitle.isEmpty ? nil : cleanTitle,
+            note: nil,
+            folder_id: nil,
+            tags: nil,
+            status: "inbox",
+            platform: fetchedPreview?.platform,
+            content_type: fetchedPreview?.content_type,
+            image_url: fetchedPreview?.image_url,
+            thumbnail_url: fetchedPreview?.image_url,
+            media_items: fetchedPreview?.media_items,
+            embed_url: fetchedPreview?.embed_url,
+            embed_type: fetchedPreview?.embed_type,
+            reminder: nil
+        )
+        do {
+            _ = try await ShareApiClient.shared.saveItem(payload)
+            self.loginStep = .loginSuccess
+        } catch {
+            self.loginErrorTitle = "บันทึกลิงก์ไม่สำเร็จ"
+            self.errorMessage = error.localizedDescription
+        }
+    }
+
+    func requestPasswordReset() async {
+        guard !isSendingReset else { return }
+        let targetEmail = forgotEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetEmail.isEmpty else {
+            loginForgotError = true
+            loginErrorTitle = "กรุณากรอกอีเมล"
+            errorMessage = "กรอกอีเมลที่ใช้ลงทะเบียนเพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่"
+            return
+        }
+        loginForgotError = false
+        loginErrorTitle = nil
+        errorMessage = nil
+        isSendingReset = true
+        do {
+            try await ShareApiClient.shared.sendPasswordResetEmail(email: targetEmail)
+            loginStep = .forgotPasswordSent
+        } catch {
+            loginForgotError = true
+            loginErrorTitle = "ส่งลิงก์ตั้งรหัสผ่านไม่สำเร็จ"
+            errorMessage = error.localizedDescription
+        }
+        isSendingReset = false
     }
 
     func signOut() {
@@ -282,10 +410,12 @@ struct ShareSheetView: View {
                 }
 
             VStack(spacing: 0) {
-                if vm.didSaveSuccess {
+                if vm.loginStep == .loginSuccess {
+                    loginSuccessSheetView
+                } else if vm.didSaveSuccess {
                     successBannerView
                 } else if vm.session == nil {
-                    loginSheetView
+                    loginFlowSheetView
                 } else {
                     externalShareSheetView
                 }
@@ -562,9 +692,10 @@ struct ShareSheetView: View {
             .disabled(vm.isSaving || vm.sharedUrl.isEmpty)
 
             // Account footer
-            if let email = vm.session?.email {
+            if let currentSession = vm.session {
+                let accountLabel = currentSession.email.isEmpty ? currentSession.userId : currentSession.email
                 HStack {
-                    Text("บัญชี: \(email)")
+                    Text("บัญชี: \(accountLabel)")
                         .font(.system(size: 11))
                         .foregroundColor(SherlinkTheme.inkSubtle)
                         .lineLimit(1)
@@ -613,9 +744,263 @@ struct ShareSheetView: View {
         .cornerRadius(10)
     }
 
-    // MARK: - One-Time Login Sheet (Free Apple ID compatible)
+    // MARK: - Shared Login Sheet (SS1-SS7, synced with Main App Keychain)
+
+    @ViewBuilder
+    private var loginFlowSheetView: some View {
+        switch vm.loginStep {
+        case .login:
+            loginSheetView
+        case .forgotPassword:
+            forgotPasswordSheetView
+        case .forgotPasswordSent:
+            forgotPasswordSentSheetView
+        case .loginSuccess:
+            loginSuccessSheetView
+        }
+    }
+
+    private var shareLoginPreviewCard: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                SherlinkTheme.bgThumb
+                if let thumbUrl = vm.resolvedThumbUrl {
+                    AsyncImage(url: thumbUrl) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().scaledToFill()
+                        default:
+                            Text(vm.platformInitial)
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(SherlinkTheme.inkSecondary)
+                        }
+                    }
+                } else {
+                    Text(vm.platformInitial)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(SherlinkTheme.inkSecondary)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vm.titleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? vm.displayDomain : vm.titleText)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(SherlinkTheme.inkStrong)
+                    .lineLimit(1)
+                Text("\(vm.displayDomain) · ลิงก์ที่แชร์")
+                    .font(.system(size: 12))
+                    .foregroundColor(SherlinkTheme.inkSubtle)
+                    .lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(10)
+        .background(Color(hex: 0xF5F5F7))
+        .cornerRadius(14)
+    }
+
+    @ViewBuilder
+    private var loginErrorBannerView: some View {
+        if let err = vm.errorMessage, !err.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                if let title = vm.loginErrorTitle, !title.isEmpty {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(SherlinkTheme.accentText)
+                }
+                Text(err)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(SherlinkTheme.inkSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(SherlinkTheme.soft)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(SherlinkTheme.softBorder, lineWidth: 1)
+            )
+            .cornerRadius(12)
+        }
+    }
 
     private var loginSheetView: some View {
+        let authBusy = vm.isLoggingIn || vm.isLoggingInWithGoogle
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Spacer()
+                Capsule()
+                    .fill(SherlinkTheme.borderCard)
+                    .frame(width: 38, height: 4)
+                Spacer()
+            }
+            .padding(.top, 10)
+
+            HStack {
+                Text("เข้าสู่ระบบ Sherlink")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(SherlinkTheme.inkStrong)
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(SherlinkTheme.inkSubtle)
+                        .frame(width: 34, height: 34)
+                }
+            }
+
+            Text("กรุณาเข้าสู่ระบบเพื่อบันทึกลิงก์ที่แชร์\nลงในบัญชีของคุณ")
+                .font(.system(size: 13))
+                .foregroundColor(SherlinkTheme.inkSecondary)
+
+            loginErrorBannerView
+
+            shareLoginPreviewCard
+
+            Button {
+                Task { await vm.signInWithGoogle() }
+            } label: {
+                HStack(spacing: 10) {
+                    if vm.isLoggingInWithGoogle {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: SherlinkTheme.inkStrong))
+                    } else {
+                        GoogleLogoMark(size: 18)
+                    }
+                    Text(vm.isLoggingInWithGoogle ? "กำลังเชื่อมต่อ Google..." : "ดำเนินการต่อด้วย Google")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(SherlinkTheme.inkStrong)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(Color.white)
+                .overlay(
+                    Capsule()
+                        .stroke(SherlinkTheme.borderCard, lineWidth: 1.2)
+                )
+                .opacity(authBusy && !vm.isLoggingInWithGoogle ? 0.6 : 1.0)
+            }
+            .disabled(authBusy)
+
+            HStack(spacing: 10) {
+                Rectangle()
+                    .fill(SherlinkTheme.borderCard)
+                    .frame(height: 1)
+                Text("หรือเข้าสู่ระบบด้วยอีเมล")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(SherlinkTheme.inkSubtle)
+                    .fixedSize()
+                Rectangle()
+                    .fill(SherlinkTheme.borderCard)
+                    .frame(height: 1)
+            }
+            .padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("อีเมล")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(SherlinkTheme.inkStrong)
+
+                TextField("name@example.com", text: $vm.loginEmail)
+                    .keyboardType(.emailAddress)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .font(.system(size: 15))
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .background(Color.white)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(
+                                vm.loginEmailError ? SherlinkTheme.accent : SherlinkTheme.borderCard,
+                                lineWidth: vm.loginEmailError ? 1.4 : 1
+                            )
+                    )
+                    .onChange(of: vm.loginEmail) { _ in
+                        if vm.loginEmailError { vm.loginEmailError = false }
+                    }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("รหัสผ่าน")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(SherlinkTheme.inkStrong)
+
+                HStack {
+                    if vm.loginPasswordVisible {
+                        TextField("กรอกรหัสผ่าน", text: $vm.loginPassword)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                    } else {
+                        SecureField("กรอกรหัสผ่าน", text: $vm.loginPassword)
+                    }
+                    Button {
+                        vm.loginPasswordVisible.toggle()
+                    } label: {
+                        Image(systemName: vm.loginPasswordVisible ? "eye.slash" : "eye")
+                            .font(.system(size: 16))
+                            .foregroundColor(SherlinkTheme.inkSubtle)
+                    }
+                }
+                .font(.system(size: 15))
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+                .background(Color.white)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(
+                            vm.loginPasswordError ? SherlinkTheme.accent : SherlinkTheme.borderCard,
+                            lineWidth: vm.loginPasswordError ? 1.4 : 1
+                        )
+                )
+                .onChange(of: vm.loginPassword) { _ in
+                    if vm.loginPasswordError { vm.loginPasswordError = false }
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button {
+                    vm.loginErrorTitle = nil
+                    vm.errorMessage = nil
+                    vm.loginForgotError = false
+                    vm.forgotEmail = vm.loginEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+                    vm.loginStep = .forgotPassword
+                } label: {
+                    Text("ลืมรหัสผ่าน")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(SherlinkTheme.inkSecondary)
+                }
+                .disabled(authBusy)
+            }
+
+            Button {
+                Task { await vm.signIn() }
+            } label: {
+                Text(vm.isLoggingIn ? "กำลังเข้าสู่ระบบและบันทึกลิงก์..." : "เข้าสู่ระบบและบันทึกลิงก์")
+                    .font(.system(size: 15.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(SherlinkTheme.accent)
+                    .opacity(authBusy ? 0.55 : 1.0)
+                    .clipShape(Capsule())
+            }
+            .disabled(authBusy)
+
+            Text("ระบบจะบันทึกลิงก์เมื่อเข้าสู่ระบบสำเร็จ")
+                .font(.system(size: 11.5))
+                .foregroundColor(SherlinkTheme.inkSubtle)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, 18)
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private var forgotPasswordSheetView: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Spacer()
@@ -627,8 +1012,8 @@ struct ShareSheetView: View {
             .padding(.top, 10)
 
             HStack {
-                Text("เชื่อมต่อ Sherlink Share Sheet")
-                    .font(.system(size: 18, weight: .bold))
+                Text("ตั้งรหัสผ่านใหม่")
+                    .font(.system(size: 20, weight: .bold))
                     .foregroundColor(SherlinkTheme.inkStrong)
                 Spacer()
                 Button(action: onClose) {
@@ -639,83 +1024,180 @@ struct ShareSheetView: View {
                 }
             }
 
-            Text("เข้าสู่ระบบครั้งเดียว เพื่อบันทึกลิงก์จาก IG / TikTok ได้ทันทีโดยไม่ต้องออกจากแอป")
+            Text("กรอกอีเมลที่ใช้ลงทะเบียน\nเพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่")
                 .font(.system(size: 13))
                 .foregroundColor(SherlinkTheme.inkSecondary)
 
-            TextField("อีเมล", text: $vm.loginEmail)
-                .keyboardType(.emailAddress)
-                .autocapitalization(.none)
-                .disableAutocorrection(true)
-                .font(.system(size: 15))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 11)
-                .background(SherlinkTheme.bgMuted)
-                .cornerRadius(10)
+            loginErrorBannerView
 
-            SecureField("รหัสผ่าน", text: $vm.loginPassword)
-                .font(.system(size: 15))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 11)
-                .background(SherlinkTheme.bgMuted)
-                .cornerRadius(10)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("อีเมล")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(SherlinkTheme.inkStrong)
 
-            Button {
-                vm.showServerConfig.toggle()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 11))
-                    Text(vm.showServerConfig ? "ซ่อนตั้งค่า Server" : "ตั้งค่า Server API (\(vm.apiBaseInput))")
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundColor(SherlinkTheme.inkSubtle)
-            }
-
-            if vm.showServerConfig {
-                TextField("https://just-save-it-api.onrender.com", text: $vm.apiBaseInput)
-                    .keyboardType(.URL)
+                TextField("name@example.com", text: $vm.forgotEmail)
+                    .keyboardType(.emailAddress)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
-                    .font(.system(size: 13))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(SherlinkTheme.bgMuted)
-                    .cornerRadius(8)
-            }
-
-            if let err = vm.errorMessage {
-                Text(err)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(SherlinkTheme.accentText)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(SherlinkTheme.soft)
-                    .cornerRadius(8)
+                    .font(.system(size: 15))
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .background(Color.white)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(
+                                vm.loginForgotError ? SherlinkTheme.accent : SherlinkTheme.borderCard,
+                                lineWidth: vm.loginForgotError ? 1.4 : 1
+                            )
+                    )
             }
 
             Button {
-                Task { await vm.signIn() }
+                Task { await vm.requestPasswordReset() }
             } label: {
-                HStack(spacing: 8) {
-                    if vm.isLoggingIn {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                    }
-                    Text(vm.isLoggingIn ? "กำลังเข้าสู่ระบบ..." : "เข้าสู่ระบบและบันทึกลิงก์")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 48)
-                .background(SherlinkTheme.accent)
-                .opacity(vm.isLoggingIn ? 0.65 : 1.0)
-                .cornerRadius(12)
+                Text(vm.isSendingReset ? "กำลังส่งลิงก์..." : "ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่")
+                    .font(.system(size: 15.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(SherlinkTheme.accent)
+                    .opacity(vm.isSendingReset ? 0.55 : 1.0)
+                    .clipShape(Capsule())
             }
-            .disabled(vm.isLoggingIn)
+            .disabled(vm.isSendingReset)
+            .padding(.top, 4)
+
+            Button {
+                vm.loginErrorTitle = nil
+                vm.errorMessage = nil
+                vm.loginForgotError = false
+                vm.loginStep = .login
+            } label: {
+                Text("กลับสู่หน้าเข้าสู่ระบบ")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(SherlinkTheme.inkStrong)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(Color.white)
+                    .overlay(
+                        Capsule()
+                            .stroke(SherlinkTheme.borderCard, lineWidth: 1)
+                    )
+            }
+            .disabled(vm.isSendingReset)
+            .padding(.bottom, 20)
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private var forgotPasswordSentSheetView: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Spacer()
+                Capsule()
+                    .fill(SherlinkTheme.borderCard)
+                    .frame(width: 38, height: 4)
+                Spacer()
+            }
+            .padding(.top, 10)
+
+            Image(systemName: "paperplane")
+                .font(.system(size: 32, weight: .regular))
+                .foregroundColor(SherlinkTheme.inkStrong)
+                .padding(.top, 8)
+
+            Text("ส่งลิงก์ตั้งรหัสผ่านแล้ว")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(SherlinkTheme.inkStrong)
+
+            Text("กรุณาตรวจสอบอีเมลและตั้งรหัสผ่านใหม่\nจากนั้นกลับมาเข้าสู่ระบบเพื่อบันทึกลิงก์")
+                .font(.system(size: 13.5))
+                .foregroundColor(SherlinkTheme.inkSecondary)
+                .multilineTextAlignment(.center)
+
+            Text(vm.forgotEmail.trimmingCharacters(in: .whitespacesAndNewlines))
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(SherlinkTheme.inkStrong)
+                .padding(.bottom, 8)
+
+            Button {
+                vm.loginEmail = vm.forgotEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+                vm.loginErrorTitle = nil
+                vm.errorMessage = nil
+                vm.loginStep = .login
+            } label: {
+                Text("กลับสู่หน้าเข้าสู่ระบบ")
+                    .font(.system(size: 15.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(SherlinkTheme.accent)
+                    .clipShape(Capsule())
+            }
             .padding(.bottom, 22)
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private var loginSuccessSheetView: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Spacer()
+                Capsule()
+                    .fill(SherlinkTheme.borderCard)
+                    .frame(width: 38, height: 4)
+                Spacer()
+            }
+            .padding(.top, 10)
+
+            ZStack {
+                Circle()
+                    .fill(Color(hex: 0xE8F5E9))
+                    .frame(width: 52, height: 52)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundColor(Color(hex: 0x2E7D32))
+            }
+            .padding(.top, 6)
+
+            Text("บันทึกลิงก์สำเร็จ")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(SherlinkTheme.inkStrong)
+
+            Text("คุณสามารถเปิดดูลิงก์ได้จากบัญชี Sherlink")
+                .font(.system(size: 13.5))
+                .foregroundColor(SherlinkTheme.inkSecondary)
+
+            shareLoginPreviewCard
+                .padding(.vertical, 4)
+
+            Button {
+                onClose()
+            } label: {
+                Text("เปิด Sherlink")
+                    .font(.system(size: 15.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(SherlinkTheme.accent)
+                    .clipShape(Capsule())
+            }
+
+            Button {
+                onClose()
+            } label: {
+                Text("กลับไปยังแอปต้นทาง")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(SherlinkTheme.inkStrong)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(Color.white)
+                    .overlay(
+                        Capsule()
+                            .stroke(SherlinkTheme.borderCard, lineWidth: 1)
+                    )
+            }
+            .padding(.bottom, 20)
         }
         .padding(.horizontal, 18)
     }
@@ -782,5 +1264,67 @@ private struct TopRoundedShape: Shape {
             cornerRadii: CGSize(width: radius, height: radius)
         )
         return Path(path.cgPath)
+    }
+}
+
+private struct GoogleLogoMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let w = canvasSize.width
+            let h = canvasSize.height
+            let center = CGPoint(x: w / 2, y: h / 2)
+            let radius = min(w, h) * 0.41
+            let strokeWidth = min(w, h) * 0.18
+
+            func arcPath(startDeg: Double, endDeg: Double) -> Path {
+                var p = Path()
+                p.addArc(
+                    center: center,
+                    radius: radius,
+                    startAngle: .degrees(startDeg),
+                    endAngle: .degrees(endDeg),
+                    clockwise: false
+                )
+                return p
+            }
+
+            // Red (top)
+            context.stroke(
+                arcPath(startDeg: 210, endDeg: 325),
+                with: .color(Color(hex: 0xEA4335)),
+                style: StrokeStyle(lineWidth: strokeWidth, lineCap: .butt)
+            )
+            // Yellow (left)
+            context.stroke(
+                arcPath(startDeg: 145, endDeg: 215),
+                with: .color(Color(hex: 0xFBBC05)),
+                style: StrokeStyle(lineWidth: strokeWidth, lineCap: .butt)
+            )
+            // Green (bottom)
+            context.stroke(
+                arcPath(startDeg: 40, endDeg: 150),
+                with: .color(Color(hex: 0x34A853)),
+                style: StrokeStyle(lineWidth: strokeWidth, lineCap: .butt)
+            )
+            // Blue (right)
+            context.stroke(
+                arcPath(startDeg: -5, endDeg: 45),
+                with: .color(Color(hex: 0x4285F4)),
+                style: StrokeStyle(lineWidth: strokeWidth, lineCap: .butt)
+            )
+
+            // Blue horizontal crossbar of 'G'
+            let barHeight = strokeWidth
+            let barRect = CGRect(
+                x: center.x,
+                y: center.y - barHeight / 2,
+                width: radius + strokeWidth * 0.45,
+                height: barHeight
+            )
+            context.fill(Path(barRect), with: .color(Color(hex: 0x4285F4)))
+        }
+        .frame(width: size, height: size)
     }
 }

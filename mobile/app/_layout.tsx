@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { getRandomValues as expoGetRandomValues } from "expo-crypto";
 import { Stack, useRootNavigationState, useRouter, useSegments } from "expo-router";
 
@@ -27,6 +27,7 @@ import {
 import {
   extractInviteTokenFromUrl,
   extractSharedUrlFromIntent,
+  isShareSheetLoginFlowActive,
   parseOAuthCallbackUrl,
 } from "../src/shareIntent";
 import {
@@ -43,6 +44,7 @@ import {
   subscribeAuthDebugEvents,
   subscribeDebugBanner,
   subscribeThemeMode,
+  syncSessionFromSharedAuth,
 } from "../src/storage";
 
 interface ErrorBoundaryState {
@@ -94,6 +96,7 @@ function RootLayoutContent() {
   const incomingUrl = Linking.useURL();
   const hydratedUserRef = useRef<string>("");
   const pendingDeepLinkRef = useRef<string | null>(null);
+  const pendingColdShareRef = useRef<{ url: string; title: string } | null>(null);
   const [themeMode, setThemeMode] = useState<AppThemeMode>("cream");
   const [bootState, setBootState] = useState<{ ready: boolean; hasSession: boolean }>({
     ready: false,
@@ -104,6 +107,10 @@ function RootLayoutContent() {
   const navReady = Boolean(rootNavState?.key);
   const navReadyRef = useRef(false);
   navReadyRef.current = navReady;
+  const bootReadyRef = useRef(false);
+  bootReadyRef.current = bootState.ready;
+  const routeHeadRef = useRef("");
+  routeHeadRef.current = String(segments[0] || "");
   const inAuthRouteRef = useRef(false);
   inAuthRouteRef.current = segments[0] === "login" || segments[0] === "auth-callback";
 
@@ -118,11 +125,43 @@ function RootLayoutContent() {
         router.replace("/login");
       }
     });
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active" || !bootReadyRef.current || !navReadyRef.current) return;
+      void syncSessionFromSharedAuth()
+        .then(async (syncRes) => {
+          if (syncRes.signedOut) {
+            hydratedUserRef.current = "";
+            if (!inAuthRouteRef.current) {
+              router.replace("/login");
+            }
+            return;
+          }
+          if (!syncRes.session?.access_token) return;
+          const sessionKey = syncRes.session.user?.id || syncRes.session.access_token;
+          if (routeHeadRef.current === "login" && !isShareSheetLoginFlowActive()) {
+            router.replace("/(tabs)");
+            return;
+          }
+          if (syncRes.switchedAccount) {
+            hydratedUserRef.current = "";
+            router.replace("/(tabs)");
+            return;
+          }
+          if (hydratedUserRef.current !== sessionKey) {
+            hydratedUserRef.current = sessionKey;
+            await flushOfflineQueue().catch(() => {});
+            const ws = await fetchWorkspace().catch(() => ({ items: [], folders: [], reminders: [] }));
+            await syncRemindersFromServer(Array.isArray(ws.reminders) ? ws.reminders : []).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    });
     return () => {
       unsubTheme();
       unsubBanner();
       unsubLog();
       unsubExpired();
+      appStateSub.remove();
     };
   }, [router]);
 
@@ -139,6 +178,12 @@ function RootLayoutContent() {
         recordAuthDebugEvent("boot_gate", `hasSession=${hasSession}`);
         if (initialUrl) {
           recordAuthDebugEvent("initial_url", initialUrl.split("?")[0].split("#")[0]);
+          if (!hasSession) {
+            const extracted = extractSharedUrlFromIntent(initialUrl);
+            if (extracted?.url) {
+              pendingColdShareRef.current = { url: extracted.url, title: extracted.title || "" };
+            }
+          }
         }
         setBootState({ ready: true, hasSession });
       } catch {
@@ -193,12 +238,21 @@ function RootLayoutContent() {
         if (!session?.access_token) {
           hydratedUserRef.current = "";
           if (!inLogin && !inAuthCallback) {
-            router.replace("/login");
+            const coldShare = pendingColdShareRef.current;
+            pendingColdShareRef.current = null;
+            if (coldShare) {
+              router.replace({
+                pathname: "/login",
+                params: { sharedUrl: coldShare.url, sharedTitle: coldShare.title },
+              });
+            } else {
+              router.replace("/login");
+            }
           }
           return;
         }
 
-        if (inLogin) {
+        if (inLogin && !isShareSheetLoginFlowActive()) {
           router.replace("/(tabs)");
         }
 
@@ -290,6 +344,17 @@ function RootLayoutContent() {
         const session = await loadSession();
         if (!active) return;
         if (!session?.access_token) {
+          const extracted = extractSharedUrlFromIntent(rawUrl);
+          if (extracted?.url && active) {
+            router.replace({
+              pathname: "/login",
+              params: {
+                sharedUrl: extracted.url,
+                sharedTitle: extracted.title || "",
+              },
+            });
+            return;
+          }
           pendingDeepLinkRef.current = rawUrl;
           return;
         }

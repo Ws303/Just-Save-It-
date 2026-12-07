@@ -158,3 +158,13 @@ export function extractInviteTokenFromUrl(rawInput: string | null | undefined): 
   const match = trimmed.match(/(?:sharely:\/\/invite\/|\/invite\/|\?invite=)([A-Za-z0-9_-]+)/i);
   return match ? match[1] : null;
 }
+
+let _shareSheetLoginFlowActive = false;
+
+export function setShareSheetLoginFlowActive(active: boolean): void {
+  _shareSheetLoginFlowActive = active;
+}
+
+export function isShareSheetLoginFlowActive(): boolean {
+  return _shareSheetLoginFlowActive;
+}

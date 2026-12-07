@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -26,8 +27,9 @@ import {
   sendPasswordResetEmail,
   signupWithPassword,
 } from "../src/api";
+import { ShareSheetLoginModal } from "../src/components/ShareSheetLoginModal";
 import { FIGMA_INK } from "../src/figmaTheme";
-import { parseOAuthCallbackUrl } from "../src/shareIntent";
+import { parseOAuthCallbackUrl, setShareSheetLoginFlowActive } from "../src/shareIntent";
 import {
   getDebugBannerEnabled,
   loadSession,
@@ -43,7 +45,12 @@ type AuthViewMode = "landing" | "email" | "signup" | "forgot";
 export default function LoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { oauthError } = useLocalSearchParams<{ oauthError?: string }>();
+  const { oauthError, sharedUrl, sharedTitle } = useLocalSearchParams<{
+    oauthError?: string;
+    sharedUrl?: string;
+    sharedTitle?: string;
+  }>();
+  const [shareDismissed, setShareDismissed] = useState(false);
   const [viewMode, setViewMode] = useState<AuthViewMode>("landing");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -65,11 +72,46 @@ export default function LoginScreen() {
     };
   }, []);
 
+  const activeSharedUrl = !shareDismissed && typeof sharedUrl === "string" ? sharedUrl.trim() : "";
+
+  useEffect(() => {
+    setShareSheetLoginFlowActive(Boolean(activeSharedUrl));
+    return () => {
+      setShareSheetLoginFlowActive(false);
+    };
+  }, [activeSharedUrl]);
+
   useEffect(() => {
     if (oauthError) {
       setErrorText(String(oauthError));
     }
   }, [oauthError]);
+
+  if (activeSharedUrl) {
+    return (
+      <ShareSheetLoginModal
+        sharedUrl={activeSharedUrl}
+        sharedTitle={typeof sharedTitle === "string" ? sharedTitle : undefined}
+        initialError={typeof oauthError === "string" ? oauthError : undefined}
+        onClose={() => {
+          setShareSheetLoginFlowActive(false);
+          setShareDismissed(true);
+        }}
+        onOpenApp={() => {
+          setShareSheetLoginFlowActive(false);
+          router.replace("/(tabs)");
+        }}
+        onReturnToSourceApp={() => {
+          setShareSheetLoginFlowActive(false);
+          if (Platform.OS === "android") {
+            BackHandler.exitApp();
+          } else {
+            router.replace("/(tabs)");
+          }
+        }}
+      />
+    );
+  }
 
   function switchView(nextMode: AuthViewMode) {
     setViewMode(nextMode);
