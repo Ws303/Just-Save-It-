@@ -301,4 +301,28 @@ export const icons = {
       <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
     </svg>
   `,
+
+  eye: (size = 18) => `
+    <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+      <circle cx="12" cy="12" r="3"/>
+    </svg>
+  `,
+
+  eyeOff: (size = 18) => `
+    <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M10.58 10.58a2 2 0 0 0 2.84 2.84"/>
+      <path d="M16.68 16.67A9.77 9.77 0 0 1 12 19c-6.5 0-10-7-10-7a18.54 18.54 0 0 1 4.42-5.3"/>
+      <path d="M9.88 5.24A9.66 9.66 0 0 1 12 5c6.5 0 10 7 10 7a18.67 18.67 0 0 1-2.15 3.16"/>
+      <line x1="2" y1="2" x2="22" y2="22"/>
+    </svg>
+  `,
+
+  alertCircle: (size = 20) => `
+    <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9.5"/>
+      <line x1="12" y1="8" x2="12" y2="12.5"/>
+      <circle cx="12" cy="16" r="0.8" fill="currentColor" stroke="none"/>
+    </svg>
+  `,
 };

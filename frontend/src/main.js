@@ -875,11 +875,18 @@ appEl.addEventListener("click", async (e) => {
     if (act === "set-auth-mode") {
       ui.authMode = d.mode || "login";
       ui.authError = null;
+      ui.authVerifyFailed = false;
       if (d.mode === "checkEmail") {
         store.navigate("checkEmail", { allowGuestSwitch: true });
       } else {
         store.navigate("login", { allowGuestSwitch: true });
       }
+      return;
+    }
+    if (act === "clear-verify-failed") {
+      ui.authVerifyFailed = false;
+      ui.authError = null;
+      store.emit();
       return;
     }
     if (act === "toggle-show-password") {
@@ -1264,6 +1271,7 @@ appEl.addEventListener("click", async (e) => {
       return;
     }
     ui.authEmail = email;
+    ui.authVerifyFailed = false;
     const authMode = getAuthMode(store.state);
     if (authMode === "supabase") {
       const res = await apiClient.signInEmail(email);
@@ -1332,9 +1340,12 @@ appEl.addEventListener("click", async (e) => {
   if (d.checkSupabaseSession) {
     const res = await apiClient.checkSupabaseSession();
     if (res.ok && hasValidSession(store.state)) {
+      ui.authVerifyFailed = false;
       completePostAuthNavigation("home");
       store.showToast("ยืนยันเซสชัน Supabase สำเร็จ");
     } else {
+      ui.authVerifyFailed = true;
+      store.emit();
       store.showToast(res.error || "ยังไม่มีเซสชันที่ยืนยันแล้ว");
     }
     return;
@@ -1342,9 +1353,12 @@ appEl.addEventListener("click", async (e) => {
   if (d.simulateMagicLink) {
     const res = await apiClient.signInEmail(ui.authEmail);
     if (res.ok && hasValidSession(store.state)) {
+      ui.authVerifyFailed = false;
       completePostAuthNavigation(d.simulateMagicLink === "invite" ? "inviteLanding" : "home");
       store.showToast("ยืนยัน Magic Link สำเร็จ");
     } else {
+      ui.authVerifyFailed = true;
+      store.emit();
       store.showToast(res.error || "ยืนยันไม่สำเร็จ");
     }
     return;
