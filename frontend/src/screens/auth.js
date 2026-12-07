@@ -246,8 +246,6 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
           เข้าสู่ระบบ
         </button>
 
-        <div class="figma-auth-divider"></div>
-
         <div class="figma-auth-footer">
           <span>ยังไม่มีบัญชีใช่ไหม?</span>
           <button type="button" class="figma-inline-link" data-action="set-auth-mode" data-mode="signup">
@@ -264,7 +262,7 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
       ${
         desktop
           ? `<div class="figma-pc-card-header">
-               <h1 class="figma-auth-title" style="font-size:28px;">เข้าสู่ระบบ</h1>
+               <h1 class="figma-auth-title pc-landing-title">เข้าสู่ระบบ</h1>
                <p class="figma-auth-sub">เปิดคลังลิงก์ โฟลเดอร์ และรายการชื่นชอบของคุณ</p>
              </div>`
           : ""
@@ -534,23 +532,23 @@ export function renderWebAuthView(state) {
         : renderAuthCardFormContent(state, { desktop: true });
 
   return `
-    <div class="pc-auth-shell" data-pc-cream="1" data-node-id="390:572">
-      <img class="pc-auth-wave-red" src="./assets/icons/login-red-corner.svg" alt="" />
-      <img class="pc-auth-wave-lavender" src="./assets/icons/login-lavender-wave.svg" alt="" />
+    <div class="pc-auth-shell" data-pc-cream="1" data-node-id="383:9076">
+      <img class="pc-auth-wave-red" src="./assets/icons/pc-auth-red-corner.svg" alt="" />
+      <img class="pc-auth-wave-lavender" src="./assets/icons/pc-auth-lavender-wave.svg" alt="" />
 
       <div class="pc-auth-inner">
         <section class="pc-auth-brand-stage">
           <div class="pc-auth-brand-copy">
             <div class="figma-wordmark-row desktop-hero">
               <span class="pc-auth-wordmark">Sherlink</span>
-              <img class="figma-wordmark-rays pc" src="./assets/icons/login-wordmark-accent.svg" alt="" />
+              <img class="figma-wordmark-rays pc" src="./assets/icons/login-wordmark-accent.svg?v=2" alt="" />
             </div>
-            <p class="pc-auth-tagline">เซฟลิงก์ที่ชอบ กลับมาดูได้ทุกเมื่อ</p>
+            <p class="pc-auth-tagline">เซฟลิงก์ที่ชอบ<br />กลับมาดูได้ทุกเมื่อ</p>
           </div>
 
           <img
             class="pc-auth-cherries-art"
-            src="./assets/icons/login-cherry-illustration.svg"
+            src="./assets/icons/login-cherry-illustration.svg?v=2"
             alt="Sharely cherries illustration"
           />
         </section>
