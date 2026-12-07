@@ -3084,7 +3084,7 @@ test("28. Round 7 CHRIS fixes: ios_remote_push_active preserves future reminders
   const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
   assert.match(detailSrc, /const playSeq = actionSeqRef\.current/);
   assert.match(detailSrc, /!mountedRef\.current \|\|[\s\S]{0,120}actionSeqRef\.current !== playSeq/);
-  assert.match(detailSrc, /resolveInlinePlayerSource\(derivedVideo\.embedUrl, directMp4\)/);
+  assert.match(detailSrc, /resolveInlinePlayerSource\((?:derivedVideo\.embedUrl|activeEmbedUrl), directMp4\)/);
   assert.match(detailSrc, /<WebView[\s\S]{0,400}allowsInlineMediaPlayback/);
 
   const { resolveInlinePlayerSource } = await import("../itemHelpers.ts");
@@ -3098,9 +3098,245 @@ test("28. Round 7 CHRIS fixes: ios_remote_push_active preserves future reminders
   assert.equal(igDirectPlayer?.kind, "html");
   assert.ok(igDirectPlayer?.html.includes("<video src=\"https://scontent.cdninstagram.com/v/t66.30100-16/1000_n.mp4\""));
   const ttPlayer = resolveInlinePlayerSource("https://www.tiktok.com/embed/v2/7703529186639547656");
-  assert.equal(ttPlayer?.kind, "uri");
-  assert.equal(
-    ttPlayer?.uri,
-    "https://www.tiktok.com/player/v1/7703529186639547656?autoplay=1&music_info=0&description=0&rel=0",
+  assert.equal(ttPlayer?.kind, "html");
+  assert.ok(
+    ttPlayer?.html.includes(
+      "https://www.tiktok.com/player/v1/7703529186639547656?autoplay=1&amp;music_info=0&amp;description=0&amp;rel=0",
+    ),
   );
+});
+
+test("29. Shared iOS Keychain bidirectional sync + Share Extension Google OAuth guards", async () => {
+  const {
+    __setSharedAuthBackendForTests,
+    __setStorageBackendsForTests,
+    clearSession,
+    loadCachedWorkspace,
+    loadSession,
+    saveCachedWorkspace,
+    saveSession,
+    syncSessionFromSharedAuth,
+  } = await import("../storage.ts");
+
+  const memStd = new Map();
+  const memSec = new Map();
+  const makeBackend = (map) => ({
+    async getItem(k) { return map.has(k) ? map.get(k) : null; },
+    async setItem(k, v) { map.set(k, v); },
+    async removeItem(k) { map.delete(k); },
+  });
+
+  let sharedState = { status: "empty", session: null };
+  let saveCalls = 0;
+  let logoutCalls = 0;
+  const mockShared = {
+    async getSessionState() { return sharedState; },
+    async saveSession(sess) {
+      saveCalls += 1;
+      sharedState = { status: "session", session: sess };
+    },
+    async markLoggedOut() {
+      logoutCalls += 1;
+      sharedState = { status: "logged_out", session: null };
+    },
+  };
+
+  __setStorageBackendsForTests({ standard: makeBackend(memStd), secure: makeBackend(memSec) });
+  __setSharedAuthBackendForTests(mockShared);
+
+  try {
+    // 1. Upgrade migration: existing local session migrates to shared Keychain when shared is empty
+    const legacySess = {
+      access_token: "acc-legacy",
+      refresh_token: "ref-legacy",
+      user: { id: "user-legacy", email: "legacy@example.com" },
+    };
+    memSec.set("jsi_mobile_session", JSON.stringify(legacySess));
+    const migrated = await loadSession();
+    assert.equal(migrated?.user?.id, "user-legacy");
+    assert.equal(sharedState.status, "session");
+    assert.equal(sharedState.session?.access_token, "acc-legacy");
+    assert.equal(saveCalls, 1);
+
+    // 2. Main App clearSession marks shared Keychain logged_out
+    await clearSession();
+    assert.equal(sharedState.status, "logged_out");
+    assert.equal(logoutCalls, 1);
+    assert.equal(await loadSession(), null);
+
+    // 3. Login in Share Sheet -> Main App picks it up on foreground sync without re-login
+    sharedState = {
+      status: "session",
+      session: {
+        access_token: "acc-share-google",
+        refresh_token: "ref-share-google",
+        user: { id: "user-g1", email: "g1@gmail.com", display_name: "G1" },
+      },
+    };
+    const syncIn = await syncSessionFromSharedAuth();
+    assert.equal(syncIn.changed, true);
+    assert.equal(syncIn.signedOut, false);
+    assert.equal(syncIn.session?.user?.id, "user-g1");
+    assert.equal((await loadSession())?.access_token, "acc-share-google");
+
+    await saveCachedWorkspace({
+      user_id: "user-g1",
+      items: [{ id: "item-g1", url: "https://example.com/1" }],
+      folders: [],
+      reminders: [],
+    });
+
+    // 4. Account switch in Share Sheet -> Main App clears User A cache & adopts User B
+    sharedState = {
+      status: "session",
+      session: {
+        access_token: "acc-share-b",
+        refresh_token: "ref-share-b",
+        user: { id: "user-b", email: "b@gmail.com" },
+      },
+    };
+    const syncSwitch = await syncSessionFromSharedAuth();
+    assert.equal(syncSwitch.changed, true);
+    assert.equal(syncSwitch.switchedAccount, true);
+    assert.equal(syncSwitch.session?.user?.id, "user-b");
+    const wsAfterSwitch = await loadCachedWorkspace();
+    assert.equal(wsAfterSwitch.items.length, 0, "Previous user's workspace cache must be cleared on shared account switch");
+
+    // 5. Sign out in Share Sheet -> Main App detects logged_out on foreground resume
+    sharedState = { status: "logged_out", session: null };
+    const syncOut = await syncSessionFromSharedAuth();
+    assert.equal(syncOut.changed, true);
+    assert.equal(syncOut.signedOut, true);
+    assert.equal(await loadSession(), null);
+
+    // 6. Login in Main App -> mirrors to shared Keychain for Share Sheet
+    await saveSession({
+      access_token: "acc-main-2",
+      refresh_token: "ref-main-2",
+      user: { id: "user-main-2", email: "main2@example.com" },
+    });
+    assert.equal(sharedState.status, "session");
+    assert.equal(sharedState.session?.access_token, "acc-main-2");
+  } finally {
+    __setSharedAuthBackendForTests(undefined);
+    __setStorageBackendsForTests(null);
+  }
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const appEnt = readFileSync(resolve(testDir, "../../ios/SharelyJustSaveIt/SharelyJustSaveIt.entitlements"), "utf8");
+  const extEnt = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/SherlinkShareExtension.entitlements"), "utf8");
+  assert.equal(appEnt.includes("aps-environment"), false);
+  assert.ok(appEnt.includes("$(AppIdentifierPrefix)com.chanisa.justsaveit.shared"));
+  assert.ok(extEnt.includes("$(AppIdentifierPrefix)com.chanisa.justsaveit.shared"));
+
+  const shareClientSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareApiClient.swift"), "utf8");
+  assert.match(shareClientSrc, /ASWebAuthenticationSession/);
+  assert.match(shareClientSrc, /func loginWithGoogle/);
+  assert.match(shareClientSrc, /grant_type=pkce/);
+
+  const shareViewSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareSheetView.swift"), "utf8");
+  assert.match(shareViewSrc, /ดำเนินการต่อด้วย Google/);
+  assert.match(shareViewSrc, /signInWithGoogle/);
+
+  const layoutSrc = readFileSync(resolve(testDir, "../../app/_layout.tsx"), "utf8");
+  assert.match(layoutSrc, /AppState\.addEventListener\("change"/);
+  assert.match(layoutSrc, /syncSessionFromSharedAuth/);
+
+  const storageSrc = readFileSync(resolve(testDir, "../storage.ts"), "utf8");
+  const notifSrc = readFileSync(resolve(testDir, "../notifications.ts"), "utf8");
+  assert.equal(/import\(\s*["']react-native["']\s*\)/.test(storageSrc), false, "storage.ts must not dynamic-import react-native");
+  assert.equal(/import\(\s*["']react-native["']\s*\)/.test(notifSrc), false, "notifications.ts must not dynamic-import react-native");
+});
+
+test("30) TikTok canonical video embed resolution, lookaside cover preference, and inline WebView guards", async () => {
+  const { deriveVideoEmbedInfo, resolveMobileThumbUrl } = await import("../itemHelpers.ts");
+
+  const ttFromCanonical = deriveVideoEmbedInfo({
+    url: "https://vt.tiktok.com/ZSmabcd12/",
+    canonical_url: "https://www.tiktok.com/@creator/video/7481234567890123456",
+  });
+  assert.equal(ttFromCanonical.platform, "TikTok");
+  assert.equal(ttFromCanonical.isVertical, true);
+  assert.equal(
+    ttFromCanonical.embedUrl,
+    "https://www.tiktok.com/embed/v2/7481234567890123456",
+  );
+  const { resolveInlinePlayerSource } = await import("../itemHelpers.ts");
+  const ttIframe = resolveInlinePlayerSource(ttFromCanonical.embedUrl);
+  assert.equal(ttIframe?.kind, "html");
+  assert.ok(ttIframe?.html.includes("https://www.tiktok.com/player/v1/7481234567890123456"));
+
+  const preferredFbThumb = resolveMobileThumbUrl({
+    thumbnail_url: "https://lookaside.fbsbx.com/lookaside/crawler/media/?media_id=1467294488863132",
+    media_items: [
+      "https://lookaside.fbsbx.com/lookaside/crawler/media/?media_id=1467294488863132",
+      "https://example.supabase.co/storage/v1/object/public/covers/fb_cover.webp",
+    ],
+  });
+  assert.equal(
+    preferredFbThumb,
+    "https://example.supabase.co/storage/v1/object/public/covers/fb_cover.webp",
+  );
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /originWhitelist=\{\["\*"\]\}/);
+  assert.match(detailSrc, /onShouldStartLoadWithRequest=/);
+  assert.match(detailSrc, /isTikTokVideoTarget/);
+  assert.match(detailSrc, /isTtVideo && !loaded\.embed_url/);
+  assert.match(detailSrc, /containerStyle=\{styles\.webViewContainer\}/);
+  assert.match(
+    detailSrc,
+    /webViewContainer:\s*\{[\s\S]*width:\s*"100%"[\s\S]*alignSelf:\s*"stretch"/,
+  );
+});
+
+test("31) VideoPreviewMode storage defaults to inline, persists & notifies subscribers, and wires Profile + Detail toggle", async () => {
+  const {
+    __setStorageBackendsForTests,
+    loadVideoPreviewMode,
+    saveVideoPreviewMode,
+    subscribeVideoPreviewMode,
+  } = await import("../storage.ts");
+
+  const mem = new Map();
+  const memBackend = {
+    getItem: async (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: async (k, v) => { mem.set(k, String(v)); },
+    removeItem: async (k) => { mem.delete(k); },
+  };
+  __setStorageBackendsForTests({ standard: memBackend, secure: memBackend });
+
+  try {
+    assert.equal(await loadVideoPreviewMode(), "inline");
+
+    mem.set("jsi_mobile_video_preview_mode", "unexpected-value");
+    assert.equal(await loadVideoPreviewMode(), "inline");
+
+    const observed = [];
+    const unsub = subscribeVideoPreviewMode((mode) => observed.push(mode));
+    await saveVideoPreviewMode("sheet");
+    assert.equal(await loadVideoPreviewMode(), "sheet");
+    await saveVideoPreviewMode("inline");
+    assert.equal(await loadVideoPreviewMode(), "inline");
+    unsub();
+
+    await saveVideoPreviewMode("sheet");
+    assert.deepEqual(observed, ["sheet", "inline"]);
+  } finally {
+    __setStorageBackendsForTests(null);
+  }
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const profileSrc = readFileSync(resolve(testDir, "../../app/(tabs)/profile.tsx"), "utf8");
+  assert.match(profileSrc, /VIDEO_PREVIEW_MODE_OPTIONS/);
+  assert.match(profileSrc, /โหมดพรีวิววิดีโอ/);
+  assert.match(profileSrc, /saveVideoPreviewMode/);
+  assert.match(profileSrc, /subscribeVideoPreviewMode/);
+
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /WebBrowser\.openBrowserAsync/);
+  assert.match(detailSrc, /resolveMobilePlayUrl/);
+  assert.match(detailSrc, /handleToggleVideoPreviewMode/);
+  assert.match(detailSrc, /videoPreviewMode === "sheet"/);
 });

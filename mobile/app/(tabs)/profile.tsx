@@ -52,13 +52,37 @@ import {
   loadFigmaAccentTheme,
   loadRegisteredPushDevice,
   loadSession,
+  loadVideoPreviewMode,
   saveFigmaAccentTheme,
+  saveVideoPreviewMode,
   setDebugBannerEnabled,
   subscribeDebugBanner,
   subscribeFigmaAccentTheme,
+  subscribeVideoPreviewMode,
   type MobileFolderItem,
   type MobileLinkItem,
+  type VideoPreviewMode,
 } from "../../src/storage";
+
+const VIDEO_PREVIEW_MODE_OPTIONS: Array<{
+  id: VideoPreviewMode;
+  name: string;
+  subtitle: string;
+  icon: "play-circle-outline" | "browsers-outline";
+}> = [
+  {
+    id: "inline",
+    name: "เล่นในแอป (ค่าเริ่มต้น)",
+    subtitle: "ดูคลิปในหน้ารายละเอียด พร้อมอ่านคำอธิบายและจดโน้ตต่อเนื่องได้ทันที",
+    icon: "play-circle-outline",
+  },
+  {
+    id: "sheet",
+    name: "เด้งหน้าต่าง Safari Sheet",
+    subtitle: "เปิดผ่าน Safari เต็มจอ เสถียรกับคลิปห้ามฝัง และใช้บัญชีที่ล็อกอินไว้ได้",
+    icon: "browsers-outline",
+  },
+];
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -67,6 +91,7 @@ export default function ProfileScreen() {
 
   const [themeId, setThemeId] = useState<FigmaAccentThemeId>("sharely");
   const theme = getFigmaTheme(themeId);
+  const [videoPreviewMode, setVideoPreviewMode] = useState<VideoPreviewMode>("inline");
 
   const [name, setName] = useState("ผู้ใช้งาน");
   const [email, setEmail] = useState("");
@@ -109,8 +134,13 @@ export default function ProfileScreen() {
 
   useEffect(() => {
     void loadFigmaAccentTheme().then(setThemeId).catch(() => {});
-    const unsub = subscribeFigmaAccentTheme((next) => setThemeId(next));
-    return () => unsub();
+    void loadVideoPreviewMode().then(setVideoPreviewMode).catch(() => {});
+    const unsubTheme = subscribeFigmaAccentTheme((next) => setThemeId(next));
+    const unsubPreview = subscribeVideoPreviewMode((next) => setVideoPreviewMode(next));
+    return () => {
+      unsubTheme();
+      unsubPreview();
+    };
   }, []);
 
   const loadProfile = useCallback(async () => {
@@ -130,14 +160,16 @@ export default function ProfileScreen() {
       setCachedFolders((prev) => (prev.length ? prev : cached.folders));
     }
 
-    const [ws, qCount, savedAccent, savedPush] = await Promise.all([
+    const [ws, qCount, savedAccent, savedPreviewMode, savedPush] = await Promise.all([
       fetchWorkspace(),
       getOfflineQueueCount(),
       loadFigmaAccentTheme(),
+      loadVideoPreviewMode(),
       loadRegisteredPushDevice().catch(() => null),
     ]);
     if (getAuthGeneration() !== startGen) return;
     setThemeId(savedAccent);
+    setVideoPreviewMode(savedPreviewMode);
     setQueueCount(qCount);
     setCachedItems(ws.items);
     setCachedFolders(ws.folders);
@@ -499,7 +531,9 @@ export default function ProfileScreen() {
                 <Ionicons name="color-palette-outline" size={20} color={FIGMA_INK.inkSecondary} />
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>การแสดงผล</Text>
-                  <Text style={styles.rowHint}>เลือกธีมสี ({theme.name})</Text>
+                  <Text style={styles.rowHint}>
+                    ธีมสี ({theme.name}) · {videoPreviewMode === "sheet" ? "Safari Sheet" : "เล่นในแอป"}
+                  </Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
@@ -601,7 +635,7 @@ export default function ProfileScreen() {
         onRequestClose={() => setDisplayModalOpen(false)}
       >
         <View style={styles.sheetBackdrop}>
-          <View style={[styles.sheetCard, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
+          <View style={[styles.sheetCard, { maxHeight: "88%", paddingBottom: Math.max(20, insets.bottom + 12) }]}>
             <View style={styles.sheetDragBar} />
             <View style={styles.sheetHead}>
               <Text style={styles.modalTitle}>การแสดงผล</Text>
@@ -609,41 +643,76 @@ export default function ProfileScreen() {
                 <Ionicons name="close" size={20} color="#666666" />
               </Pressable>
             </View>
-            <Text style={styles.subLabel}>ธีมสี</Text>
-            <View style={{ gap: 8 }}>
-              {FIGMA_THEME_OPTIONS.map((opt) => {
-                const active = themeId === opt.id;
-                return (
-                  <Pressable
-                    key={opt.id}
-                    style={[
-                      styles.themeOptionCard,
-                      active && { borderColor: opt.accent, backgroundColor: opt.soft },
-                    ]}
-                    onPress={() => {
-                      setThemeId(opt.id);
-                      void saveFigmaAccentTheme(opt.id);
-                    }}
-                  >
-                    <View style={[styles.themeSwatchBadge, { backgroundColor: opt.soft }]}>
-                      <View style={[styles.themeSwatchDot, { backgroundColor: opt.swatch }]} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.themeOptionName}>{opt.name}</Text>
-                      <Text style={styles.rowHint}>{opt.subtitle}</Text>
-                    </View>
-                    {active ? <Ionicons name="checkmark-circle" size={20} color={opt.accent} /> : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-            <View style={[styles.themePreviewBox, { backgroundColor: theme.previewBg }]}>
-              <Text style={styles.themePreviewHeading}>ตัวอย่างการแสดงผล</Text>
-              <Text style={styles.rowHint}>{theme.name}</Text>
-              <Text style={[styles.themePreviewSample, { color: theme.swatch }]}>
-                กลับมาดูลิงก์ที่บันทึกไว้
-              </Text>
-            </View>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+              <Text style={styles.subLabel}>โหมดพรีวิววิดีโอ</Text>
+              <View style={{ gap: 8 }}>
+                {VIDEO_PREVIEW_MODE_OPTIONS.map((opt) => {
+                  const active = videoPreviewMode === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      style={[
+                        styles.themeOptionCard,
+                        active && { borderColor: theme.accent, backgroundColor: theme.soft },
+                      ]}
+                      onPress={() => {
+                        setVideoPreviewMode(opt.id);
+                        void saveVideoPreviewMode(opt.id);
+                      }}
+                    >
+                      <View style={[styles.themeSwatchBadge, { backgroundColor: active ? "#FFFFFF" : FIGMA_INK.bgMuted }]}>
+                        <Ionicons
+                          name={opt.icon}
+                          size={20}
+                          color={active ? theme.accent : FIGMA_INK.inkSecondary}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.themeOptionName}>{opt.name}</Text>
+                        <Text style={styles.rowHint}>{opt.subtitle}</Text>
+                      </View>
+                      {active ? <Ionicons name="checkmark-circle" size={20} color={theme.accent} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={[styles.subLabel, { marginTop: 4 }]}>ธีมสี</Text>
+              <View style={{ gap: 8 }}>
+                {FIGMA_THEME_OPTIONS.map((opt) => {
+                  const active = themeId === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      style={[
+                        styles.themeOptionCard,
+                        active && { borderColor: opt.accent, backgroundColor: opt.soft },
+                      ]}
+                      onPress={() => {
+                        setThemeId(opt.id);
+                        void saveFigmaAccentTheme(opt.id);
+                      }}
+                    >
+                      <View style={[styles.themeSwatchBadge, { backgroundColor: opt.soft }]}>
+                        <View style={[styles.themeSwatchDot, { backgroundColor: opt.swatch }]} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.themeOptionName}>{opt.name}</Text>
+                        <Text style={styles.rowHint}>{opt.subtitle}</Text>
+                      </View>
+                      {active ? <Ionicons name="checkmark-circle" size={20} color={opt.accent} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View style={[styles.themePreviewBox, { backgroundColor: theme.previewBg }]}>
+                <Text style={styles.themePreviewHeading}>ตัวอย่างการแสดงผล</Text>
+                <Text style={styles.rowHint}>{theme.name}</Text>
+                <Text style={[styles.themePreviewSample, { color: theme.swatch }]}>
+                  กลับมาดูลิงก์ที่บันทึกไว้
+                </Text>
+              </View>
+            </ScrollView>
             <Pressable
               style={[styles.fullDoneBtn, { backgroundColor: theme.accent }]}
               onPress={() => setDisplayModalOpen(false)}

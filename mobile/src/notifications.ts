@@ -165,8 +165,9 @@ export async function registerMobilePushToken(): Promise<{
   push_token: string | null;
 }> {
   try {
-    const [{ Platform }, Notifications, ConstantsMod] = await Promise.all([
-      import("react-native"),
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { Platform } = require("react-native") as { Platform: { OS?: string } };
+    const [Notifications, ConstantsMod] = await Promise.all([
       import("expo-notifications"),
       import("expo-constants"),
     ]);

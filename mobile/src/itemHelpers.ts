@@ -60,14 +60,15 @@ export function resolveMobileThumbUrl(source: ThumbSourceLike | string | null | 
     : Array.isArray(source.mediaItems)
       ? source.mediaItems
       : [];
-  const firstMedia = mediaArr[0];
-  let nestedUrl = "";
-  if (typeof firstMedia === "string") {
-    nestedUrl = firstMedia;
-  } else if (firstMedia && typeof firstMedia === "object") {
-    nestedUrl = String(
-      firstMedia.thumbnail_url || firstMedia.thumb_url || firstMedia.media_url || firstMedia.url || "",
-    );
+  const mediaCandidateUrls: string[] = [];
+  for (const entry of mediaArr) {
+    if (typeof entry === "string") {
+      mediaCandidateUrls.push(entry);
+    } else if (entry && typeof entry === "object") {
+      mediaCandidateUrls.push(
+        String(entry.thumbnail_url || entry.thumb_url || entry.media_url || entry.url || ""),
+      );
+    }
   }
   const candidates = [
     source.thumbnail_url,
@@ -76,14 +77,20 @@ export function resolveMobileThumbUrl(source: ThumbSourceLike | string | null | 
     source.thumb_url,
     source.media_url,
     source.media_type === "image" ? source.url : "",
-    nestedUrl,
+    ...mediaCandidateUrls,
   ];
+  let lookasideFallback = "";
   for (const candidate of candidates) {
     if (typeof candidate === "string" && isSafeHttpUrl(candidate)) {
-      return candidate.trim();
+      const clean = candidate.trim();
+      if (clean.toLowerCase().includes("lookaside.fbsbx.com")) {
+        if (!lookasideFallback) lookasideFallback = clean;
+        continue;
+      }
+      return clean;
     }
   }
-  return "";
+  return lookasideFallback;
 }
 
 const META_CROPPED_STP_RE = /[?&]stp=c\d+\.\d+\.\d+\.\d+/i;
@@ -286,7 +293,10 @@ export function isPlayableVideoEmbed(embedUrl: string | null | undefined, item?:
 }
 
 export function deriveVideoEmbedInfo(item: ThumbSourceLike | null | undefined): DerivedVideoEmbedInfo {
-  const rawUrl = String(item?.url || "").trim();
+  const urlCandidates = [
+    String(item?.canonical_url || item?.canonicalUrl || "").trim(),
+    String(item?.url || "").trim(),
+  ].filter(Boolean);
   const explicitEmbed = resolveAllowlistedEmbedUrl(item?.embedUrl || item?.embed_url);
   let embedUrl = isPlayableVideoEmbed(explicitEmbed, item) ? explicitEmbed : null;
   let thumbUrl = "";
@@ -295,7 +305,7 @@ export function deriveVideoEmbedInfo(item: ThumbSourceLike | null | undefined): 
     embedUrl && (embedUrl.includes("tiktok.com/") || /instagram\.com\/(?:reel|tv)\//i.test(embedUrl)),
   );
 
-  if (rawUrl) {
+  for (const rawUrl of urlCandidates) {
     try {
       const parsed = new URL(rawUrl);
       const host = parsed.hostname.toLowerCase();
@@ -312,7 +322,7 @@ export function deriveVideoEmbedInfo(item: ThumbSourceLike | null | undefined): 
         if (parsed.pathname.startsWith("/shorts/")) isVertical = true;
         if (/^[A-Za-z0-9_-]{6,}$/.test(ytId)) {
           embedUrl = embedUrl || `https://www.youtube.com/embed/${ytId}`;
-          thumbUrl = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+          thumbUrl = thumbUrl || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
           platform = platform || "YouTube";
         }
       } else if (host === "vimeo.com" || host === "www.vimeo.com") {
@@ -434,7 +444,7 @@ export type InlinePlayerSource =
   | { kind: "uri"; uri: string }
   | { kind: "html"; html: string; baseUrl: string };
 
-const INLINE_PLAYER_BASE_URL = "https://just-save-it-web.onrender.com";
+const INLINE_PLAYER_BASE_URL = "https://just-save-it-web.onrender.com/";
 
 function escapeHtmlAttr(value: string): string {
   return value
@@ -477,6 +487,7 @@ export function resolveInlinePlayerSource(
     if (
       host.includes("youtube.com") ||
       host.includes("youtube-nocookie.com") ||
+      host.includes("tiktok.com") ||
       host === "player.vimeo.com"
     ) {
       const safeSrc = escapeHtmlAttr(autoplayUrl);

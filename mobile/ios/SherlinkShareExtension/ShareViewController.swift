@@ -11,6 +11,10 @@ final class ShareViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .clear
 
+        viewModel.presentationAnchorProvider = { [weak self] in
+            self?.view.window
+        }
+
         let rootView = ShareSheetView(vm: viewModel) { [weak self] in
             self?.finishExtension()
         }

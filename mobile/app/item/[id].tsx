@@ -22,6 +22,7 @@ import {
 } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import * as WebBrowser from "expo-web-browser";
 import { WebView } from "react-native-webview";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { runGuardedBusyAction } from "../../src/actionGuards";
@@ -49,6 +50,7 @@ import {
   isGenericOrNoisyTitle,
   isPrivateOrRestrictedItem,
   resolveInlinePlayerSource,
+  resolveMobilePlayUrl,
   resolveMobileThumbUrl,
   resolveOriginalDescription,
   shiftYearMonth,
@@ -59,10 +61,14 @@ import {
   getMemoryCachedWorkspace,
   loadCachedWorkspace,
   loadFigmaAccentTheme,
+  loadVideoPreviewMode,
+  saveVideoPreviewMode,
   subscribeFigmaAccentTheme,
+  subscribeVideoPreviewMode,
   upsertCachedLinkItem,
   type CachedWorkspace,
   type MobileLinkItem,
+  type VideoPreviewMode,
 } from "../../src/storage";
 
 const CHERRY_SELECTED_IMG = require("../../assets/figma/cherry-selected.png");
@@ -88,6 +94,32 @@ function resolvePullEdgeState(
 }
 
 const _autoEnrichedItemIds = new Set<string>();
+const _autoRefreshedBrokenCoverIds = new Set<string>();
+
+const INLINE_PLAYER_UA =
+  Platform.OS === "ios"
+    ? "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+    : undefined;
+
+function isAllowedInlinePlayerRequestUrl(rawUrl: string): boolean {
+  const s = String(rawUrl || "").trim().toLowerCase();
+  if (!s) return false;
+  return (
+    s.startsWith("https://") ||
+    s.startsWith("http://") ||
+    s.startsWith("about:") ||
+    s.startsWith("blob:") ||
+    s.startsWith("data:")
+  );
+}
+
+function isTikTokVideoTarget(rawUrl: string, platform?: string | null): boolean {
+  const isTt =
+    /tiktok\.com/i.test(rawUrl) ||
+    String(platform || "").trim().toLowerCase() === "tiktok";
+  if (!isTt || /\/photo\//i.test(rawUrl)) return false;
+  return /(?:vt|vm)\.tiktok\.com|tiktok\.com\/t\/|tiktok\.com\/.*\/video\//i.test(rawUrl);
+}
 
 function parseTagList(rawText: string): string[] {
   const seen = new Set<string>();
@@ -138,7 +170,11 @@ export default function ItemDetailScreen() {
   const [remMinuteText, setRemMinuteText] = useState("00");
   const [remRepeatDays, setRemRepeatDays] = useState<number | null>(null);
   const [videoLoading, setVideoLoading] = useState(false);
+  const [videoPreviewMode, setVideoPreviewMode] = useState<VideoPreviewMode>("inline");
   const [inlinePlayer, setInlinePlayer] = useState<InlinePlayerSource | null>(null);
+  const [webViewLoading, setWebViewLoading] = useState(false);
+  const [webViewError, setWebViewError] = useState(false);
+  const [failedCoverUri, setFailedCoverUri] = useState("");
   const [imageRatios, setImageRatios] = useState<Record<string, number>>({});
   const [diskWs, setDiskWs] = useState<CachedWorkspace | null>(null);
   const [pullEdgeState, setPullEdgeState] = useState<PullEdgeState>("none");
@@ -287,8 +323,13 @@ export default function ItemDetailScreen() {
 
   useEffect(() => {
     void loadFigmaAccentTheme().then(setThemeId).catch(() => {});
-    const unsub = subscribeFigmaAccentTheme((next) => setThemeId(next));
-    return () => unsub();
+    void loadVideoPreviewMode().then(setVideoPreviewMode).catch(() => {});
+    const unsubTheme = subscribeFigmaAccentTheme((next) => setThemeId(next));
+    const unsubPreview = subscribeVideoPreviewMode((next) => setVideoPreviewMode(next));
+    return () => {
+      unsubTheme();
+      unsubPreview();
+    };
   }, []);
 
   useEffect(() => {
@@ -296,6 +337,9 @@ export default function ItemDetailScreen() {
     setBusy("");
     setVideoLoading(false);
     setInlinePlayer(null);
+    setWebViewLoading(false);
+    setWebViewError(false);
+    setFailedCoverUri("");
     navLockRef.current = false;
     isDraggingScrollRef.current = false;
     androidPanActiveRef.current = false;
@@ -359,10 +403,15 @@ export default function ItemDetailScreen() {
       const isYtPlaceholderDesc = isYt && (descStr.startsWith("By ") || descStr.startsWith("วิดีโอ YouTube"));
       const hasDesc = Boolean(descStr) && !isYtPlaceholderDesc;
       const isYtVideo = isYt && !/youtube\.com\/(?:post\/|@|channel\/|c\/|user\/)/i.test(targetUrl);
+      const isTtVideo = isTikTokVideoTarget(targetUrl, loaded.platform);
       const needsAutoEnrich =
         !isPrivateOrRestrictedItem(loaded) &&
         loaded.enrich_status !== "failed" &&
-        (!hasCover || !hasDesc || hasGenericTitle || (isYtVideo && !loaded.embed_url));
+        (!hasCover ||
+          !hasDesc ||
+          hasGenericTitle ||
+          (isYtVideo && !loaded.embed_url) ||
+          (isTtVideo && !loaded.embed_url));
 
       if (itemId && needsAutoEnrich && !_autoEnrichedItemIds.has(itemId)) {
         _autoEnrichedItemIds.add(itemId);
@@ -394,7 +443,13 @@ export default function ItemDetailScreen() {
 
   const mediaImages = useMemo(() => getPreviewMediaImages(item), [item]);
   const derivedVideo = useMemo(() => deriveVideoEmbedInfo(item), [item]);
-  const coverUri = resolveMobileThumbUrl(item) || mediaImages[0] || derivedVideo.thumbUrl || "";
+  const rawCoverUri = resolveMobileThumbUrl(item) || mediaImages[0] || derivedVideo.thumbUrl || "";
+  const coverUri = rawCoverUri && rawCoverUri !== failedCoverUri ? rawCoverUri : "";
+  const itemTargetUrl = String(item?.canonical_url || item?.url || "");
+  const isUnresolvedTikTokVideo = Boolean(
+    item && !derivedVideo.embedUrl && isTikTokVideoTarget(itemTargetUrl, item.platform),
+  );
+  const canPlayVideo = Boolean(derivedVideo.embedUrl || isUnresolvedTikTokVideo);
   const activeSlideIndex =
     mediaImages.length > 0 ? ((carouselIdx % mediaImages.length) + mediaImages.length) % mediaImages.length : 0;
   const activeSlideUri = mediaImages[activeSlideIndex] || coverUri;
@@ -431,14 +486,106 @@ export default function ItemDetailScreen() {
     });
   }
 
+  function handleCoverImageError(brokenUri: string) {
+    if (brokenUri) {
+      setFailedCoverUri(brokenUri);
+    }
+    const targetId = item?.id;
+    if (!item || !targetId || isPrivateOrRestrictedItem(item)) return;
+    if (_autoRefreshedBrokenCoverIds.has(targetId)) return;
+    _autoRefreshedBrokenCoverIds.add(targetId);
+    const startGen = getAuthGeneration();
+    void refreshLinkPreview(targetId)
+      .then((pvRes) => {
+        if (!mountedRef.current || getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
+        const st = String(pvRes.data?.status || "").toLowerCase();
+        if (pvRes.ok && st !== "failed" && pvRes.data) {
+          const rawNext = (pvRes.data.item ?? pvRes.data) as MobileLinkItem;
+          setItem((cur) => {
+            if (!cur || cur.id !== targetId) return cur;
+            const merged: MobileLinkItem = { ...cur, ...rawNext, id: targetId };
+            void upsertCachedLinkItem(merged).catch(() => {});
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
+  }
+
+  function handleToggleVideoPreviewMode() {
+    const next: VideoPreviewMode = videoPreviewMode === "inline" ? "sheet" : "inline";
+    setVideoPreviewMode(next);
+    void saveVideoPreviewMode(next);
+  }
+
+  async function openVideoInSafariSheet(
+    targetItem: MobileLinkItem,
+    activeEmbedUrl: string | null,
+    directMp4?: string | null,
+  ) {
+    const targetPlayUrl = resolveMobilePlayUrl(targetItem, activeEmbedUrl, directMp4);
+    if (!targetPlayUrl) {
+      openExternalUrlSafe(targetItem.url);
+      return;
+    }
+    try {
+      await WebBrowser.openBrowserAsync(targetPlayUrl, {
+        presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+        controlsColor: theme.accent,
+      });
+    } catch {
+      openExternalUrlSafe(targetPlayUrl);
+    }
+  }
+
   async function handlePlayVideo() {
-    if (!item || !derivedVideo.embedUrl || videoLoading) return;
+    if (!item || !canPlayVideo || videoLoading) return;
     const targetId = item.id;
     const startGen = getAuthGeneration();
     const playSeq = actionSeqRef.current;
+    let activeEmbedUrl = derivedVideo.embedUrl;
+
+    if (!activeEmbedUrl && isUnresolvedTikTokVideo && targetId) {
+      setVideoLoading(true);
+      try {
+        const pvRes = await refreshLinkPreview(targetId);
+        if (
+          !mountedRef.current ||
+          getAuthGeneration() !== startGen ||
+          activeIdRef.current !== targetId ||
+          actionSeqRef.current !== playSeq
+        ) {
+          return;
+        }
+        const st = String(pvRes.data?.status || "").toLowerCase();
+        if (pvRes.ok && st !== "failed" && pvRes.data) {
+          const rawNext = (pvRes.data.item ?? pvRes.data) as MobileLinkItem;
+          const merged: MobileLinkItem = { ...item, ...rawNext, id: targetId };
+          setItem(merged);
+          void upsertCachedLinkItem(merged).catch(() => {});
+          activeEmbedUrl = deriveVideoEmbedInfo(merged).embedUrl;
+        }
+      } catch {
+        // Fallback below
+      } finally {
+        if (mountedRef.current && activeIdRef.current === targetId) {
+          setVideoLoading(false);
+        }
+      }
+    }
+
+    if (!activeEmbedUrl) {
+      if (videoPreviewMode === "sheet") {
+        await openVideoInSafariSheet(item, null);
+      } else {
+        openExternalUrlSafe(item.url);
+      }
+      return;
+    }
+
     const isIg =
       String(item.platform || "").toLowerCase() === "instagram" ||
-      /instagram\.com/i.test(String(item.url || ""));
+      /instagram\.com/i.test(String(item.canonical_url || item.url || ""));
 
     let directMp4: string | null = null;
     if (isIg && targetId) {
@@ -473,8 +620,15 @@ export default function ItemDetailScreen() {
       return;
     }
 
-    const playerSource = resolveInlinePlayerSource(derivedVideo.embedUrl, directMp4);
+    if (videoPreviewMode === "sheet") {
+      await openVideoInSafariSheet(item, activeEmbedUrl, directMp4);
+      return;
+    }
+
+    const playerSource = resolveInlinePlayerSource(activeEmbedUrl, directMp4);
     if (playerSource) {
+      setWebViewError(false);
+      setWebViewLoading(true);
       setInlinePlayer(playerSource);
       return;
     }
@@ -1051,7 +1205,7 @@ export default function ItemDetailScreen() {
   const activeTags = parseTagList(tagsText);
   const activeAspect =
     (activeSlideUri && imageRatios[activeSlideUri]) ||
-    (derivedVideo.embedUrl && derivedVideo.isVertical ? 0.8 : 1.58);
+    (canPlayVideo && (derivedVideo.isVertical || isUnresolvedTikTokVideo) ? 0.8 : 1.58);
   const maxMediaWidth = Math.max(220, windowWidth - 32);
   const computedMediaHeight = Math.round(Math.min(390, maxMediaWidth / activeAspect));
   const totalSlides = mediaImages.length;
@@ -1122,26 +1276,89 @@ export default function ItemDetailScreen() {
           {renderEdgeNavHint("prev")}
 
         {/* Rich Preview Box */}
-        {derivedVideo.embedUrl ? (
+        {canPlayVideo ? (
           inlinePlayer ? (
             <View style={[styles.mediaContainer, { height: computedMediaHeight }]}>
               <WebView
+                allowsInlineMediaPlayback
                 key={`${item.id}-${inlinePlayer.kind === "uri" ? inlinePlayer.uri : "html"}`}
                 source={
                   inlinePlayer.kind === "html"
                     ? { html: inlinePlayer.html, baseUrl: inlinePlayer.baseUrl }
                     : { uri: inlinePlayer.uri }
                 }
-                style={styles.mediaFill}
-                allowsInlineMediaPlayback
+                containerStyle={styles.webViewContainer}
+                style={[styles.mediaFill, styles.webViewSurface]}
                 mediaPlaybackRequiresUserAction={false}
                 allowsFullscreenVideo
+                allowsAirPlayForMediaPlayback
+                allowsPictureInPictureMediaPlayback
                 javaScriptEnabled
                 domStorageEnabled
-                scrollEnabled={false}
+                sharedCookiesEnabled
+                thirdPartyCookiesEnabled
+                userAgent={INLINE_PLAYER_UA}
+                scrollEnabled={inlinePlayer.kind === "uri"}
                 bounces={false}
-                originWhitelist={["https://*"]}
+                originWhitelist={["*"]}
+                onShouldStartLoadWithRequest={(req) =>
+                  isAllowedInlinePlayerRequestUrl(String(req?.url || ""))
+                }
+                onLoadStart={() => setWebViewLoading(true)}
+                onLoadEnd={() => setWebViewLoading(false)}
+                onError={() => {
+                  setWebViewLoading(false);
+                  setWebViewError(true);
+                }}
+                onHttpError={(e) => {
+                  const code = e.nativeEvent?.statusCode ?? 0;
+                  const errUrl = String(e.nativeEvent?.url || "");
+                  if (
+                    code >= 400 &&
+                    (!errUrl || errUrl.includes("/player/v1/") || errUrl.includes("/embed"))
+                  ) {
+                    setWebViewLoading(false);
+                    setWebViewError(true);
+                  }
+                }}
               />
+              {webViewLoading && !webViewError ? (
+                <View style={styles.webViewLoadingOverlay} pointerEvents="none">
+                  <ActivityIndicator color="#FFFFFF" />
+                </View>
+              ) : null}
+              {webViewError ? (
+                <View style={styles.webViewErrorOverlay}>
+                  <Text style={styles.webViewErrorText}>ไม่สามารถเล่นวิดีโอในแอปได้</Text>
+                  <View style={styles.webViewErrorBtnRow}>
+                    <Pressable
+                      style={styles.webViewFallbackBtn}
+                      onPress={() => {
+                        setInlinePlayer(null);
+                        void openVideoInSafariSheet(item, derivedVideo.embedUrl);
+                      }}
+                    >
+                      <Text style={styles.webViewFallbackBtnText}>เปิดด้วย Safari Sheet</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.webViewFallbackBtnSecondary}
+                      onPress={() => openExternalUrlSafe(item.url)}
+                    >
+                      <Text style={styles.webViewFallbackBtnSecondaryText}>เปิดลิงก์ต้นฉบับ</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
+              <Pressable
+                style={styles.externalPlayerBtn}
+                onPress={() => openExternalUrlSafe(item.url)}
+                hitSlop={8}
+              >
+                <View style={styles.inlineIconRow}>
+                  <Ionicons name="open-outline" size={12} color="#FFFFFF" />
+                  <Text style={styles.zoomBtnText}>เปิดต้นฉบับ</Text>
+                </View>
+              </Pressable>
               <Pressable style={styles.zoomBtn} onPress={() => setInlinePlayer(null)} hitSlop={8}>
                 <View style={styles.inlineIconRow}>
                   <Ionicons name="close" size={12} color="#FFFFFF" />
@@ -1155,7 +1372,12 @@ export default function ItemDetailScreen() {
               onPress={() => void handlePlayVideo()}
             >
               {coverUri ? (
-                <Image source={{ uri: coverUri }} style={styles.mediaFill} resizeMode="cover" />
+                <Image
+                  source={{ uri: coverUri }}
+                  style={styles.mediaFill}
+                  resizeMode="cover"
+                  onError={() => handleCoverImageError(coverUri)}
+                />
               ) : (
                 <View style={styles.videoFallbackPoster} />
               )}
@@ -1168,9 +1390,33 @@ export default function ItemDetailScreen() {
               </View>
               <View style={styles.mediaBadge}>
                 <Text style={styles.mediaBadgeText}>
-                  {derivedVideo.platform || platBadge} · {videoLoading ? "กำลังเตรียมคลิป..." : "แตะเพื่อเล่น"}
+                  {derivedVideo.platform || platBadge} ·{" "}
+                  {videoLoading
+                    ? "กำลังเตรียมคลิป..."
+                    : videoPreviewMode === "sheet"
+                      ? "แตะเพื่อเปิด Safari Sheet"
+                      : "แตะเพื่อเล่น"}
                 </Text>
               </View>
+              <Pressable
+                style={styles.zoomBtn}
+                hitSlop={8}
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  handleToggleVideoPreviewMode();
+                }}
+              >
+                <View style={styles.inlineIconRow}>
+                  <Ionicons
+                    name={videoPreviewMode === "sheet" ? "browsers-outline" : "play-circle-outline"}
+                    size={12}
+                    color="#FFFFFF"
+                  />
+                  <Text style={styles.zoomBtnText}>
+                    {videoPreviewMode === "sheet" ? "โหมด: Safari Sheet" : "โหมด: เล่นในแอป"}
+                  </Text>
+                </View>
+              </Pressable>
             </Pressable>
           )
         ) : totalSlides >= 2 ? (
@@ -1228,7 +1474,12 @@ export default function ItemDetailScreen() {
         ) : coverUri ? (
           <View style={[styles.mediaContainer, { height: computedMediaHeight }]}>
             <Pressable style={styles.mediaFill} onPress={() => setLightboxOpen(true)}>
-              <Image source={{ uri: coverUri }} style={styles.mediaFill} resizeMode="cover" />
+              <Image
+                source={{ uri: coverUri }}
+                style={styles.mediaFill}
+                resizeMode="cover"
+                onError={() => handleCoverImageError(coverUri)}
+              />
             </Pressable>
             <Pressable style={styles.zoomBtn} onPress={() => setLightboxOpen(true)}>
               <View style={styles.inlineIconRow}>
@@ -1994,6 +2245,73 @@ const styles = StyleSheet.create({
   zoomBtnText: {
     color: "#FFFFFF",
     fontSize: 11,
+    fontWeight: "700",
+  },
+  externalPlayerBtn: {
+    position: "absolute",
+    top: 10,
+    left: 10,
+    backgroundColor: "rgba(17, 24, 39, 0.72)",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  webViewContainer: {
+    width: "100%",
+    height: "100%",
+    flex: 1,
+    alignSelf: "stretch",
+    backgroundColor: "#000000",
+  },
+  webViewSurface: {
+    backgroundColor: "#000000",
+  },
+  webViewLoadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(15, 23, 42, 0.35)",
+  },
+  webViewErrorOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(15, 23, 42, 0.92)",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    gap: 10,
+  },
+  webViewErrorText: {
+    color: "#F8FAFC",
+    fontSize: 13,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  webViewErrorBtnRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+  },
+  webViewFallbackBtn: {
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  webViewFallbackBtnText: {
+    color: "#0F172A",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  webViewFallbackBtnSecondary: {
+    backgroundColor: "rgba(255, 255, 255, 0.16)",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  webViewFallbackBtnSecondaryText: {
+    color: "#FFFFFF",
+    fontSize: 12,
     fontWeight: "700",
   },
   carouselArrow: {

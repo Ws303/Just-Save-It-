@@ -1,5 +1,6 @@
 export type AppThemeMode = "cream" | "white" | "dark";
 export type FigmaAccentThemeId = "sharely" | "christmas" | "collab";
+export type VideoPreviewMode = "inline" | "sheet";
 export type WorkflowStatus = "inbox" | "todo" | "done" | "archived";
 
 export interface StoredUser {
@@ -128,6 +129,7 @@ const KEYS = {
   aiConfig: "sherlink_mobile_ai_config",
   aiApiKey: "sherlink_mobile_ai_api_key",
   figmaTheme: "sherlink_mobile_figma_theme",
+  videoPreviewMode: "jsi_mobile_video_preview_mode",
 };
 
 const memoryStore = new Map<string, string>();
@@ -181,12 +183,138 @@ function toSecureStorageBackend(mod: unknown): StorageBackend | null {
 
 let _testStandardBackend: StorageBackend | null = null;
 let _testSecureBackend: StorageBackend | null = null;
+let _testSharedAuthBackend: SharedIosAuthBackend | null = null;
+let _hasTestSharedAuthBackend = false;
+let _sharedIosAuthPromise: Promise<SharedIosAuthBackend | null> | null = null;
+
+export interface SharedIosAuthState {
+  status: "session" | "logged_out" | "empty";
+  session?: StoredSession | null;
+}
+
+export interface SharedIosAuthBackend {
+  getSessionState: () => Promise<SharedIosAuthState>;
+  saveSession: (session: StoredSession) => Promise<void>;
+  markLoggedOut: () => Promise<void>;
+}
 
 export function __setStorageBackendsForTests(
   backends: { standard?: StorageBackend | null; secure?: StorageBackend | null } | null,
 ): void {
   _testStandardBackend = backends?.standard ?? null;
   _testSecureBackend = backends?.secure ?? null;
+}
+
+export function __setSharedAuthBackendForTests(backend?: SharedIosAuthBackend | null): void {
+  if (backend === undefined) {
+    _hasTestSharedAuthBackend = false;
+    _testSharedAuthBackend = null;
+  } else {
+    _hasTestSharedAuthBackend = true;
+    _testSharedAuthBackend = backend;
+  }
+}
+
+function getDefaultSharedApiBaseUrl(): string {
+  const raw =
+    typeof process !== "undefined" && process.env?.EXPO_PUBLIC_API_BASE_URL
+      ? String(process.env.EXPO_PUBLIC_API_BASE_URL).trim()
+      : "";
+  const clean = raw.replace(/\/+$/, "");
+  return /^https?:\/\//i.test(clean) ? clean : "https://just-save-it-api.onrender.com";
+}
+
+function normalizeSharedSession(raw: unknown): StoredSession | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const accessToken = typeof obj.access_token === "string" ? obj.access_token.trim() : "";
+  if (!accessToken) return null;
+  const refreshToken = typeof obj.refresh_token === "string" ? obj.refresh_token.trim() : "";
+  const expiresAt = typeof obj.expires_at === "number" ? obj.expires_at : undefined;
+  const rawUser = obj.user && typeof obj.user === "object" ? (obj.user as Record<string, unknown>) : null;
+  const user: StoredUser | null = rawUser
+    ? {
+        id: String(rawUser.id || "").trim(),
+        email: String(rawUser.email || "").trim(),
+        display_name: typeof rawUser.display_name === "string" ? rawUser.display_name : undefined,
+        tier: typeof rawUser.tier === "string" ? rawUser.tier : undefined,
+      }
+    : null;
+  return {
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expires_at: expiresAt,
+    user,
+  };
+}
+
+async function getSharedIosAuthBackend(): Promise<SharedIosAuthBackend | null> {
+  if (_hasTestSharedAuthBackend) return _testSharedAuthBackend;
+  if (!_sharedIosAuthPromise) {
+    _sharedIosAuthPromise = Promise.resolve().then(() => {
+      try {
+        // Use CommonJS require instead of dynamic import() so Metro does not run metroImportAll
+        // across every lazy getter on react-native (which triggers PushNotificationIOS invariant).
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const rn = require("react-native") as {
+          Platform?: { OS?: string };
+          NativeModules?: {
+            SherlinkSharedAuth?: {
+              getSessionState?: () => Promise<{ status?: string; sessionJson?: string }>;
+              saveSession?: (sessionJson: string) => Promise<boolean>;
+              markLoggedOut?: () => Promise<boolean>;
+            };
+          };
+        };
+        if (rn?.Platform?.OS !== "ios") return null;
+        const nativeMod = rn?.NativeModules?.SherlinkSharedAuth;
+        if (
+          !nativeMod ||
+          typeof nativeMod.getSessionState !== "function" ||
+          typeof nativeMod.saveSession !== "function" ||
+          typeof nativeMod.markLoggedOut !== "function"
+        ) {
+          return null;
+        }
+        return {
+          async getSessionState(): Promise<SharedIosAuthState> {
+            const res = await nativeMod.getSessionState!();
+            if (res?.status === "session" && typeof res.sessionJson === "string" && res.sessionJson.trim()) {
+              try {
+                const parsed = normalizeSharedSession(JSON.parse(res.sessionJson));
+                if (parsed) {
+                  return { status: "session", session: parsed };
+                }
+              } catch {
+                return { status: "empty" };
+              }
+            }
+            if (res?.status === "logged_out") {
+              return { status: "logged_out" };
+            }
+            return { status: "empty" };
+          },
+          async saveSession(session: StoredSession): Promise<void> {
+            const payload = {
+              access_token: session.access_token,
+              refresh_token: session.refresh_token,
+              expires_at: session.expires_at,
+              api_base_url: getDefaultSharedApiBaseUrl(),
+              user: session.user,
+              updated_at: Math.floor(Date.now() / 1000),
+            };
+            await nativeMod.saveSession!(JSON.stringify(payload));
+          },
+          async markLoggedOut(): Promise<void> {
+            await nativeMod.markLoggedOut!();
+          },
+        };
+      } catch {
+        return null;
+      }
+    });
+  }
+  return _sharedIosAuthPromise;
 }
 
 async function getSecureSessionBackend(): Promise<StorageBackend> {
@@ -243,7 +371,22 @@ async function writeJson(key: string, value: unknown): Promise<void> {
   await backend.setItem(key, JSON.stringify(value));
 }
 
-async function _loadSessionUnlocked(): Promise<StoredSession | null> {
+async function _clearUserScopedStorageUnlocked(
+  secureBackend: StorageBackend,
+  fallbackBackend: StorageBackend,
+): Promise<void> {
+  _memWorkspaceCache = null;
+  await fallbackBackend.removeItem(KEYS.cache);
+  await fallbackBackend.removeItem(KEYS.offlineQueue);
+  await fallbackBackend.removeItem(KEYS.pushDevice);
+  await fallbackBackend.removeItem(KEYS.aiConfig);
+  await secureBackend.removeItem(KEYS.aiApiKey);
+  if (secureBackend !== fallbackBackend) {
+    await fallbackBackend.removeItem(KEYS.aiApiKey);
+  }
+}
+
+async function _readLocalSessionOnlyUnlocked(): Promise<StoredSession | null> {
   const secureBackend = await getSecureSessionBackend();
   const raw = await secureBackend.getItem(KEYS.session);
   if (raw) {
@@ -267,6 +410,58 @@ async function _loadSessionUnlocked(): Promise<StoredSession | null> {
   return null;
 }
 
+async function _loadSessionUnlocked(): Promise<StoredSession | null> {
+  const sharedBackend = await getSharedIosAuthBackend();
+  if (!sharedBackend) {
+    return _readLocalSessionOnlyUnlocked();
+  }
+
+  const sharedState = await sharedBackend.getSessionState().catch(() => null);
+  const localSess = await _readLocalSessionOnlyUnlocked();
+
+  if (sharedState?.status === "session" && sharedState.session?.access_token) {
+    const sharedSess = sharedState.session;
+    const sharedUid = resolveSessionUserId(sharedSess);
+    const localUid = resolveSessionUserId(localSess);
+    const secureBackend = await getSecureSessionBackend();
+    const fallbackBackend = await getStorageBackend();
+    if (localUid && sharedUid && localUid !== sharedUid) {
+      await _clearUserScopedStorageUnlocked(secureBackend, fallbackBackend);
+    }
+    const needsLocalUpdate =
+      !localSess ||
+      localSess.access_token !== sharedSess.access_token ||
+      localSess.refresh_token !== sharedSess.refresh_token ||
+      localUid !== sharedUid;
+    if (needsLocalUpdate) {
+      await secureBackend.setItem(KEYS.session, JSON.stringify(sharedSess));
+      if (secureBackend !== fallbackBackend) {
+        await fallbackBackend.removeItem(KEYS.session);
+      }
+    }
+    return sharedSess;
+  }
+
+  if (sharedState?.status === "logged_out") {
+    if (localSess || _activeUserId) {
+      const secureBackend = await getSecureSessionBackend();
+      const fallbackBackend = await getStorageBackend();
+      await secureBackend.removeItem(KEYS.session);
+      if (secureBackend !== fallbackBackend) {
+        await fallbackBackend.removeItem(KEYS.session);
+      }
+      await _clearUserScopedStorageUnlocked(secureBackend, fallbackBackend);
+      _activeUserId = "";
+    }
+    return null;
+  }
+
+  if (localSess?.access_token) {
+    await sharedBackend.saveSession(localSess).catch(() => {});
+  }
+  return localSess;
+}
+
 export async function loadSession(): Promise<StoredSession | null> {
   const startGen = _authGeneration;
   const startClearEpoch = _clearEpoch;
@@ -276,6 +471,47 @@ export async function loadSession(): Promise<StoredSession | null> {
       _activeUserId = resolveSessionUserId(sess);
     }
     return sess;
+  });
+}
+
+export async function syncSessionFromSharedAuth(): Promise<{
+  changed: boolean;
+  signedOut: boolean;
+  switchedAccount: boolean;
+  session: StoredSession | null;
+}> {
+  return runSerializedAuthStorage(async () => {
+    const sharedBackend = await getSharedIosAuthBackend();
+    if (!sharedBackend) {
+      const current = await _readLocalSessionOnlyUnlocked();
+      return { changed: false, signedOut: false, switchedAccount: false, session: current };
+    }
+    const prevLocal = await _readLocalSessionOnlyUnlocked();
+    const prevUid = resolveSessionUserId(prevLocal) || _activeUserId;
+    const prevHadSession = Boolean(prevLocal?.access_token || prevUid);
+
+    const nextSess = await _loadSessionUnlocked();
+    const nextUid = resolveSessionUserId(nextSess);
+    const nextHasSession = Boolean(nextSess?.access_token);
+
+    if (prevHadSession && !nextHasSession) {
+      _authGeneration += 1;
+      _activeUserId = "";
+      return { changed: true, signedOut: true, switchedAccount: false, session: null };
+    }
+
+    const switchedAccount = Boolean(prevHadSession && nextHasSession && prevUid && nextUid && prevUid !== nextUid);
+    const loggedInFromEmpty = Boolean(!prevHadSession && nextHasSession);
+    if (switchedAccount || loggedInFromEmpty) {
+      _authGeneration += 1;
+      _activeUserId = nextUid;
+      return { changed: true, signedOut: false, switchedAccount, session: nextSess };
+    }
+
+    if (nextHasSession && nextUid && !_activeUserId) {
+      _activeUserId = nextUid;
+    }
+    return { changed: false, signedOut: false, switchedAccount: false, session: nextSess };
   });
 }
 
@@ -385,15 +621,7 @@ export async function saveSession(
     if (shouldClearStorage) {
       _authGeneration += 1;
       if (activeExpectedGen !== undefined) activeExpectedGen = _authGeneration;
-      _memWorkspaceCache = null;
-      await fallbackBackend.removeItem(KEYS.cache);
-      await fallbackBackend.removeItem(KEYS.offlineQueue);
-      await fallbackBackend.removeItem(KEYS.pushDevice);
-      await fallbackBackend.removeItem(KEYS.aiConfig);
-      await secureBackend.removeItem(KEYS.aiApiKey);
-      if (secureBackend !== fallbackBackend) {
-        await fallbackBackend.removeItem(KEYS.aiApiKey);
-      }
+      await _clearUserScopedStorageUnlocked(secureBackend, fallbackBackend);
       if (isStaleExpectedGen()) return false;
     } else if (shouldBumpGen) {
       _authGeneration += 1;
@@ -421,6 +649,10 @@ export async function saveSession(
       }
       return false;
     }
+    const sharedBackend = await getSharedIosAuthBackend();
+    if (sharedBackend) {
+      await sharedBackend.saveSession(session).catch(() => {});
+    }
     if (shouldBumpGen) {
       // Re-bump after storage commit so any concurrent read during IPC fails its generation check.
       _authGeneration += 1;
@@ -445,14 +677,11 @@ export async function clearSession(): Promise<void> {
     if (secureBackend !== fallbackBackend) {
       await fallbackBackend.removeItem(KEYS.session);
     }
-    await fallbackBackend.removeItem(KEYS.cache);
-    await fallbackBackend.removeItem(KEYS.offlineQueue);
     await fallbackBackend.removeItem(KEYS.pkceVerifier);
-    await fallbackBackend.removeItem(KEYS.pushDevice);
-    await fallbackBackend.removeItem(KEYS.aiConfig);
-    await secureBackend.removeItem(KEYS.aiApiKey);
-    if (secureBackend !== fallbackBackend) {
-      await fallbackBackend.removeItem(KEYS.aiApiKey);
+    await _clearUserScopedStorageUnlocked(secureBackend, fallbackBackend);
+    const sharedBackend = await getSharedIosAuthBackend();
+    if (sharedBackend) {
+      await sharedBackend.markLoggedOut().catch(() => {});
     }
     _authGeneration += 1;
   });
@@ -1040,6 +1269,32 @@ export async function saveFigmaAccentTheme(id: FigmaAccentThemeId): Promise<void
   await backend.setItem(KEYS.figmaTheme, id);
   for (const listener of _figmaThemeListeners) {
     listener(id);
+  }
+}
+
+type VideoPreviewModeListener = (mode: VideoPreviewMode) => void;
+const _videoPreviewModeListeners = new Set<VideoPreviewModeListener>();
+
+export function subscribeVideoPreviewMode(listener: VideoPreviewModeListener): () => void {
+  _videoPreviewModeListeners.add(listener);
+  return () => {
+    _videoPreviewModeListeners.delete(listener);
+  };
+}
+
+export async function loadVideoPreviewMode(): Promise<VideoPreviewMode> {
+  const backend = await getStorageBackend();
+  const raw = await backend.getItem(KEYS.videoPreviewMode);
+  if (raw === "sheet" || raw === "inline") return raw;
+  return "inline";
+}
+
+export async function saveVideoPreviewMode(mode: VideoPreviewMode): Promise<void> {
+  const next: VideoPreviewMode = mode === "sheet" ? "sheet" : "inline";
+  const backend = await getStorageBackend();
+  await backend.setItem(KEYS.videoPreviewMode, next);
+  for (const listener of _videoPreviewModeListeners) {
+    listener(next);
   }
 }
 
