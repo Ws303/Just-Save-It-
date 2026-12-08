@@ -475,10 +475,21 @@ export default function ItemDetailScreen() {
     };
   }, [activeSlideUri, imageRatios]);
 
-  function openExternalUrlSafe(rawInput?: string | null) {
+  function openExternalUrlSafe(rawInput?: string | null, options?: { forceExternal?: boolean }) {
     const rawUrl = String(rawInput ?? item?.url ?? "").trim();
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(rawUrl)) {
       Alert.alert("ลิงก์ไม่ปลอดภัย", "อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น");
+      return;
+    }
+    if (videoPreviewMode === "sheet" && !options?.forceExternal) {
+      void WebBrowser.openBrowserAsync(rawUrl, {
+        presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+        controlsColor: theme.accent,
+      }).catch(() => {
+        void Linking.openURL(rawUrl).catch(() => {
+          Alert.alert("ไม่สามารถเปิดลิงก์ได้", "กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง");
+        });
+      });
       return;
     }
     void Linking.openURL(rawUrl).catch(() => {
@@ -525,7 +536,7 @@ export default function ItemDetailScreen() {
   ) {
     const targetPlayUrl = resolveMobilePlayUrl(targetItem, activeEmbedUrl, directMp4);
     if (!targetPlayUrl) {
-      openExternalUrlSafe(targetItem.url);
+      openExternalUrlSafe(targetItem.url, { forceExternal: true });
       return;
     }
     try {
@@ -534,7 +545,7 @@ export default function ItemDetailScreen() {
         controlsColor: theme.accent,
       });
     } catch {
-      openExternalUrlSafe(targetPlayUrl);
+      openExternalUrlSafe(targetPlayUrl, { forceExternal: true });
     }
   }
 
@@ -1663,7 +1674,9 @@ export default function ItemDetailScreen() {
           style={[styles.stickyOpenBtn, { backgroundColor: theme.accent }]}
           onPress={() => openExternalUrlSafe(item.url)}
         >
-          <Text style={styles.stickyOpenBtnText}>เปิดลิงก์ต้นฉบับ</Text>
+          <Text style={styles.stickyOpenBtnText}>
+            {videoPreviewMode === "sheet" ? "เปิดลิงก์ใน Safari Sheet" : "เปิดลิงก์ต้นฉบับ"}
+          </Text>
         </Pressable>
       </View>
 
