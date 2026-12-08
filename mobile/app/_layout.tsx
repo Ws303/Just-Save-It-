@@ -18,6 +18,7 @@ import { StatusBar } from "expo-status-bar";
 import {
   acceptFolderInvite,
   completeOAuthWithTokens,
+  ensureFreshSession,
   exchangeOAuthCode,
   fetchWorkspace,
   flushOfflineQueue,
@@ -137,6 +138,7 @@ function RootLayoutContent() {
             return;
           }
           if (!syncRes.session?.access_token) return;
+          await ensureFreshSession().catch(() => {});
           const sessionKey = syncRes.session.user?.id || syncRes.session.access_token;
           if (routeHeadRef.current === "login" && !isShareSheetLoginFlowActive()) {
             router.replace("/(tabs)");
@@ -256,6 +258,7 @@ function RootLayoutContent() {
           router.replace("/(tabs)");
         }
 
+        await ensureFreshSession().catch(() => {});
         const sessionKey = session.user?.id || session.access_token;
         if (hydratedUserRef.current !== sessionKey) {
           hydratedUserRef.current = sessionKey;

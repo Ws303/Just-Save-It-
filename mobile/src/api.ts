@@ -74,7 +74,8 @@ type WorkspacePayload = {
   offline: boolean;
 };
 
-let _refreshInFlightPromise: Promise<boolean> | null = null;
+export type RefreshOutcome = "ok" | "invalid" | "transient";
+let _refreshInFlightPromise: Promise<RefreshOutcome> | null = null;
 let _refreshInFlightGen = -1;
 let _workspaceInFlightPromise: Promise<WorkspacePayload> | null = null;
 let _workspaceInFlightGen = -1;
@@ -536,16 +537,39 @@ export async function exchangeOAuthCode(code: string): Promise<ApiResult<StoredS
   }
 }
 
-export async function refreshSession(): Promise<boolean> {
+function decodeJwtExpSeconds(token: string): number | null {
+  try {
+    const parts = String(token || "").split(".");
+    if (parts.length !== 3) return null;
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const json =
+      typeof atob === "function"
+        ? atob(padded)
+        : typeof Buffer !== "undefined"
+          ? Buffer.from(padded, "base64").toString("utf8")
+          : "";
+    if (!json) return null;
+    const parsed = JSON.parse(json) as { exp?: unknown };
+    return typeof parsed?.exp === "number" ? parsed.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshSessionDetailed(): Promise<RefreshOutcome> {
   const startGen = getAuthGeneration();
   const startClearEpoch = getClearEpoch();
   if (_refreshInFlightPromise && _refreshInFlightGen === startGen) {
     return _refreshInFlightPromise;
   }
-  const task = (async (): Promise<boolean> => {
+  const task = (async (): Promise<RefreshOutcome> => {
     const current = await loadSession();
-    if (!current?.refresh_token || getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
-      return false;
+    if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
+      return "transient";
+    }
+    if (!current?.refresh_token) {
+      return "invalid";
     }
     try {
       const resp = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
@@ -556,18 +580,37 @@ export async function refreshSession(): Promise<boolean> {
         },
         body: JSON.stringify({ refresh_token: current.refresh_token }),
       });
-      if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) return false;
+      if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) return "transient";
       const data = await parseJsonSafe(resp);
       const accessToken = typeof data?.access_token === "string" ? data.access_token : "";
-      if (!resp.ok || !accessToken) return false;
+      if (!resp.ok || !accessToken) {
+        if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+          // Check if Share Extension or another process already rotated the token in Shared Keychain
+          const latest = await loadSession().catch(() => null);
+          if (
+            latest?.access_token &&
+            latest.refresh_token &&
+            latest.refresh_token !== current.refresh_token &&
+            latest.access_token !== current.access_token
+          ) {
+            return "ok";
+          }
+          return "invalid";
+        }
+        return "transient";
+      }
       const rawUser = data?.user as JsonRecord | undefined;
       const rawMeta = rawUser?.user_metadata as JsonRecord | undefined;
-      if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) return false;
+      if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) return "transient";
+      const nextExp =
+        typeof data?.expires_at === "number"
+          ? data.expires_at
+          : decodeJwtExpSeconds(accessToken) ?? current.expires_at;
       const saved = await saveSession(
         {
           access_token: accessToken,
           refresh_token: typeof data?.refresh_token === "string" ? data.refresh_token : current.refresh_token,
-          expires_at: typeof data?.expires_at === "number" ? data.expires_at : current.expires_at,
+          expires_at: nextExp,
           user: rawUser
             ? {
                 id: String(rawUser.id || current.user?.id || ""),
@@ -582,9 +625,9 @@ export async function refreshSession(): Promise<boolean> {
           expectedClearEpoch: startClearEpoch,
         },
       );
-      return saved;
+      return saved ? "ok" : "transient";
     } catch {
-      return false;
+      return "transient";
     }
   })();
   _refreshInFlightPromise = task;
@@ -597,6 +640,21 @@ export async function refreshSession(): Promise<boolean> {
       _refreshInFlightGen = -1;
     }
   }
+}
+
+export async function refreshSession(): Promise<boolean> {
+  return (await refreshSessionDetailed()) === "ok";
+}
+
+export async function ensureFreshSession(minRemainingSeconds = 300): Promise<boolean> {
+  const session = await loadSession().catch(() => null);
+  if (!session?.access_token || !session?.refresh_token) return false;
+  const exp = typeof session.expires_at === "number" ? session.expires_at : decodeJwtExpSeconds(session.access_token);
+  if (!exp) return true;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (exp - nowSec >= minRemainingSeconds) return true;
+  const outcome = await refreshSessionDetailed();
+  return outcome !== "invalid";
 }
 
 type SessionExpiredListener = () => void;
@@ -654,18 +712,23 @@ export async function apiFetch<T = JsonRecord>(
       return { ok: false, status: 401, data: null, error: "Session changed" };
     }
 
+    let shouldClearOn401 = true;
     if (resp.status === 401 && !options.skipRetry && session?.refresh_token) {
-      const okRefresh = await refreshSession();
+      const refreshOutcome = await refreshSessionDetailed();
       if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
         return { ok: false, status: 401, data: null, error: "Session changed" };
       }
-      if (okRefresh) {
+      if (refreshOutcome === "ok") {
         return apiFetch<T>(path, { ...options, skipRetry: true });
+      }
+      if (refreshOutcome === "transient") {
+        shouldClearOn401 = false;
       }
     }
 
     if (
       resp.status === 401 &&
+      shouldClearOn401 &&
       !options.skipClearOn401 &&
       session?.access_token &&
       getAuthGeneration() === startGen &&

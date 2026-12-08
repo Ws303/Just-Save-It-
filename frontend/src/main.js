@@ -19,6 +19,7 @@ import { apiClient } from "./services/apiClient.js";
 import {
   getAuthMode,
   hasValidSession,
+  hasRefreshableSession,
   isProtectedScreen,
   isProtectedViewport,
   handleSupabaseAuthChange,
@@ -246,7 +247,7 @@ function renderApp() {
           ? "err"
           : "";
 
-  const isUnlocked = hasValidSession(state) || state.ui.authGuardEnabled === false;
+  const isUnlocked = hasRefreshableSession(state) || state.ui.authGuardEnabled === false;
   const quickButtons = [
     { id: "login", label: "10 Login", protected: false },
     { id: "home", label: "11 Home", protected: true },
@@ -2863,7 +2864,7 @@ if (bootParams.inviteToken) {
   store.state.ui.screen = "inviteLanding";
 } else if (
   store.state.ui.authGuardEnabled !== false &&
-  !hasValidSession(store.state) &&
+  !hasRefreshableSession(store.state) &&
   (isProtectedScreen(store.state.ui.screen) || isProtectedViewport(store.state.ui.viewportMode))
 ) {
   store.state.ui.viewportMode = resolveDefaultViewportMode();
@@ -2875,21 +2876,36 @@ renderApp();
 
 let _lastHydratedUserId = "";
 let _jwtRefreshTimer = null;
+let _jwtVisibilityBound = false;
+
+async function refreshJwtIfNeeded() {
+  const apiState = store.state.api;
+  if (apiState.mode !== "live" || !store.state.data.user?.isAuthenticated || !apiState.refreshToken) return;
+  const exp = Number(apiState.jwtClaims?.exp || 0);
+  const secondsLeft = exp ? exp - Math.floor(Date.now() / 1000) : 0;
+  if (!exp || secondsLeft < 300) {
+    const res = await apiClient.refreshSession().catch(() => null);
+    if (res?.ok && store.state.api.bearerToken) {
+      refreshRealtimeAccessToken(store.state.api.bearerToken);
+    }
+  }
+}
 
 function ensureJwtAutoRefresh() {
-  if (_jwtRefreshTimer || typeof setInterval === "undefined") return;
-  _jwtRefreshTimer = setInterval(async () => {
-    const apiState = store.state.api;
-    if (apiState.mode !== "live" || !store.state.data.user?.isAuthenticated || !apiState.refreshToken) return;
-    const exp = Number(apiState.jwtClaims?.exp || 0);
-    if (!exp) return;
-    const secondsLeft = exp - Math.floor(Date.now() / 1000);
-    if (secondsLeft < 300) {
-      const res = await apiClient.refreshSession().catch(() => null);
-      if (res?.ok && store.state.api.bearerToken) {
-        refreshRealtimeAccessToken(store.state.api.bearerToken);
+  if (!_jwtVisibilityBound && typeof document !== "undefined" && typeof window !== "undefined") {
+    _jwtVisibilityBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        void refreshJwtIfNeeded();
       }
-    }
+    });
+    window.addEventListener("focus", () => {
+      void refreshJwtIfNeeded();
+    });
+  }
+  if (_jwtRefreshTimer || typeof setInterval === "undefined") return;
+  _jwtRefreshTimer = setInterval(() => {
+    void refreshJwtIfNeeded();
   }, 60000);
 }
 
@@ -3012,6 +3028,25 @@ supabaseAuth
       if ((store.state.api?.authGeneration || 0) === _bootSupabaseAuthGen && cbRes?.ok && hasValidSession(store.state)) {
         hydrateOnceIfNeeded();
         completePostAuthNavigation(bootParams.inviteToken ? "inviteLanding" : "home");
+      }
+    } else if (
+      (store.state.api?.authGeneration || 0) === _bootSupabaseAuthGen &&
+      !hasValidSession(store.state) &&
+      hasRefreshableSession(store.state)
+    ) {
+      const refRes = await apiClient.refreshSession().catch(() => null);
+      if ((store.state.api?.authGeneration || 0) === _bootSupabaseAuthGen) {
+        if (refRes?.ok && hasValidSession(store.state)) {
+          hydrateOnceIfNeeded();
+          if (store.state.ui.screen === "login") {
+            completePostAuthNavigation(bootParams.inviteToken ? "inviteLanding" : "home");
+          }
+        } else if (refRes && !refRes.ok && !refRes.stale && (refRes.status === 400 || refRes.status === 401 || refRes.status === 403)) {
+          store.clearSession({
+            redirectToLogin: store.state.ui.authGuardEnabled !== false,
+            authError: refRes.error || "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่",
+          });
+        }
       }
     }
     if (bootParams.oauthCode && typeof window !== "undefined" && window.history?.replaceState) {

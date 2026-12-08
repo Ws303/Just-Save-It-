@@ -583,6 +583,7 @@ async function dispatchRequest({
       return staleAuthResult();
     }
 
+    let refreshNetworkError = false;
     if (
       resp.status === 401 &&
       !skipAuthRefresh &&
@@ -601,6 +602,8 @@ async function dispatchRequest({
         if (!isAuthContextCurrent(startKey)) {
           return staleAuthResult();
         }
+      } else if (refreshed.status === 0) {
+        refreshNetworkError = true;
       }
     }
 
@@ -617,7 +620,7 @@ async function dispatchRequest({
       error: resp.ok ? null : parsed?.detail || `HTTP ${resp.status}`,
     });
 
-    if (isAuthContextCurrent(startKey) && resp.status === 401 && !skipUnauthRedirect && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/register")) {
+    if (isAuthContextCurrent(startKey) && resp.status === 401 && !refreshNetworkError && !skipUnauthRedirect && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/register")) {
       clearSessionAndSdk({
         redirectToLogin: store.state.ui.authGuardEnabled !== false,
         authError: parsed?.detail || "เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)",
