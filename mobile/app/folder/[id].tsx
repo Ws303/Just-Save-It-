@@ -150,7 +150,9 @@ export default function FolderDetailScreen() {
   const [loadingInvites, setLoadingInvites] = useState(false);
   const [revokingToken, setRevokingToken] = useState<string | null>(null);
   const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
+  const [allFolders, setAllFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
   const [menuItem, setMenuItem] = useState<MobileLinkItem | null>(null);
+  const [moveFolderItem, setMoveFolderItem] = useState<MobileLinkItem | null>(null);
   const actionSeqRef = useRef(0);
   const activeFolderIdRef = useRef(id);
   activeFolderIdRef.current = id;
@@ -164,6 +166,7 @@ export default function FolderDetailScreen() {
     setActiveInvites([]);
     setMemberBusyId(null);
     setMenuItem(null);
+    setMoveFolderItem(null);
   }, [id]);
 
   useEffect(() => {
@@ -227,6 +230,7 @@ export default function FolderDetailScreen() {
       return;
     }
     if (cached.items.length > 0 || cached.folders.length > 0) {
+      setAllFolders(cached.folders);
       if (isVirtualInbox) {
         setFolder({ id: "virtual-inbox", name: "รวมไว้ดูทีหลัง" });
         setItems(cached.items.filter((it) => !it.folder_id));
@@ -243,6 +247,7 @@ export default function FolderDetailScreen() {
       setLoading(false);
       return;
     }
+    setAllFolders(ws.folders);
     if (isVirtualInbox) {
       setFolder({ id: "virtual-inbox", name: "รวมไว้ดูทีหลัง" });
       setItems(ws.items.filter((it) => !it.folder_id));
@@ -466,6 +471,27 @@ export default function FolderDetailScreen() {
         },
       ],
     );
+  }
+
+  async function handleMoveToFolder(item: MobileLinkItem, nextFolderId: string | null) {
+    const startGen = getAuthGeneration();
+    const targetFolderId = activeFolderIdRef.current;
+    setMoveFolderItem(null);
+    const prevFolderId = item.folder_id ?? null;
+    if (prevFolderId === nextFolderId) return;
+    const staysInCurrentView = isVirtualInbox ? nextFolderId === null : nextFolderId === id;
+    const prevItems = items;
+    if (!staysInCurrentView) {
+      setItems((prev) => prev.filter((it) => it.id !== item.id));
+    } else {
+      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, folder_id: nextFolderId } : it)));
+    }
+    const res = await patchLinkItem(item.id, { folder_id: nextFolderId });
+    if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
+    if (!res.ok) {
+      setItems(prevItems);
+      Alert.alert("ย้ายโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+    }
   }
 
   function handleDeleteFromMenu(target: MobileLinkItem) {
@@ -972,51 +998,95 @@ export default function FolderDetailScreen() {
                 <Pressable
                   style={styles.actionSheetRow}
                   onPress={() => {
-                    const targetId = menuItem.id;
+                    const target = menuItem;
                     setMenuItem(null);
-                    router.push(
-                      `/item/${encodeURIComponent(targetId)}?folderId=${encodeURIComponent(String(id || ""))}` as never,
-                    );
+                    setMoveFolderItem(target);
                   }}
                 >
-                  <Ionicons name="document-text-outline" size={18} color={FIGMA_INK.inkPrimary} />
-                  <Text style={styles.actionSheetRowText}>ดูรายละเอียดและสรุป AI</Text>
+                  <Ionicons name="folder-outline" size={18} color={FIGMA_INK.inkPrimary} />
+                  <Text style={styles.actionSheetRowText}>ย้ายไปโฟลเดอร์อื่น</Text>
                 </Pressable>
-                <Pressable
-                  style={styles.actionSheetRow}
-                  onPress={() => openExternalUrlFromMenu(menuItem)}
-                >
-                  <Ionicons name="open-outline" size={18} color={FIGMA_INK.inkPrimary} />
-                  <Text style={styles.actionSheetRowText}>เปิดลิงก์ต้นฉบับ</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.actionSheetRow}
-                  onPress={() => void handleToggleSeenFromMenu(menuItem)}
-                >
-                  <Ionicons name="swap-horizontal-outline" size={18} color={FIGMA_INK.inkPrimary} />
-                  <Text style={styles.actionSheetRowText}>
-                    {isReadStatus(menuItem.status) ? "เปลี่ยนเป็น ยังไม่ได้ดู" : "ทำเครื่องหมายว่า ดูแล้ว"}
-                  </Text>
-                </Pressable>
-                {!isVirtualInbox ? (
-                  <Pressable
-                    style={styles.actionSheetRow}
-                    onPress={() => handleRemoveFromFolderMenu(menuItem)}
-                  >
-                    <Ionicons name="folder-open-outline" size={18} color={theme.accentText} />
-                    <Text style={[styles.actionSheetRowText, { color: theme.accentText }]}>
-                      นำออกจากโฟลเดอร์
-                    </Text>
-                  </Pressable>
-                ) : null}
                 <Pressable
                   style={[styles.actionSheetRow, styles.actionSheetDanger]}
                   onPress={() => handleDeleteFromMenu(menuItem)}
                 >
                   <Ionicons name="trash-outline" size={18} color="#B91C1C" />
-                  <Text style={[styles.actionSheetRowText, { color: "#B91C1C" }]}>ลบลิงก์นี้ออก</Text>
+                  <Text style={[styles.actionSheetRowText, { color: "#B91C1C" }]}>ลบโพสต์</Text>
                 </Pressable>
               </View>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={Boolean(moveFolderItem)}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setMoveFolderItem(null)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setMoveFolderItem(null)}>
+          <Pressable
+            style={[styles.actionSheetCard, { paddingBottom: Math.max(20, insets.bottom + 12), maxHeight: "70%" }]}
+            onPress={() => {}}
+          >
+            <View style={styles.sheetDragBar} />
+            <Text style={styles.actionSheetTitle} numberOfLines={1}>
+              ย้ายไปโฟลเดอร์อื่น
+            </Text>
+            {moveFolderItem ? (
+              <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={styles.actionSheetList}>
+                <Pressable
+                  style={[
+                    styles.actionSheetRow,
+                    !moveFolderItem.folder_id && { backgroundColor: theme.soft },
+                  ]}
+                  onPress={() => void handleMoveToFolder(moveFolderItem, null)}
+                >
+                  <Ionicons
+                    name="time-outline"
+                    size={18}
+                    color={!moveFolderItem.folder_id ? theme.accentText : FIGMA_INK.inkPrimary}
+                  />
+                  <Text
+                    style={[
+                      styles.actionSheetRowText,
+                      !moveFolderItem.folder_id && { color: theme.accentText },
+                    ]}
+                  >
+                    ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)
+                  </Text>
+                </Pressable>
+                {allFolders.map((f) => {
+                  const selected = moveFolderItem.folder_id === f.id;
+                  const label = f.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : f.name;
+                  return (
+                    <Pressable
+                      key={f.id}
+                      style={[
+                        styles.actionSheetRow,
+                        selected && { backgroundColor: theme.soft },
+                      ]}
+                      onPress={() => void handleMoveToFolder(moveFolderItem, f.id)}
+                    >
+                      <Ionicons
+                        name="folder-outline"
+                        size={18}
+                        color={selected ? theme.accentText : FIGMA_INK.inkPrimary}
+                      />
+                      <Text
+                        style={[
+                          styles.actionSheetRowText,
+                          selected && { color: theme.accentText },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             ) : null}
           </Pressable>
         </Pressable>

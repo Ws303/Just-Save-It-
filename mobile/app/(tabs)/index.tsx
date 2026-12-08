@@ -109,6 +109,7 @@ export default function HomeFeedScreen() {
   // Notifications Modal & Post Action Sheet
   const [notifOpen, setNotifOpen] = useState(false);
   const [menuItem, setMenuItem] = useState<MobileLinkItem | null>(null);
+  const [moveFolderItem, setMoveFolderItem] = useState<MobileLinkItem | null>(null);
 
   // Quick Save Modal (319:541)
   const [modalOpen, setModalOpen] = useState(false);
@@ -490,6 +491,20 @@ export default function HomeFeedScreen() {
     });
   }
 
+  async function handleMoveToFolder(item: MobileLinkItem, nextFolderId: string | null) {
+    const startGen = getAuthGeneration();
+    setMoveFolderItem(null);
+    const prevFolderId = item.folder_id ?? null;
+    if (prevFolderId === nextFolderId) return;
+    setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, folder_id: nextFolderId } : it)));
+    const res = await patchLinkItem(item.id, { folder_id: nextFolderId });
+    if (getAuthGeneration() !== startGen) return;
+    if (!res.ok) {
+      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, folder_id: prevFolderId } : it)));
+      Alert.alert("ย้ายโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+    }
+  }
+
   function handleDeleteFromMenu(item: MobileLinkItem) {
     const startGen = getAuthGeneration();
     setMenuItem(null);
@@ -838,29 +853,93 @@ export default function HomeFeedScreen() {
                 <Pressable
                   style={styles.actionSheetRow}
                   onPress={() => {
-                    const id = menuItem.id;
+                    const target = menuItem;
                     setMenuItem(null);
-                    router.push(`/item/${encodeURIComponent(id)}`);
+                    setMoveFolderItem(target);
                   }}
                 >
-                  <Ionicons name="document-text-outline" size={18} color={FIGMA_INK.inkPrimary} />
-                  <Text style={styles.actionSheetRowText}>ดูรายละเอียดและสรุป AI</Text>
-                </Pressable>
-                <Pressable style={styles.actionSheetRow} onPress={() => handleOpenUrlFromMenu(menuItem)}>
-                  <Ionicons name="open-outline" size={18} color={FIGMA_INK.inkPrimary} />
-                  <Text style={styles.actionSheetRowText}>เปิดลิงก์ต้นฉบับ</Text>
-                </Pressable>
-                <Pressable style={styles.actionSheetRow} onPress={() => void handleToggleSeenMenu(menuItem)}>
-                  <Ionicons name="swap-horizontal-outline" size={18} color={FIGMA_INK.inkPrimary} />
-                  <Text style={styles.actionSheetRowText}>
-                    {isReadStatus(menuItem.status) ? "เปลี่ยนเป็น ยังไม่ได้ดู" : "ทำเครื่องหมายว่า ดูแล้ว"}
-                  </Text>
+                  <Ionicons name="folder-outline" size={18} color={FIGMA_INK.inkPrimary} />
+                  <Text style={styles.actionSheetRowText}>ย้ายไปโฟลเดอร์อื่น</Text>
                 </Pressable>
                 <Pressable style={[styles.actionSheetRow, styles.actionSheetDanger]} onPress={() => handleDeleteFromMenu(menuItem)}>
                   <Ionicons name="trash-outline" size={18} color="#B91C1C" />
-                  <Text style={[styles.actionSheetRowText, { color: "#B91C1C" }]}>ลบลิงก์นี้ออก</Text>
+                  <Text style={[styles.actionSheetRowText, { color: "#B91C1C" }]}>ลบโพสต์</Text>
                 </Pressable>
               </View>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Move to Folder Picker Modal */}
+      <Modal
+        visible={Boolean(moveFolderItem)}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setMoveFolderItem(null)}
+      >
+        <Pressable style={styles.sheetOverlay} onPress={() => setMoveFolderItem(null)}>
+          <Pressable
+            style={[styles.actionSheetCard, { paddingBottom: Math.max(20, insets.bottom + 12), maxHeight: "70%" }]}
+            onPress={() => {}}
+          >
+            <View style={styles.sheetDragBar} />
+            <Text style={styles.actionSheetTitle} numberOfLines={1}>
+              ย้ายไปโฟลเดอร์อื่น
+            </Text>
+            {moveFolderItem ? (
+              <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={styles.actionSheetList}>
+                <Pressable
+                  style={[
+                    styles.actionSheetRow,
+                    !moveFolderItem.folder_id && { backgroundColor: theme.soft },
+                  ]}
+                  onPress={() => void handleMoveToFolder(moveFolderItem, null)}
+                >
+                  <Ionicons
+                    name="time-outline"
+                    size={18}
+                    color={!moveFolderItem.folder_id ? theme.accent : FIGMA_INK.inkPrimary}
+                  />
+                  <Text
+                    style={[
+                      styles.actionSheetRowText,
+                      !moveFolderItem.folder_id && { color: theme.accent },
+                    ]}
+                  >
+                    ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)
+                  </Text>
+                </Pressable>
+                {folders.map((f) => {
+                  const selected = moveFolderItem.folder_id === f.id;
+                  const label = f.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : f.name;
+                  return (
+                    <Pressable
+                      key={f.id}
+                      style={[
+                        styles.actionSheetRow,
+                        selected && { backgroundColor: theme.soft },
+                      ]}
+                      onPress={() => void handleMoveToFolder(moveFolderItem, f.id)}
+                    >
+                      <Ionicons
+                        name="folder-outline"
+                        size={18}
+                        color={selected ? theme.accent : FIGMA_INK.inkPrimary}
+                      />
+                      <Text
+                        style={[
+                          styles.actionSheetRowText,
+                          selected && { color: theme.accent },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             ) : null}
           </Pressable>
         </Pressable>

@@ -181,7 +181,7 @@ function renderViewportContent(state) {
   if (state.ui.viewportMode === "web") {
     return `
       ${renderWebView(state)}
-      ${state.ui.activeSheet ? `<div class="pc-modal-portal">${[renderPostMenuAndDialog(state.ui, state.data.links), renderFolderSheets(state), renderSaveAndReminderSheets(state), renderProfileSheets(state)].join("")}</div>` : ""}
+      ${state.ui.activeSheet ? `<div class="pc-modal-portal">${[renderPostMenuAndDialog(state.ui, state.data.links, state.data.folders), renderFolderSheets(state), renderSaveAndReminderSheets(state), renderProfileSheets(state)].join("")}</div>` : ""}
       ${state.ui.toast ? `<div class="toast-banner pc-toast-banner">${escHtml(state.ui.toast)}</div>` : ""}
     `;
   }
@@ -190,7 +190,7 @@ function renderViewportContent(state) {
   }
 
   const sheetsHtml = [
-    renderPostMenuAndDialog(state.ui, state.data.links),
+    renderPostMenuAndDialog(state.ui, state.data.links, state.data.folders),
     renderFolderSheets(state),
     renderSaveAndReminderSheets(state),
     renderProfileSheets(state),
@@ -1677,6 +1677,28 @@ appEl.addEventListener("click", async (e) => {
       linkId: d.openPostMenu,
       folderContextId: d.menuFolder || null,
     });
+    return;
+  }
+  if (d.openMoveFolder) {
+    store.openSheet({
+      type: "movePostFolder",
+      linkId: d.openMoveFolder,
+    });
+    return;
+  }
+  if (d.movePostFolder) {
+    const targetId = ui.activeSheet?.linkId;
+    const nextFolderId = d.movePostFolder === "__none__" ? null : d.movePostFolder;
+    if (targetId) {
+      const updated = await apiClient.patchLink(targetId, { folderId: nextFolderId });
+      if (!updated) {
+        store.showToast("ย้ายโฟลเดอร์ไม่สำเร็จ");
+        return;
+      }
+      store.closeSheet();
+      const targetFolder = nextFolderId ? getFolderById(nextFolderId) : null;
+      store.showToast(targetFolder ? `ย้ายไป "${targetFolder.name}" แล้ว` : "ย้ายไป รวมไว้ดูทีหลัง แล้ว");
+    }
     return;
   }
   if (d.closeSheet) {

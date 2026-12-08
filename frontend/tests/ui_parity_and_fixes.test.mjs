@@ -375,12 +375,20 @@ test("Phase C: 4-state workflow status mapping, platform/contentType filtering, 
   assert.equal(filterLinks(sampleLinks, "", "all", { contentType: "article" }).length, 1);
   assert.equal(filterLinks(sampleLinks, "", "todo").length, 1);
 
-  const menuHtml = renderPostMenuAndDialog({ activeSheet: { type: "postMenu", linkId: "1" } }, sampleLinks);
-  assert.match(menuHtml, /data-open-link="1"/);
-  assert.match(menuHtml, /data-toggle-status-sheet="1"/);
-  assert.match(menuHtml, /data-trigger-ai-sheet="1"/);
+  const sampleFolders = [{ id: "f1", name: "คาเฟ่" }];
+  const menuHtml = renderPostMenuAndDialog({ activeSheet: { type: "postMenu", linkId: "1" } }, sampleLinks, sampleFolders);
+  assert.match(menuHtml, /data-open-move-folder="1"/);
+  assert.match(menuHtml, /data-confirm-delete-post="1"/);
+  assert.doesNotMatch(menuHtml, /data-open-link="1"/);
+  assert.doesNotMatch(menuHtml, /data-toggle-status-sheet="1"/);
+  assert.doesNotMatch(menuHtml, /data-trigger-ai-sheet="1"/);
   assert.doesNotMatch(menuHtml, /data-refresh-preview-sheet="1"/);
   assert.doesNotMatch(menuHtml, /data-set-workflow-status=/);
+
+  const moveHtml = renderPostMenuAndDialog({ activeSheet: { type: "movePostFolder", linkId: "1" } }, sampleLinks, sampleFolders);
+  assert.match(moveHtml, /data-move-post-folder="__none__"/);
+  assert.match(moveHtml, /ไม่ใส่โฟลเดอร์ \(รวมไว้ดูทีหลัง\)/);
+  assert.match(moveHtml, /data-move-post-folder="f1"/);
 });
 
 test("v2 Polish: YouTube URL derives playable embed + thumbnail, Link Detail shows description, and AI summarize keeps Note isolated", async () => {

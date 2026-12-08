@@ -206,14 +206,13 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
   `;
 }
 
-export function renderPostMenuAndDialog(ui, links) {
+export function renderPostMenuAndDialog(ui, links, folders = []) {
   const sheet = ui.activeSheet;
   if (!sheet) return "";
 
   if (sheet.type === "postMenu") {
     const item = links.find((l) => l.id === sheet.linkId);
     if (!item) return "";
-    const inFolder = Boolean(sheet.folderContextId);
     return `
       <div class="modal-backdrop" data-close-sheet="1">
         <div class="bottom-sheet">
@@ -224,22 +223,50 @@ export function renderPostMenuAndDialog(ui, links) {
           </div>
           <p class="tiny-hint" style="margin:0;">${escHtml(item.title)}</p>
           <div class="settings-card">
-            <button class="settings-row" data-open-link="${escHtml(item.id)}">
-              <span>เปิดรายละเอียดลิงก์</span>
+            <button class="settings-row" data-open-move-folder="${escHtml(item.id)}">
+              <span>ย้ายไปโฟลเดอร์อื่น</span>
               ${icons.chevronRight(16)}
             </button>
-            <button class="settings-row" data-toggle-status-sheet="${escHtml(item.id)}">
-              <span>${item.status === "read" ? "ทำเครื่องหมายว่ายังไม่ได้ดู" : "ทำเครื่องหมายว่าดูแล้ว"}</span>
-              ${icons.check(16)}
-            </button>
-            <button class="settings-row" data-trigger-ai-sheet="${escHtml(item.id)}">
-              <span>สรุปเนื้อหาด้วย AI</span>
-              <span class="ai-badge-pill">AI</span>
-            </button>
-            <button class="settings-row" style="color:var(--theme-accent-text);font-weight:700;" data-confirm-delete-post="${escHtml(item.id)}" data-delete-mode="${inFolder ? "removeFromFolder" : "delete"}" data-folder-id="${escHtml(sheet.folderContextId || "")}">
-              <span>${inFolder ? "นำออกจากโฟลเดอร์" : "ลบโพสต์"}</span>
+            <button class="settings-row" style="color:var(--theme-accent-text);font-weight:700;" data-confirm-delete-post="${escHtml(item.id)}" data-delete-mode="delete" data-folder-id="${escHtml(sheet.folderContextId || "")}">
+              <span>ลบโพสต์</span>
               ${icons.close(16)}
             </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (sheet.type === "movePostFolder") {
+    const item = links.find((l) => l.id === sheet.linkId);
+    if (!item) return "";
+    return `
+      <div class="modal-backdrop" data-close-sheet="1">
+        <div class="bottom-sheet figma-white-sheet">
+          <div class="figma-sheet-handle" data-close-sheet="1"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <h3 class="figma-picker-title" style="margin:0;">ย้ายไปโฟลเดอร์อื่น</h3>
+            <button class="icon-btn" data-close-sheet="1">${icons.close(17)}</button>
+          </div>
+          <p class="tiny-hint" style="margin:0 0 12px 0;">${escHtml(item.title)}</p>
+          <div class="figma-picker-list">
+            <button
+              type="button"
+              class="figma-picker-option ${!item.folderId ? "selected" : ""}"
+              data-move-post-folder="__none__"
+            >ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)</button>
+            ${(folders || [])
+              .map((f) => {
+                const active = item.folderId === f.id;
+                const label = f.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : f.name;
+                return `
+                  <button
+                    type="button"
+                    class="figma-picker-option ${active ? "selected" : ""}"
+                    data-move-post-folder="${escHtml(f.id)}"
+                  >${escHtml(label)}</button>`;
+              })
+              .join("")}
           </div>
         </div>
       </div>
