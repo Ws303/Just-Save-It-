@@ -3479,3 +3479,94 @@ async def test_cover_webp_fallback_cache_skip_and_ig_embed_rescue(hermetic_isola
     assert ig_res.preview_status == "ok"
     assert ig_res.media_items == [ig_cover]
     assert ig_res.embed_url == "https://www.instagram.com/p/Ig403Rescue1/embed"
+
+
+@pytest.mark.asyncio
+async def test_lemon8_gallery_avoids_share_card_and_feed_pollution(hermetic_isolation):
+    """Lemon8 extracts real post gallery images, avoids share_card covers, ignores feed imgs, and sets platform='lemon8'."""
+    short_url = "https://s.lemon8-app.com/s/AbCdEf12"
+    canon_url = "https://www.lemon8-app.com/@belleapo/7332020887006544385"
+    share_card_url = (
+        "https://p16-lemon8-cross-sign.tiktokcdn.com/tos-alisg-v-a3e477-sg/"
+        "ooqrAEYOJQA3CiIlDwifBCgStkVAKyEdtAB59e~tplv-tej9nj120t-share_card_th_view.jpeg"
+        "?lk3s=66c60501&source=share_card"
+    )
+    real_img_1 = (
+        "https://p16-lemon8-cross-sign.tiktokcdn.com/tos-alisg-v-a3e477-sg/"
+        "ooqrAEYOJQA3CiIlDwifBCgStkVAKyEdtAB59e~tplv-tej9nj120t-wap-logo:QGJlbGxlYXBv:1080:0.webp"
+        "?lk3s=66c60501&source=wap_large_logo_image"
+    )
+    real_img_2 = (
+        "https://p16-lemon8-cross-sign.tiktokcdn.com/tos-alisg-v-a3e477-sg/"
+        "ooflkJeQwCBiCOzEAIYA5AE0tdKgrlWqB9tAiD~tplv-tej9nj120t-wap-logo:QGJlbGxlYXBv:1080:0.webp"
+        "?lk3s=66c60501&source=wap_large_logo_image"
+    )
+    feed_img_1 = "https://p16-lemon8-cross-sign.tiktokcdn.com/tos-alisg-v-a3e477-sg/unrelatedFeedPost1~tplv-tej9nj120t-wap-logo:1080:0.webp"
+    feed_img_2 = "https://p16-lemon8-cross-sign.tiktokcdn.com/tos-alisg-v-a3e477-sg/unrelatedFeedPost2~tplv-tej9nj120t-wap-logo:1080:0.webp"
+
+    html_with_fmp = f"""
+    <html>
+      <head>
+        <meta property="og:title" content="Longhaul Cafe แบริ่ง 11" />
+        <meta property="og:description" content="รีวิวคาเฟ่โฮมมี่บรรยากาศดี" />
+        <meta property="og:image" content="{share_card_url}" />
+        <meta name="twitter:image" content="{real_img_1}" />
+      </head>
+      <body>
+        <main>
+          <img elementtiming="first-meaningful-paint" src="{real_img_1}" />
+          <img elementtiming="first-meaningful-paint" src="{real_img_2}" />
+          <section class="recommend-feed">
+            <img src="{feed_img_1}" />
+            <img src="{feed_img_2}" />
+          </section>
+        </main>
+      </body>
+    </html>
+    """
+
+    fallback_url = "https://www.lemon8-app.com/@creator/7569235344567124498"
+    html_twitter_fallback = f"""
+    <html>
+      <head>
+        <meta property="og:title" content="Cafe Spot" />
+        <meta property="og:description" content="รายละเอียดโพสต์" />
+        <meta property="og:image" content="{share_card_url}" />
+        <meta name="twitter:image" content="{real_img_1}" />
+      </head>
+      <body>
+        <section class="recommend-feed">
+          <img src="{feed_img_1}" />
+          <img src="{feed_img_2}" />
+        </section>
+      </body>
+    </html>
+    """
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if u == short_url:
+            return httpx.Response(302, headers={"Location": canon_url}, request=req)
+        if u == canon_url:
+            return httpx.Response(200, headers={"Content-Type": "text/html; charset=utf-8"}, text=html_with_fmp, request=req)
+        if u == fallback_url:
+            return httpx.Response(200, headers={"Content-Type": "text/html; charset=utf-8"}, text=html_twitter_fallback, request=req)
+        return httpx.Response(404, request=req)
+
+    hermetic_isolation.set_handler(handler)
+
+    res = await extract_unfurl_metadata(short_url)
+    assert res.platform == "lemon8"
+    assert res.canonical_url == canon_url
+    assert res.title == "Longhaul Cafe แบริ่ง 11"
+    assert res.description == "รีวิวคาเฟ่โฮมมี่บรรยากาศดี"
+    assert res.image_url == real_img_1
+    assert res.media_items == [real_img_1, real_img_2]
+    assert all("share_card" not in m for m in res.media_items)
+    assert feed_img_1 not in res.media_items
+
+    res_fb = await extract_unfurl_metadata(fallback_url)
+    assert res_fb.platform == "lemon8"
+    assert res_fb.image_url == real_img_1
+    assert res_fb.media_items == [real_img_1]
+    assert feed_img_1 not in res_fb.media_items

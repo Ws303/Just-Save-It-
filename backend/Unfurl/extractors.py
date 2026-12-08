@@ -95,7 +95,7 @@ _SPOTIFY_RE = re.compile(r"/(?:intl-[a-z-]+/)?(track|album|playlist|episode|show
 _X_STATUS_RE = re.compile(r"/(?:status|statuses)/(\d+)")
 _IG_CODE_RE = re.compile(r"/(p|reels?|tv)/([A-Za-z0-9_-]+)")
 _FB_VIDEO_PATH_RE = re.compile(r"(?:^|/)(?:watch|videos|reel|reels|share/[vr])(?:/|$)", re.IGNORECASE)
-_SHORT_SHARE_HOSTS = ("fb.watch", "vt.tiktok.com", "vm.tiktok.com", "l.facebook.com", "lm.facebook.com")
+_SHORT_SHARE_HOSTS = ("fb.watch", "vt.tiktok.com", "vm.tiktok.com", "l.facebook.com", "lm.facebook.com", "s.lemon8-app.com")
 
 _LOGIN_WALL_MARKERS = (
     "log into facebook",
@@ -875,7 +875,7 @@ def _image_asset_dedup_key(url: str) -> Tuple[str, str]:
         if _META_ASSET_FILENAME_RE.match(basename) or len(basename) >= 28:
             return ("meta_asset", basename.lower())
 
-    if _host_matches(host, ("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "muscdn.com")):
+    if _host_matches(host, ("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "muscdn.com", "lemon8cdn.com", "ibyteimg.com")):
         m_tt = _TIKTOK_ASSET_ID_RE.search(path)
         if m_tt:
             return ("tiktok_asset", m_tt.group(1))
@@ -908,9 +908,10 @@ def _image_quality_rank(
 ) -> Tuple[int, int]:
     """Rank higher when image is uncropped and higher resolution."""
     uncropped_tier = 2
-    if _META_CROPPED_STP_RE.search(url):
+    url_lower = url.lower()
+    if _META_CROPPED_STP_RE.search(url) or "source=share_card" in url_lower or "share_card_" in url_lower:
         uncropped_tier = 0
-    elif _META_DOWNSCALED_RE.search(url) or "lookaside.fbsbx.com" in url.lower():
+    elif _META_DOWNSCALED_RE.search(url) or "lookaside.fbsbx.com" in url_lower:
         uncropped_tier = 1
 
     res_score = (w_hint or 0) + (h_hint or 0)
@@ -1427,6 +1428,31 @@ def _parse_html_metadata(
                 except Exception as exc:
                     logger.debug("TikTok universal data parse skipped: %s", exc)
 
+        if html_text and _host_matches(parsed_final_host, ("lemon8-app.com",)):
+            lemon8_imgs: List[str] = []
+            for img_node in tree.css('img[elementtiming="first-meaningful-paint"]'):
+                attrs = img_node.attributes
+                best_srcset = _pick_best_srcset_url(attrs.get("srcset") or attrs.get("data-srcset"))
+                src = (
+                    best_srcset
+                    or attrs.get("data-original")
+                    or attrs.get("data-src")
+                    or attrs.get("src")
+                )
+                if src and "share_card" not in src.lower():
+                    lemon8_imgs.append(src)
+            if not lemon8_imgs:
+                for tw_sel in ('meta[name="twitter:image"]', 'meta[name="twitter:image:src"]'):
+                    for meta_node in tree.css(tw_sel):
+                        raw_val = meta_node.attributes.get("content")
+                        tw_img = clean_text_field(raw_val, unescape_html=True) if raw_val else None
+                        if tw_img and "share_card" not in tw_img.lower():
+                            lemon8_imgs.append(tw_img)
+            if lemon8_imgs:
+                for l_img in lemon8_imgs:
+                    image_candidates.append((l_img, None, None))
+                has_structured_media = True
+
         if html_text and _host_matches(parsed_final_host, ("facebook.com",)) and not allow_profile_avatars:
             fb_comet_msgs: List[str] = []
             for m_msg in re.finditer(r'"message"\s*:\s*\{\s*"text"\s*:\s*"((?:\\.|[^"\\])+)"', html_text):
@@ -1501,7 +1527,12 @@ def _parse_html_metadata(
 
         # Collect content images from <article>/<main> first, then fallback <body>
         # Skip for social profiles/channels & YT community posts/structured carousels to avoid feed/sidebar pollution.
-        if not allow_profile_avatars and not has_structured_media and not _is_youtube_post_url(final_url):
+        if (
+            not allow_profile_avatars
+            and not has_structured_media
+            and not _is_youtube_post_url(final_url)
+            and not _host_matches(parsed_final_host, ("lemon8-app.com",))
+        ):
             seen_nodes = set()
             img_nodes = list(tree.css("article img, main img, [role='main'] img"))
             for node in tree.css("body img"):
@@ -1642,6 +1673,8 @@ def _detect_platform(hostname: str) -> str:
         return "instagram"
     if _host_matches(hostname, ("facebook.com", "fb.watch")):
         return "facebook"
+    if _host_matches(hostname, ("lemon8-app.com",)):
+        return "lemon8"
     return "web"
 
 
@@ -2787,7 +2820,7 @@ async def extract_unfurl_metadata(
                 url_hash=url_hash,
                 title=canon_url,
                 preview_status="private_or_restricted",
-                platform="web",
+                platform=platform,
             ).finalized()
         raise
 
@@ -2808,6 +2841,6 @@ async def extract_unfurl_metadata(
         site_name=meta.get("site_name"),
         favicon_url=meta.get("favicon_url"),
         content_type=meta.get("content_type") or "link",
-        platform="web",
+        platform=platform,
         preview_status="private_or_restricted" if is_private else "ok",
     ).finalized()
