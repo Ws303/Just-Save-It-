@@ -38,11 +38,14 @@ import {
 } from "./screens/auth.js";
 import { renderHomeScreen, renderHomeLinksSectionInner } from "./screens/home.js";
 import {
+  WATCH_LATER_FOLDER_ID,
   renderFoldersScreen,
   renderFolderDetailScreen,
   renderFolderSheets,
   renderFoldersGridInner,
   renderFolderDetailLinksInner,
+  getLinksForFolderDetail,
+  resolveFolderDetailTarget,
 } from "./screens/folders.js";
 import {
   renderLinkDetailScreen,
@@ -1402,14 +1405,16 @@ appEl.addEventListener("click", async (e) => {
       activeFolderId: targetFolderId,
       viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
     });
-    apiClient.listFolderMembers(targetFolderId).then((membersRes) => {
-      if (!isSameAuthSnapshot(startAuth)) return;
-      if (membersRes.ok && membersRes.data) {
-        ui.folderMembers = ui.folderMembers || {};
-        ui.folderMembers[targetFolderId] = membersRes.data;
-        if (ui.activeFolderId === targetFolderId) store.emit();
-      }
-    }).catch(() => {});
+    if (targetFolderId !== WATCH_LATER_FOLDER_ID) {
+      apiClient.listFolderMembers(targetFolderId).then((membersRes) => {
+        if (!isSameAuthSnapshot(startAuth)) return;
+        if (membersRes.ok && membersRes.data) {
+          ui.folderMembers = ui.folderMembers || {};
+          ui.folderMembers[targetFolderId] = membersRes.data;
+          if (ui.activeFolderId === targetFolderId) store.emit();
+        }
+      }).catch(() => {});
+    }
     return;
   }
   if (d.openLink) {
@@ -1418,8 +1423,8 @@ appEl.addEventListener("click", async (e) => {
     let list = data.links || [];
     let ctxLabel = "";
     if (inFolderView) {
-      const f = getFolderById(ui.activeFolderId);
-      const folderLinks = list.filter((l) => l.folderId === ui.activeFolderId);
+      const f = resolveFolderDetailTarget(store.state);
+      const folderLinks = getLinksForFolderDetail(store.state, f);
       list = filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter);
       ctxLabel = f?.name || "";
     } else if (inFavView) {
@@ -1768,7 +1773,8 @@ appEl.addEventListener("click", async (e) => {
 
   // 6. Save Link Sheet & Unfurl
   if (d.openSaveSheet) {
-    const folderId = d.openSaveSheet === "1" ? ui.activeFolderId : d.openSaveSheet;
+    const rawFolderId = d.openSaveSheet === "1" ? ui.activeFolderId : d.openSaveSheet;
+    const folderId = rawFolderId === WATCH_LATER_FOLDER_ID ? null : rawFolderId;
     openSaveSheet({ folderId });
     return;
   }
