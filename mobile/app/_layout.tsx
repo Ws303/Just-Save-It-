@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { getRandomValues as expoGetRandomValues } from "expo-crypto";
 import { Stack, useRootNavigationState, useRouter, useSegments } from "expo-router";
 
@@ -98,7 +98,8 @@ function RootLayoutContent() {
   const hydratedUserRef = useRef<string>("");
   const pendingDeepLinkRef = useRef<string | null>(null);
   const pendingColdShareRef = useRef<{ url: string; title: string } | null>(null);
-  const [themeMode, setThemeMode] = useState<AppThemeMode>("cream");
+  const systemScheme = useColorScheme();
+  const [themeMode, setThemeMode] = useState<AppThemeMode>("system");
   const [bootState, setBootState] = useState<{ ready: boolean; hasSession: boolean }>({
     ready: false,
     hasSession: false,
@@ -393,8 +394,9 @@ function RootLayoutContent() {
     };
   }, [incomingUrl, bootState.ready, navReady, router]);
 
-  const bgColor = themeMode === "dark" ? getThemePageBg(themeMode) : "#FFFFFF";
-  const statusBarStyle = themeMode === "dark" ? "light" : "dark";
+  const isDark = themeMode === "dark" || (themeMode === "system" && systemScheme === "dark");
+  const bgColor = getThemePageBg(themeMode, systemScheme);
+  const statusBarStyle = isDark ? "light" : "dark";
 
   if (!bootState.ready) {
     return (

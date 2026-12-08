@@ -63,30 +63,39 @@
   --tb-code-fg: #e2e8f0;
 }
 
-/* Theme 2: คริสมาสต์ (Christmas sample theme from Figma 20 Profile · การแสดงผล) */
-[data-sharely-theme="christmas"] {
-  --theme-accent: #9b3976;
-  --theme-accent-strong: #822b61;
-  --theme-accent-text: #822b61;
-  --theme-swatch: #9b3976;
-  --theme-soft: #fceef7;
-  --theme-soft-border: #ebc7de;
-  --theme-preview-bg: #fceef7;
-  --theme-lavender-pill: #eed2e5;
-  --theme-hero-bg: linear-gradient(155deg, #9b3976 0%, #6f1f51 100%);
-}
+/* Dark Mode Theme */
+[data-sharely-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #111318;
+  --bg-pc-canvas: #161920;
+  --bg-muted: #1e222b;
+  --bg-chip: #272c37;
+  --bg-thumb: #2b313d;
+  --bg-login: linear-gradient(180deg, #171920 0%, #111318 100%);
+  --backdrop-scrim: rgba(0, 0, 0, 0.65);
 
-/* Theme 3: คอลแลบแบรนด์ (Brand Collab sample theme from Figma 20 Profile · การแสดงผล) */
-[data-sharely-theme="collab"] {
-  --theme-accent: #16756a;
-  --theme-accent-strong: #0f5c53;
-  --theme-accent-text: #0f5c53;
-  --theme-swatch: #16756a;
-  --theme-soft: #eaf7f4;
-  --theme-soft-border: #bfe3dc;
-  --theme-preview-bg: #eaf7f4;
-  --theme-lavender-pill: #ccebe5;
-  --theme-hero-bg: linear-gradient(155deg, #16756a 0%, #0d4a43 100%);
+  --ink-primary: #f1f5f9;
+  --ink-strong: #ffffff;
+  --ink-navy: #e2e8f0;
+  --ink-secondary: #9ca3af;
+  --ink-subtle: #9ca3af;
+  --ink-nav: #cbd5e1;
+  --ink-muted-icon: #64748b;
+
+  --border-light: #2a2f3a;
+  --border-card: #2f3542;
+  --border-input: #3f4654;
+  --border-divider: #262b35;
+
+  --theme-accent: #e04848;
+  --theme-accent-strong: #c72d2d;
+  --theme-accent-text: #f87171;
+  --theme-swatch: #e04848;
+  --theme-soft: #2a181b;
+  --theme-soft-border: #5a262c;
+  --theme-preview-bg: #231619;
+  --theme-lavender-pill: #342b52;
+  --theme-hero-bg: linear-gradient(155deg, #be1429 0%, #7c101d 100%);
 }
 
 [data-text-size="large"] {

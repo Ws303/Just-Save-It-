@@ -2888,6 +2888,17 @@ store.applyAppearanceToDom();
 if (!isQaModeEnabled()) {
   store.initResponsiveViewport();
 }
+if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+  try {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onSchemeChange = () => store.applyAppearanceToDom();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onSchemeChange);
+    } else if (typeof mq.addListener === "function") {
+      mq.addListener(onSchemeChange);
+    }
+  } catch {}
+}
 if (bootParams.inviteToken) {
   store.state.ui.screen = "inviteLanding";
 } else if (

@@ -156,6 +156,22 @@ export function resolveDefaultViewportMode(runtimeWindow = typeof window !== "un
     : "mobile";
 }
 
+function normalizeWebThemePref(raw) {
+  if (raw === "light" || raw === "dark" || raw === "system") return raw;
+  return "system";
+}
+
+export function resolveEffectiveWebTheme(pref, runtimeWindow = typeof window !== "undefined" ? window : undefined) {
+  const norm = normalizeWebThemePref(pref);
+  if (norm === "light" || norm === "dark") return norm;
+  try {
+    if (runtimeWindow && typeof runtimeWindow.matchMedia === "function") {
+      return runtimeWindow.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+  } catch {}
+  return "light";
+}
+
 function loadAppearancePrefs() {
   try {
     const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
@@ -163,14 +179,14 @@ function loadAppearancePrefs() {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
         return {
-          theme: parsed.theme || "sharely",
+          theme: normalizeWebThemePref(parsed.theme),
           textSize: parsed.textSize || "normal",
           notificationsEnabled: parsed.notificationsEnabled !== false,
         };
       }
     }
   } catch {}
-  return { theme: "sharely", textSize: "normal", notificationsEnabled: true };
+  return { theme: "system", textSize: "normal", notificationsEnabled: true };
 }
 
 export function createEmptyWorkspace(userPatch = {}) {
@@ -507,11 +523,11 @@ export const store = {
 
   save() {
     try {
-      const app = this.state.data.appearance || { theme: "sharely", textSize: "normal" };
+      const app = this.state.data.appearance || { theme: "system", textSize: "normal" };
       localStorage.setItem(
         APPEARANCE_STORAGE_KEY,
         JSON.stringify({
-          theme: app.theme || "sharely",
+          theme: normalizeWebThemePref(app.theme),
           textSize: app.textSize || "normal",
           notificationsEnabled: this.state.data.user?.notificationsEnabled !== false,
         })
@@ -546,7 +562,10 @@ export const store = {
   applyAppearanceToDom() {
     if (typeof document === "undefined" || !document?.documentElement) return;
     const { theme, textSize } = this.state.data.appearance;
-    document.documentElement.setAttribute("data-sharely-theme", theme || "sharely");
+    const pref = normalizeWebThemePref(theme);
+    const resolved = resolveEffectiveWebTheme(pref);
+    document.documentElement.setAttribute("data-sharely-theme", resolved);
+    document.documentElement.setAttribute("data-sharely-theme-pref", pref);
     document.documentElement.setAttribute("data-text-size", textSize || "normal");
   },
 

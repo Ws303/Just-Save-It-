@@ -37,7 +37,8 @@ import {
   summarizeLinkItem,
   syncRemindersFromServer,
 } from "../../src/api";
-import { FIGMA_INK, getFigmaTheme, type FigmaAccentThemeId } from "../../src/figmaTheme";
+import { FIGMA_INK } from "../../src/figmaTheme";
+import { useAppColors } from "../../src/useAppColors";
 import {
   buildCustomReminderDate,
   buildMobileMonthCalendar,
@@ -60,10 +61,8 @@ import {
   getAuthGeneration,
   getMemoryCachedWorkspace,
   loadCachedWorkspace,
-  loadFigmaAccentTheme,
   loadVideoPreviewMode,
   saveVideoPreviewMode,
-  subscribeFigmaAccentTheme,
   subscribeVideoPreviewMode,
   upsertCachedLinkItem,
   type CachedWorkspace,
@@ -139,8 +138,7 @@ export default function ItemDetailScreen() {
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
 
-  const [themeId, setThemeId] = useState<FigmaAccentThemeId>("sharely");
-  const theme = getFigmaTheme(themeId);
+  const { ink, theme } = useAppColors();
 
   const cachedMatch = getMemoryCachedWorkspace()?.items.find((it) => it.id === id) || null;
   const [item, setItem] = useState<MobileLinkItem | null>(cachedMatch);
@@ -322,12 +320,9 @@ export default function ItemDetailScreen() {
   }, []);
 
   useEffect(() => {
-    void loadFigmaAccentTheme().then(setThemeId).catch(() => {});
     void loadVideoPreviewMode().then(setVideoPreviewMode).catch(() => {});
-    const unsubTheme = subscribeFigmaAccentTheme((next) => setThemeId(next));
     const unsubPreview = subscribeVideoPreviewMode((next) => setVideoPreviewMode(next));
     return () => {
-      unsubTheme();
       unsubPreview();
     };
   }, []);
@@ -1224,7 +1219,7 @@ export default function ItemDetailScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={[styles.root, { paddingTop: Math.max(6, insets.top) }]}
+      style={[styles.root, { paddingTop: Math.max(6, insets.top), backgroundColor: ink.bgApp }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       {/* Custom Figma Detail Topbar */}

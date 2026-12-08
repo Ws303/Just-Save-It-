@@ -17,6 +17,7 @@ import {
   type LocalSyncOccurrence,
 } from "../../src/api";
 import { formatCardDisplayTitle, inferMobilePlatform } from "../../src/itemHelpers";
+import { useAppColors } from "../../src/useAppColors";
 import {
   planIosLocalNotifications,
   type ReminderInput,
@@ -97,6 +98,7 @@ export default function FavoritesScreen() {
     }
   }
 
+  const { ink } = useAppColors();
   const plannedNotifications = planIosLocalNotifications(
     (serverOccurrences ?? reminders) as ReminderInput[],
     Date.now(),
@@ -104,7 +106,7 @@ export default function FavoritesScreen() {
   );
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: ink.bgApp }]}>
       <View style={styles.segmentWrap}>
         <Pressable
           style={[styles.segBtn, tab === "fav" && styles.segBtnActive]}

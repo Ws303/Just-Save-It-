@@ -3,8 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Tabs } from "expo-router";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { getFigmaTheme, type FigmaAccentThemeId } from "../../src/figmaTheme";
-import { loadFigmaAccentTheme, subscribeFigmaAccentTheme } from "../../src/storage";
+import { useAppColors } from "../../src/useAppColors";
 
 const VISIBLE_TABS: Record<
   string,
@@ -43,21 +42,30 @@ type ExpoTabBarBaseProps = Parameters<NonNullable<React.ComponentProps<typeof Ta
 
 interface CustomTabBarProps extends ExpoTabBarBaseProps {
   bottomOffset: number;
-  themeId: FigmaAccentThemeId;
+  isDark: boolean;
+  ink: ReturnType<typeof useAppColors>["ink"];
+  theme: ReturnType<typeof useAppColors>["theme"];
 }
 
-function FigmaFloatingTabBar({ state, navigation, bottomOffset, themeId }: CustomTabBarProps) {
-  const theme = getFigmaTheme(themeId);
+function FigmaFloatingTabBar({ state, navigation, bottomOffset, isDark, ink, theme }: CustomTabBarProps) {
   const activeRouteKey = state.routes[state.index]?.key;
   const visibleRoutes = state.routes.filter((r) => Boolean(VISIBLE_TABS[r.name]));
 
   return (
     <View style={[styles.wrap, { bottom: bottomOffset }]} pointerEvents="box-none">
-      <View style={styles.pill}>
+      <View
+        style={[
+          styles.pill,
+          isDark && {
+            backgroundColor: ink.bgMuted,
+            borderColor: ink.borderCard,
+          },
+        ]}
+      >
         {visibleRoutes.map((route) => {
           const meta = VISIBLE_TABS[route.name];
           const focused = route.key === activeRouteKey;
-          const color = focused ? theme.accentText : "#4F4F4F";
+          const color = focused ? theme.accentText : ink.inkNav;
 
           return (
             <Pressable
@@ -106,25 +114,21 @@ function FigmaFloatingTabBar({ state, navigation, bottomOffset, themeId }: Custo
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const bottomOffset = Math.max(12, insets.bottom);
-  const [themeId, setThemeId] = useState<FigmaAccentThemeId>("sharely");
-
-  useEffect(() => {
-    void loadFigmaAccentTheme().then(setThemeId).catch(() => {});
-    const unsub = subscribeFigmaAccentTheme((next) => setThemeId(next));
-    return () => unsub();
-  }, []);
+  const { isDark, ink, theme } = useAppColors();
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        sceneStyle: { backgroundColor: "#FFFFFF" },
+        sceneStyle: { backgroundColor: ink.bgApp },
       }}
       tabBar={(props) => (
         <FigmaFloatingTabBar
           {...props}
           bottomOffset={bottomOffset}
-          themeId={themeId}
+          isDark={isDark}
+          ink={ink}
+          theme={theme}
         />
       )}
     >

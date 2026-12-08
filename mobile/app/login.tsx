@@ -29,6 +29,7 @@ import {
 } from "../src/api";
 import { ShareSheetLoginModal } from "../src/components/ShareSheetLoginModal";
 import { FIGMA_INK } from "../src/figmaTheme";
+import { useAppColors } from "../src/useAppColors";
 import { parseOAuthCallbackUrl, setShareSheetLoginFlowActive } from "../src/shareIntent";
 import {
   getDebugBannerEnabled,
@@ -51,6 +52,7 @@ export default function LoginScreen() {
     sharedTitle?: string;
   }>();
   const [shareDismissed, setShareDismissed] = useState(false);
+  const { ink } = useAppColors();
   const [viewMode, setViewMode] = useState<AuthViewMode>("landing");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -264,7 +266,7 @@ export default function LoginScreen() {
 
   if (viewMode === "landing") {
     return (
-      <View style={styles.landingRoot}>
+      <View style={[styles.landingRoot, { backgroundColor: ink.bgCreamLogin }]}>
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <Image
             source={require("../assets/figma/login-red-corner.png")}

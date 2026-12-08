@@ -61,25 +61,25 @@ export const AI_PROVIDER_PRESETS = [
 
 export const THEME_OPTIONS = [
   {
-    id: "sharely",
-    name: "Sherlink",
-    subtitle: "ธีมมาตรฐาน",
+    id: "system",
+    name: "ตามระบบเครื่อง",
+    subtitle: "ปรับ Light / Dark Mode ตามอุปกรณ์อัตโนมัติ",
+    swatch: "#6366f1",
+    softBg: "#eef2ff",
+  },
+  {
+    id: "light",
+    name: "Light Mode (สีปกติ)",
+    subtitle: "ธีมสว่าง สี Sherlink มาตรฐาน",
     swatch: "#c52732",
     softBg: "#fdf0f1",
   },
   {
-    id: "christmas",
-    name: "คริสมาสต์",
-    subtitle: "ธีมเทศกาลตัวอย่าง",
-    swatch: "#9b3976",
-    softBg: "#fceef7",
-  },
-  {
-    id: "collab",
-    name: "คอลแลบแบรนด์",
-    subtitle: "ธีมร่วมกับแบรนด์ตัวอย่าง",
-    swatch: "#16756a",
-    softBg: "#eaf7f4",
+    id: "dark",
+    name: "Dark Mode",
+    subtitle: "โหมดมืด ถนอมสายตา",
+    swatch: "#0f172a",
+    softBg: "#e2e8f0",
   },
 ];
 
@@ -110,7 +110,7 @@ export function createInitialSeed() {
       isAuthenticated: false, // enforced by Protected Route Guard until signed in
     },
     appearance: {
-      theme: "sharely",
+      theme: "system",
       textSize: "normal", // normal | large
     },
     aiConfig: {

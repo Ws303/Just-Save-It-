@@ -6480,3 +6480,56 @@ button.figma-detail-edge-hint:disabled {
     padding: 20px 16px 32px;
   }
 }
+
+[data-sharely-theme="dark"] .pc-sidebar,
+[data-sharely-theme="dark"] .pc-card,
+[data-sharely-theme="dark"] .figma-link-card,
+[data-sharely-theme="dark"] .folder-card,
+[data-sharely-theme="dark"] .pc-folder-card,
+[data-sharely-theme="dark"] .bottom-sheet,
+[data-sharely-theme="dark"] .center-dialog,
+[data-sharely-theme="dark"] .settings-card,
+[data-sharely-theme="dark"] .floating-nav,
+[data-sharely-theme="dark"] .pc-auth-card,
+[data-sharely-theme="dark"] .figma-sheet-input,
+[data-sharely-theme="dark"] .pc-search-bar,
+[data-sharely-theme="dark"] .search-box,
+[data-sharely-theme="dark"] .ai-summary-card,
+[data-sharely-theme="dark"] .note-box {
+  background: var(--bg-muted);
+  border-color: var(--border-card);
+  color: var(--ink-primary);
+}
+
+[data-sharely-theme="dark"] .pc-sidebar {
+  background: #14171f;
+  border-right-color: var(--border-light);
+}
+
+[data-sharely-theme="dark"] .figma-filter-pill,
+[data-sharely-theme="dark"] .chip-btn,
+[data-sharely-theme="dark"] .btn-outline-pill,
+[data-sharely-theme="dark"] .figma-picker-option {
+  background: var(--bg-chip);
+  border-color: var(--border-card);
+  color: var(--ink-primary);
+}
+
+[data-sharely-theme="dark"] .figma-filter-pill.active,
+[data-sharely-theme="dark"] .chip-btn.active {
+  background: var(--theme-accent);
+  border-color: var(--theme-accent);
+  color: #ffffff;
+}
+
+[data-sharely-theme="dark"] .figma-picker-option.selected {
+  background: var(--theme-soft);
+  border-color: var(--theme-accent);
+  color: var(--theme-accent-text);
+}
+
+[data-sharely-theme="dark"] input,
+[data-sharely-theme="dark"] textarea,
+[data-sharely-theme="dark"] select {
+  color: var(--ink-primary);
+}

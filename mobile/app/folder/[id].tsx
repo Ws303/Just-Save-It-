@@ -30,7 +30,8 @@ import {
   updateFolderMemberRole,
   type DiscordInviteCreateOptions,
 } from "../../src/api";
-import { FIGMA_INK, getFigmaTheme, type FigmaAccentThemeId } from "../../src/figmaTheme";
+import { FIGMA_INK } from "../../src/figmaTheme";
+import { useAppColors } from "../../src/useAppColors";
 import {
   formatCardDisplayTitle,
   inferMobileDomain,
@@ -42,10 +43,8 @@ import {
   getAuthGeneration,
   getMemoryCachedWorkspace,
   loadCachedWorkspace,
-  loadFigmaAccentTheme,
   loadSession,
   resolveSessionUserId,
-  subscribeFigmaAccentTheme,
   type MobileFolderItem,
   type MobileLinkItem,
 } from "../../src/storage";
@@ -118,8 +117,7 @@ export default function FolderDetailScreen() {
   const isVirtualInbox = id === "virtual-inbox";
   const initialCache = getMemoryCachedWorkspace();
 
-  const [themeId, setThemeId] = useState<FigmaAccentThemeId>("sharely");
-  const theme = getFigmaTheme(themeId);
+  const { ink, theme } = useAppColors();
 
   const [folder, setFolder] = useState<MobileFolderItem | null>(() => {
     if (!initialCache) return null;
@@ -169,11 +167,7 @@ export default function FolderDetailScreen() {
     setMoveFolderItem(null);
   }, [id]);
 
-  useEffect(() => {
-    void loadFigmaAccentTheme().then(setThemeId).catch(() => {});
-    const unsub = subscribeFigmaAccentTheme((next) => setThemeId(next));
-    return () => unsub();
-  }, []);
+  // theme managed via useAppColors
 
   const loadInvites = useCallback(async () => {
     if (!id || isVirtualInbox) return;
@@ -546,7 +540,7 @@ export default function FolderDetailScreen() {
   const canEditFolderItems = !isVirtualInbox && Boolean(folder && (isOwner || effectiveRole === "editor"));
 
   return (
-    <View style={[styles.root, { paddingTop: Math.max(10, insets.top) }]}>
+    <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
       <View style={styles.subTopbar}>
         <View style={styles.subTopLeft}>
           <Pressable

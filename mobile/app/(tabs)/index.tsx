@@ -34,7 +34,8 @@ import {
   syncRemindersFromServer,
   type PreviewUrlResponsePayload,
 } from "../../src/api";
-import { FIGMA_INK, getFigmaTheme, type FigmaAccentThemeId } from "../../src/figmaTheme";
+import { FIGMA_INK } from "../../src/figmaTheme";
+import { useAppColors } from "../../src/useAppColors";
 import {
   formatCardDisplayTitle,
   formatRemindTimeAndZone,
@@ -50,9 +51,7 @@ import {
   getAuthGeneration,
   getMemoryCachedWorkspace,
   loadCachedWorkspace,
-  loadFigmaAccentTheme,
   loadSession,
-  subscribeFigmaAccentTheme,
   type MobileFolderItem,
   type MobileLinkItem,
   type MobileReminderItem,
@@ -91,8 +90,7 @@ export default function HomeFeedScreen() {
   const params = useLocalSearchParams<{ sharedUrl?: string; sharedTitle?: string; addToFolderId?: string }>();
   const initialCache = getMemoryCachedWorkspace();
 
-  const [themeId, setThemeId] = useState<FigmaAccentThemeId>("sharely");
-  const theme = getFigmaTheme(themeId);
+  const { ink, theme } = useAppColors();
 
   const [items, setItems] = useState<MobileLinkItem[]>(() => initialCache?.items || []);
   const [folders, setFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
@@ -160,11 +158,7 @@ export default function HomeFeedScreen() {
     Alert.alert(title, message);
   }
 
-  useEffect(() => {
-    void loadFigmaAccentTheme().then(setThemeId).catch(() => {});
-    const unsub = subscribeFigmaAccentTheme((next) => setThemeId(next));
-    return () => unsub();
-  }, []);
+  // theme managed via useAppColors
 
   const loadAll = useCallback(async () => {
     const startGen = getAuthGeneration();
@@ -639,7 +633,7 @@ export default function HomeFeedScreen() {
   }
 
   return (
-    <View style={[styles.root, { paddingTop: Math.max(10, insets.top) }]}>
+    <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
       <View style={styles.homeHeader}>
         <View style={styles.brandCol}>
           <Text style={styles.brandHeading}>Sherlink</Text>

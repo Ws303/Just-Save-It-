@@ -28,15 +28,14 @@ import {
   updateFolder,
   uploadFolderCover,
 } from "../../src/api";
-import { FIGMA_INK, getFigmaTheme, type FigmaAccentThemeId } from "../../src/figmaTheme";
+import { FIGMA_INK } from "../../src/figmaTheme";
+import { useAppColors } from "../../src/useAppColors";
 import { resolveMobileThumbUrl } from "../../src/itemHelpers";
 import {
   getAuthGeneration,
   getMemoryCachedWorkspace,
   loadCachedWorkspace,
-  loadFigmaAccentTheme,
   loadSession,
-  subscribeFigmaAccentTheme,
   type MobileFolderItem,
   type MobileLinkItem,
 } from "../../src/storage";
@@ -57,8 +56,7 @@ export default function FoldersScreen() {
   const insets = useSafeAreaInsets();
   const initialCache = getMemoryCachedWorkspace();
 
-  const [themeId, setThemeId] = useState<FigmaAccentThemeId>("sharely");
-  const theme = getFigmaTheme(themeId);
+  const { ink, theme } = useAppColors();
 
   const [folders, setFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
   const [items, setItems] = useState<MobileLinkItem[]>(() => initialCache?.items || []);
@@ -81,9 +79,6 @@ export default function FoldersScreen() {
   const modalSessionRef = useRef(0);
 
   useEffect(() => {
-    void loadFigmaAccentTheme().then(setThemeId).catch(() => {});
-    const unsub = subscribeFigmaAccentTheme((next) => setThemeId(next));
-    return () => unsub();
   }, []);
 
   const loadData = useCallback(async () => {
@@ -302,7 +297,7 @@ export default function FoldersScreen() {
   const isEditing = Boolean(editingFolderId);
 
   return (
-    <View style={[styles.root, { paddingTop: Math.max(10, insets.top) }]}>
+    <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
       <View style={styles.topbar}>
         <Text style={styles.brandHeading}>โฟลเดอร์</Text>
         <Pressable

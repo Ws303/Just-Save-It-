@@ -1,5 +1,5 @@
-export type AppThemeMode = "cream" | "white" | "dark";
-export type FigmaAccentThemeId = "sharely" | "christmas" | "collab";
+export type AppThemeMode = "system" | "light" | "dark" | "cream" | "white";
+export type FigmaAccentThemeId = "sharely";
 export type VideoPreviewMode = "inline" | "sheet";
 export type WorkflowStatus = "inbox" | "todo" | "done" | "archived";
 
@@ -1216,10 +1216,10 @@ export function subscribeDebugBanner(listener: BannerListener): () => void {
   };
 }
 
-export function getThemePageBg(mode: AppThemeMode): string {
-  if (mode === "dark") return "#1C1917";
-  if (mode === "white") return "#FFFFFF";
-  return "#F6F3EC";
+export function getThemePageBg(mode: AppThemeMode, systemScheme?: "light" | "dark" | null): string {
+  if (mode === "dark" || (mode === "system" && systemScheme === "dark")) return "#111318";
+  if (mode === "cream") return "#F6F3EC";
+  return "#FFFFFF";
 }
 
 type ThemeListener = (mode: AppThemeMode) => void;
@@ -1235,8 +1235,8 @@ export function subscribeThemeMode(listener: ThemeListener): () => void {
 export async function loadThemeMode(): Promise<AppThemeMode> {
   const backend = await getStorageBackend();
   const raw = await backend.getItem(KEYS.theme);
-  if (raw === "white" || raw === "dark" || raw === "cream") return raw;
-  return "cream";
+  if (raw === "system" || raw === "light" || raw === "dark" || raw === "white" || raw === "cream") return raw;
+  return "system";
 }
 
 export async function saveThemeMode(mode: AppThemeMode): Promise<void> {
@@ -1258,9 +1258,6 @@ export function subscribeFigmaAccentTheme(listener: FigmaAccentListener): () => 
 }
 
 export async function loadFigmaAccentTheme(): Promise<FigmaAccentThemeId> {
-  const backend = await getStorageBackend();
-  const raw = await backend.getItem(KEYS.figmaTheme);
-  if (raw === "christmas" || raw === "collab" || raw === "sharely") return raw;
   return "sharely";
 }
 

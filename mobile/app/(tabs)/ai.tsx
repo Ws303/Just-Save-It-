@@ -17,13 +17,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
 import { runGuardedBusyAction } from "../../src/actionGuards";
 import { apiFetch, testAiConnection } from "../../src/api";
-import { FIGMA_INK, getFigmaTheme, type FigmaAccentThemeId } from "../../src/figmaTheme";
+import { FIGMA_INK } from "../../src/figmaTheme";
+import { useAppColors } from "../../src/useAppColors";
 import {
   getAuthGeneration,
   loadAiConfig,
-  loadFigmaAccentTheme,
   saveAiConfig,
-  subscribeFigmaAccentTheme,
   type MobileAiConfig,
 } from "../../src/storage";
 
@@ -81,8 +80,7 @@ const VENDOR_PRESETS: VendorPreset[] = [
 
 export default function AiSettingsScreen() {
   const insets = useSafeAreaInsets();
-  const [themeId, setThemeId] = useState<FigmaAccentThemeId>("sharely");
-  const theme = getFigmaTheme(themeId);
+  const { ink, theme } = useAppColors();
 
   const [provider, setProvider] = useState<"built-in" | "byok" | "custom">("built-in");
   const [vendor, setVendor] = useState("built-in");
@@ -100,11 +98,7 @@ export default function AiSettingsScreen() {
   const [saving, setSaving] = useState(false);
   const actionSeqRef = useRef(0);
 
-  useEffect(() => {
-    void loadFigmaAccentTheme().then(setThemeId).catch(() => {});
-    const unsub = subscribeFigmaAccentTheme((next) => setThemeId(next));
-    return () => unsub();
-  }, []);
+  // theme managed via useAppColors
 
   const loadConfig = useCallback(async () => {
     const startGen = getAuthGeneration();
@@ -222,7 +216,7 @@ export default function AiSettingsScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={[styles.root, { paddingTop: Math.max(12, insets.top) }]}
+      style={[styles.root, { paddingTop: Math.max(12, insets.top), backgroundColor: ink.bgApp }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView

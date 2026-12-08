@@ -36,11 +36,10 @@ import {
   updateProfileDisplayName,
 } from "../../src/api";
 import {
+  APPEARANCE_MODE_OPTIONS,
   FIGMA_INK,
-  FIGMA_THEME_OPTIONS,
-  getFigmaTheme,
-  type FigmaAccentThemeId,
 } from "../../src/figmaTheme";
+import { useAppColors } from "../../src/useAppColors";
 import { cancelAllLocalRemindersSafe, registerMobilePushToken } from "../../src/notifications";
 import {
   buildBoundedCsvExport,
@@ -49,15 +48,13 @@ import {
   getDebugBannerEnabled,
   getMemoryCachedWorkspace,
   loadCachedWorkspace,
-  loadFigmaAccentTheme,
   loadRegisteredPushDevice,
   loadSession,
   loadVideoPreviewMode,
-  saveFigmaAccentTheme,
+  saveThemeMode,
   saveVideoPreviewMode,
   setDebugBannerEnabled,
   subscribeDebugBanner,
-  subscribeFigmaAccentTheme,
   subscribeVideoPreviewMode,
   type MobileFolderItem,
   type MobileLinkItem,
@@ -89,8 +86,7 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const initialCache = getMemoryCachedWorkspace();
 
-  const [themeId, setThemeId] = useState<FigmaAccentThemeId>("sharely");
-  const theme = getFigmaTheme(themeId);
+  const { themeMode, isDark, ink, theme } = useAppColors();
   const [videoPreviewMode, setVideoPreviewMode] = useState<VideoPreviewMode>("inline");
 
   const [name, setName] = useState("ผู้ใช้งาน");
@@ -133,12 +129,9 @@ export default function ProfileScreen() {
   }, []);
 
   useEffect(() => {
-    void loadFigmaAccentTheme().then(setThemeId).catch(() => {});
     void loadVideoPreviewMode().then(setVideoPreviewMode).catch(() => {});
-    const unsubTheme = subscribeFigmaAccentTheme((next) => setThemeId(next));
     const unsubPreview = subscribeVideoPreviewMode((next) => setVideoPreviewMode(next));
     return () => {
-      unsubTheme();
       unsubPreview();
     };
   }, []);
@@ -160,15 +153,13 @@ export default function ProfileScreen() {
       setCachedFolders((prev) => (prev.length ? prev : cached.folders));
     }
 
-    const [ws, qCount, savedAccent, savedPreviewMode, savedPush] = await Promise.all([
+    const [ws, qCount, savedPreviewMode, savedPush] = await Promise.all([
       fetchWorkspace(),
       getOfflineQueueCount(),
-      loadFigmaAccentTheme(),
       loadVideoPreviewMode(),
       loadRegisteredPushDevice().catch(() => null),
     ]);
     if (getAuthGeneration() !== startGen) return;
-    setThemeId(savedAccent);
     setVideoPreviewMode(savedPreviewMode);
     setQueueCount(qCount);
     setCachedItems(ws.items);
@@ -443,7 +434,7 @@ export default function ProfileScreen() {
   }
 
   return (
-    <View style={[styles.root, { paddingTop: Math.max(10, insets.top) }]}>
+    <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
       <ScrollView
         contentContainerStyle={[
           styles.content,
@@ -451,10 +442,10 @@ export default function ProfileScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.pageHeading}>โปรไฟล์</Text>
+        <Text style={[styles.pageHeading, { color: ink.inkPrimary }]}>โปรไฟล์</Text>
 
         {/* Horizontal Profile Card */}
-        <View style={styles.settingsCard}>
+        <View style={[styles.settingsCard, isDark && { backgroundColor: ink.bgMuted, borderColor: ink.borderCard }]}>
           <Pressable
             style={styles.profileRow}
             onPress={() => {
@@ -532,7 +523,7 @@ export default function ProfileScreen() {
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>การแสดงผล</Text>
                   <Text style={styles.rowHint}>
-                    ธีมสี ({theme.name}) · {videoPreviewMode === "sheet" ? "Safari Sheet" : "เล่นในแอป"}
+                    {themeMode === "dark" ? "Dark Mode" : themeMode === "light" || themeMode === "white" || themeMode === "cream" ? "Light Mode" : "ตามระบบเครื่อง"} · {videoPreviewMode === "sheet" ? "Safari Sheet" : "เล่นในแอป"}
                   </Text>
                 </View>
               </View>
@@ -635,10 +626,10 @@ export default function ProfileScreen() {
         onRequestClose={() => setDisplayModalOpen(false)}
       >
         <View style={styles.sheetBackdrop}>
-          <View style={[styles.sheetCard, { maxHeight: "88%", paddingBottom: Math.max(20, insets.bottom + 12) }]}>
+          <View style={[styles.sheetCard, { maxHeight: "88%", paddingBottom: Math.max(20, insets.bottom + 12), backgroundColor: ink.bgApp }]}>
             <View style={styles.sheetDragBar} />
             <View style={styles.sheetHead}>
-              <Text style={styles.modalTitle}>การแสดงผล</Text>
+              <Text style={[styles.modalTitle, { color: ink.inkPrimary }]}>การแสดงผล</Text>
               <Pressable hitSlop={8} onPress={() => setDisplayModalOpen(false)}>
                 <Ionicons name="close" size={20} color="#666666" />
               </Pressable>
@@ -677,37 +668,44 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.subLabel, { marginTop: 4 }]}>ธีมสี</Text>
+              <Text style={[styles.subLabel, { marginTop: 4, color: ink.inkSecondary }]}>ธีมสี</Text>
               <View style={{ gap: 8 }}>
-                {FIGMA_THEME_OPTIONS.map((opt) => {
-                  const active = themeId === opt.id;
+                {APPEARANCE_MODE_OPTIONS.map((opt) => {
+                  const active =
+                    opt.id === "system"
+                      ? themeMode === "system"
+                      : opt.id === "light"
+                        ? themeMode === "light" || themeMode === "white" || themeMode === "cream"
+                        : themeMode === "dark";
                   return (
                     <Pressable
                       key={opt.id}
                       style={[
                         styles.themeOptionCard,
-                        active && { borderColor: opt.accent, backgroundColor: opt.soft },
+                        { backgroundColor: ink.bgMuted, borderColor: ink.borderLight },
+                        active && { borderColor: theme.accent, backgroundColor: theme.soft },
                       ]}
                       onPress={() => {
-                        setThemeId(opt.id);
-                        void saveFigmaAccentTheme(opt.id);
+                        void saveThemeMode(opt.id);
                       }}
                     >
-                      <View style={[styles.themeSwatchBadge, { backgroundColor: opt.soft }]}>
+                      <View style={[styles.themeSwatchBadge, { backgroundColor: opt.softBg }]}>
                         <View style={[styles.themeSwatchDot, { backgroundColor: opt.swatch }]} />
                       </View>
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.themeOptionName}>{opt.name}</Text>
-                        <Text style={styles.rowHint}>{opt.subtitle}</Text>
+                        <Text style={[styles.themeOptionName, { color: ink.inkPrimary }]}>{opt.name}</Text>
+                        <Text style={[styles.rowHint, { color: ink.inkSecondary }]}>{opt.subtitle}</Text>
                       </View>
-                      {active ? <Ionicons name="checkmark-circle" size={20} color={opt.accent} /> : null}
+                      {active ? <Ionicons name="checkmark-circle" size={20} color={theme.accent} /> : null}
                     </Pressable>
                   );
                 })}
               </View>
               <View style={[styles.themePreviewBox, { backgroundColor: theme.previewBg }]}>
-                <Text style={styles.themePreviewHeading}>ตัวอย่างการแสดงผล</Text>
-                <Text style={styles.rowHint}>{theme.name}</Text>
+                <Text style={[styles.themePreviewHeading, { color: ink.inkPrimary }]}>ตัวอย่างการแสดงผล</Text>
+                <Text style={[styles.rowHint, { color: ink.inkSecondary }]}>
+                  {isDark ? "Dark Mode" : "Light Mode (สีปกติ)"}
+                </Text>
                 <Text style={[styles.themePreviewSample, { color: theme.swatch }]}>
                   กลับมาดูลิงก์ที่บันทึกไว้
                 </Text>
