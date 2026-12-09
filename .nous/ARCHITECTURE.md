@@ -10,7 +10,8 @@
 2. **Save & Duplicate Warning (`FEAT-04`):** Pre-save canonical URL warning banner + post-save `deduplicated: true` feedback across Web, Mobile, Chrome Extension, and iOS Share Extension.
 3. **Folders, Watch Later & Pinning (`FIX-03`, `FEAT-03`):** Folder grid, virtual/real Watch Later (`รวมไว้ดูทีหลัง`) matching Figma `401:2715`/`404:2952`, Discord-style invites (`0010`), and editor/owner pinning (`0011`).
 4. **Rich Unfurl, Link Detail & Edit Title (`FIX-01`, `FIX-02`, `FIX-02B`, `FIX-06`, `FIX-08`, `FEAT-01`):** Lemon8 hydration image extraction, 2-col `.pc-link-grid`, sticky `.pc-detail-arrow`, 2-item post menu, Mobile 2-mode Safari Sheet, and inline/modal title editing.
-5. **AI Summary & Reminders:** On-demand 3-tier AI summarization (`save_to_note: false` default) and DST-safe Thai calendar + iOS 64-slot local reminder sync.
+5. **AI Summary, Reminders & Remote MCP (`22` Tools):** On-demand 3-tier AI summarization (`save_to_note: false` default), DST-safe Thai calendar + iOS 64-slot local reminder sync, and 22-tool Remote MCP (`Ai/mcp_server.py`) with full user data parity (including F20 comments/reactions, pin/favorite, folder members/invites, reminders/snooze, preview/refresh, profile/export; excluding auth/token/account-deletion).
+6. **Shared Folder Comments & IG-Style Reactions (`F20`):** Enforced rate limits (`30/min` comments, `60/min` reactions), Web delta-scoped optimistic rollback & targeted Realtime delta refresh, and Mobile item-scoped Phoenix WebSocket (`mobile/src/realtimeEngagement.ts`).
 
 ## Non-Breaking 3-Layer Mapping (`controller -> brain -> data`)
 
@@ -18,9 +19,9 @@ We preserve the existing production layout (`backend/`, `frontend/`, `mobile/`, 
 
 | Platform | Layer 1: Controller | Layer 2: Brain | Layer 3: Data |
 | :--- | :--- | :--- | :--- |
-| **Backend (`backend/`)** | `main.py`, `*/router.py`, `Ai/mcp_server.py` | `*/schemas.py`, `Database/text_hygiene.py`, `Unfurl/extractors.py`, `Unfurl/security.py`, `Reminders/unroller.py`, `Ai/summarizer_service.py` | `Database/repository.py`, `Database/client.py`, `Database/local_db.py`, `Database/supabase_client.py`, `supabase/migrations/0001..0011` |
-| **Web/PC (`frontend/`)** | `src/main.js`, `src/screens/*.js`, `styles/*.css` | `src/state/store.js`, `src/services/routeGuard.js`, `src/screens/links.js` pure helpers | `src/services/apiClient.js`, `src/services/supabaseAuth.js`, `src/services/realtimeClient.js`, `src/services/pushClient.js` |
-| **Mobile (`mobile/`)** | `app/**/*.tsx`, `src/components/*.tsx`, `ios/SherlinkShareExtension/ShareSheetView.swift` | `src/itemHelpers.ts`, `src/actionGuards.ts`, `src/notifications.ts`, `src/figmaTheme.ts` | `src/api.ts`, `src/storage.ts`, `ios/SherlinkShareExtension/ShareApiClient.swift` |
+| **Backend (`backend/`)** | `main.py`, `*/router.py`, `Ai/mcp_server.py` (22 tools) | `*/schemas.py`, `Database/text_hygiene.py`, `Unfurl/extractors.py`, `Unfurl/security.py`, `Reminders/unroller.py`, `Ai/summarizer_service.py` | `Database/repository.py`, `Database/client.py`, `Database/local_db.py`, `Database/supabase_client.py`, `supabase/migrations/0001..0012` |
+| **Web/PC (`frontend/`)** | `src/main.js`, `src/screens/*.js`, `styles/*.css` | `src/state/store.js`, `src/services/routeGuard.js`, `src/screens/links.js` pure helpers, `src/data/emojiCatalog.js` | `src/services/apiClient.js`, `src/services/supabaseAuth.js`, `src/services/realtimeClient.js`, `src/services/pushClient.js` |
+| **Mobile (`mobile/`)** | `app/**/*.tsx`, `src/components/*.tsx`, `ios/SherlinkShareExtension/ShareSheetView.swift` | `src/itemHelpers.ts`, `src/emojiCatalog.ts`, `src/actionGuards.ts`, `src/notifications.ts`, `src/figmaTheme.ts` | `src/api.ts`, `src/engagementApi.ts`, `src/realtimeEngagement.ts`, `src/storage.ts`, `ios/SherlinkShareExtension/ShareApiClient.swift` |
 | **Extension (`extension/`)** | `popup.html`, `popup.css`, `popup.js`, `background.js`, `content_assist.js` | URL/social/duplicate & reminder builders in `popup.js` / `api.js` | `api.js` (`chrome.storage.local`, offline queue, auth FIFO queue) |
 
 ```mermaid
@@ -37,6 +38,8 @@ stateDiagram-v2
     ViewingDetail --> TogglingPin : Pin Button in Folder if Editor/Owner (FEAT-03)
     EditingTitle --> ViewingDetail : PATCH /api/items/:id
     TogglingPin --> ViewingDetail : PATCH is_pinned + Re-sort
+    ViewingDetail --> SharedEngagement : If Shared Folder (F20 Realtime)
+    SharedEngagement --> ViewingDetail : Comment / IG Reaction Toggle
     Authenticated --> SignedOut : Logout / Revoked 401
 ```
 

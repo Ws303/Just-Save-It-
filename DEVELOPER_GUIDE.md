@@ -4,14 +4,14 @@
 
 ---
 
-## 1. ภาพรวมโปรเจกต์ & สถานะล่าสุด (`feat/sherlink-unified`)
+## 1. ภาพรวมโปรเจกต์ & สถานะล่าสุด (`comment-react`)
 
 | ส่วนงาน | ตำแหน่งหลัก | สถานะปัจจุบัน |
 | --- | --- | --- |
-| **Backend API & MCP Server** | `backend/` (`Login`, `Database`, `Unfurl`, `Reminders`, `Ai`) | FastAPI + Pydantic v2 + `/mcp` (SSE & Streamable HTTP), รองรับ Zero-Config `LocalDevDatabase`, `GET`/`HEAD /health`, Lemon8 hydration fallback, แก้ไขชื่อลิงก์ (`FEAT-01`), ปักหมุดในโฟลเดอร์ (`FEAT-03`) |
+| **Backend API & MCP Server** | `backend/` (`Login`, `Database`, `Unfurl`, `Reminders`, `Ai`) | FastAPI + Pydantic v2 + `/mcp` (SSE & Streamable HTTP, **22 Tools** ครบทั้ง F20, pin/favorite, members/invites, reminders/snooze, preview, profile/export), Zero-Config `LocalDevDatabase`, `GET`/`HEAD /health`, rate limiters enforced (429) |
 | **Database Schema & Migrations** | `supabase/migrations/0001..0012`, `backend/Database/schema.sql` | 14 ตาราง + RLS + Triggers + RPCs (`search_user_items_for_user`, `accept_invite_for_user`, `0010_discord_invites.sql`, `0011_item_pinning.sql`, `0012_shared_folder_comments_reactions.sql`) ซิงก์ตรงกัน 100% |
 | **Web & PC PWA** | `frontend/` (`src/`, `styles/`, `tests/`, `sw.js`, `config.js`) | เชื่อมต่อ Backend จริงแล้ว (SWR `localStorage` cache + `/api/workspace` + Supabase Realtime), รองรับ Light/Dark Mode, PC 2-column `.pc-link-grid`, Watch Later Figma parity, Edit Title, Pre/Post Duplicate Warning, Pin ในโฟลเดอร์, Shared Folder Comments & IG-Style Reactions (`F20`) |
-| **Mobile App & iOS Share Ext** | `mobile/` (`app/`, `src/`, `ios/SherlinkShareExtension/`) | Expo SDK 53 + Expo Router `5.1.11`, Light/Dark dynamic `useAppColors()`, pure-JS JWT decode (`0` `Buffer`), 2-mode Safari Sheet, Edit Title, Duplicate Warning (Mobile + Swift), Folder Pinning, Shared Folder Comments & Reactions (`engagementApi.ts`, `"query-string": "7.1.3"` pinned สำหรับ Hermes) |
+| **Mobile App & iOS Share Ext** | `mobile/` (`app/`, `src/`, `ios/SherlinkShareExtension/`) | Expo SDK 53 + Expo Router `5.1.11`, Light/Dark dynamic `useAppColors()`, pure-JS JWT decode (`0` `Buffer`), 2-mode Safari Sheet, Edit Title, Duplicate Warning (Mobile + Swift), Folder Pinning, Shared Folder Comments & Reactions (`engagementApi.ts` + item-scoped `realtimeEngagement.ts`, `"query-string": "7.1.3"` pinned สำหรับ Hermes) |
 | **Browser Extension (MV3)** | `extension/` (`popup.html/css/js`, `api.js`, `background.js`, `content_assist.js`) | Load unpacked พร้อมใช้งานทันที รองรับ auto-refresh JWT, pre-save duplicate warning banner + post-save `deduplicated` status, AI summarize (`save_to_note: false`), และคีย์ลัดบันทึกทันใจ |
 | **Nous v3.1 Governance** | `.nous/` (`STATUS.md`, `ARCHITECTURE.md`, `layers/`, `rules.json`), `ruff.toml` | บังคับ guardrail เชิงกลผ่าน `tools/verify.py` (0 `as any`, 0 `Buffer`, 0 static `FIGMA_INK.`, 0 `except: pass`) |
 
@@ -34,7 +34,7 @@ Just-Save-It-/
 │   ├── Reminders/                   # /api/reminders*, local-sync, unroller.py (DST-safe / iOS 64 slots), push_adapters.py
 │   ├── Ai/                          # /api/ai/summarize (3 tiers), llm_client.py, content_extractor.py, mcp_server.py
 │   ├── scripts/verify_supabase_live.py
-│   └── tests/                       # Pytest suite (172+ tests)
+│   └── tests/                       # Pytest suite (189 tests)
 ├── frontend/
 │   ├── index.html / config.js / sw.js / manifest.webmanifest
 │   ├── styles/                      # tokens.css (Light + Dark WCAG AA), app.css
@@ -137,7 +137,7 @@ python -m http.server 4173
 รันผ่าน Windows PowerShell 5.1 (คั่นด้วย `;` ห้ามใช้ `&&`):
 
 ```powershell
-# 1. Backend tests (172+ tests)
+# 1. Backend tests (189 tests)
 Set-Location C:\Projects\Just-Save-It-\backend ; python -m pytest -q
 
 # 2. Frontend & Extension tests (50+ tests) + Extension syntax

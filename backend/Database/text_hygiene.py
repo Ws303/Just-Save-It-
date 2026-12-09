@@ -307,4 +307,6 @@ def normalize_and_validate_reaction_emoji(raw: str) -> str:
         raise ValueError("Reaction must be a single standard emoji (1-16 chars).")
     if not _SINGLE_EMOJI_RE.match(cleaned):
         raise ValueError("Reaction must be a single standard Unicode emoji.")
+    if len(cleaned) == 2 and cleaned[0] in "0123456789#*" and cleaned[1] == "\u20e3":
+        cleaned = f"{cleaned[0]}\ufe0f\u20e3"
     return _EMOJI_CANONICAL_MAP.get(cleaned, cleaned)

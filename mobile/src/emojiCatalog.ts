@@ -84,5 +84,7 @@ export function extractFirstStandardEmoji(raw: string): string {
   if (!firstCluster || firstCluster.length > 16) return "";
   if (!FULL_EMOJI_CLUSTER_RE.test(firstCluster)) return "";
   if (firstCluster === "❤" || firstCluster === "♥" || firstCluster === "♥️") return "❤️";
+  if (firstCluster === "\u{1F44D}\uFE0F") return "👍";
+  if (/^[0-9#*]\u20E3$/.test(firstCluster)) return `${firstCluster[0]}\uFE0F\u20E3`;
   return firstCluster;
 }

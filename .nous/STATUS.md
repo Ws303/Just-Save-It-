@@ -1,7 +1,7 @@
 # Project Status — Sherlink (Just-Save-It-)
 
 - **Core Goal:** Cross-platform social link saver, folder organizer, AI summarizer, and reminder manager (Backend FastAPI + MCP, Web/PC PWA, Expo Mobile + iOS Share Extension, Chrome MV3 Extension, Supabase PostgreSQL/Auth/Realtime).
-- **Current Phase:** `Core` (Wave 1–3 Audited & Hardened + `F20` Shared Comments & Reactions Verified)
+- **Current Phase:** `Core` (Wave 1–3 + `F20` Hardening + Mobile Scoped Realtime + 22-Tool MCP Parity Verified)
 - **Active Branch:** `comment-react` (branched from `feat/sherlink-unified` `9eb86d4`, pushed to `origin/comment-react`)
 - **Last Updated:** 2026-12-10
 
@@ -9,10 +9,10 @@
 
 | Surface / Area | Layer | Status | Verification Artifact |
 | :--- | :--- | :--- | :--- |
-| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (178 passed, 0 failed) + `GET`/`HEAD /health` 200 |
+| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (189 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
 | DB Migrations & Schema (`0001..0012`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced Locally | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migration_0012` + cursor isolation test |
-| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (52 passed) + `ui_eye.py` Light & Dark PNGs |
-| Mobile App & iOS Share Ext (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (33 passed), Android export (1,195 modules) |
+| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (54 passed) + `ui_eye.py` Light & Dark PNGs |
+| Mobile App & iOS Share Ext (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (34 passed), Scoped Realtime, Android export (1,196 modules) |
 | Browser Extension (`extension/`) | Controller / Data | `[x]` Verified | `node --check extension/*.js` (Exit 0) + pre/post duplicate warning |
 | Nous v3.1 Non-Breaking Rails (`.nous/`, `ruff.toml`) | Governance | `[x]` Active | `verify.py --project C:\Projects\Just-Save-It- --diff` (Exit 0) |
 
@@ -29,6 +29,8 @@
 | W7 | Mobile Production Bundle Readiness: Hermes `query-string: 7.1.3` preserved, clean Android bundle export | `npx expo export --platform android --output-dir .tmp_dist --clear` Exit 0 (then `.tmp_dist` removed) | `[x]` |
 | W8 | Non-Breaking Nous v3.1 Governance: `.nous/` docs + `rules.json` + `ruff.toml` + synced `DEVELOPER_GUIDE.md` | `C:\Projects\Nous\.venv\Scripts\python.exe C:\Projects\Nous\tools\verify.py --project C:\Projects\Just-Save-It- --diff` Exit 0 | `[x]` |
 | W9 | Spec Pruning (`F13` Focus Mode, `F14` Daily Digest, Import Bookmarks HTML removed) & `F20` Shared Folder Comments + IG-Style Reactions (DB `0012`, FastAPI, Web/PC PWA, Expo Mobile, Realtime) | `verify.py --diff` Exit 0 (`178` pytest / `52` frontend / `33` mobile / `1,195` Android modules) + Read-Only Re-Audit `VERDICT: PASS (0/0/0/0/0)` | `[x]` |
+| W10 | `F20` Security & Concurrency Hardening + Mobile Scoped Realtime: `comment_rate_limiter.enforce` (429), `reaction_rate_limiter.enforce` (429), keycap `1️⃣` canonicalization, latest-500 descending comment slice, `DELETE /api/auth/me` engagement cleanup, Web field-scoped & concurrent-reaction optimistic rollback + Realtime delta without full workspace reload + private-folder stale cache guard + delete confirmation, Mobile item-scoped Phoenix WebSocket (`mobile/src/realtimeEngagement.ts`) + `emojiTabPill` 44px `hitSlop` | `pytest -q` (189 passed) + `shared_comments_reactions.test.mjs` (54 frontend) + `mobile_core.test.mjs` (34 mobile) + `tsc` + Android export | `[x]` |
+| W11 | Full User Data Parity MCP (`22` Tools in `backend/Ai/mcp_server.py`, excluding Auth/Tokens/Delete Account): added `get_item_engagement`, `manage_item_comment`, `toggle_item_reaction`, `list_reminders`, `manage_folder_members`, `handle_folder_invite`, `preview_url`, `refresh_item_preview`, `manage_account_data`; enhanced `search_and_list_items`, `get_item_detail`, `create_item` (auto-unfurl + pin/favorite + `deduplicated`), `update_item` (`is_pinned`/`is_favorite`), `summarize_item_to_note` (`save_to_note=False` default), `rename_or_delete_tag` (`create`/`color`), `manage_folder` (`cover_url`), `share_folder_link` (fixed `APP_URL`, `never_expires`/`max_uses`/`revoke_token`), `set_or_cancel_reminder` (`snooze_minutes`, `Asia/Bangkok` default) | `test_mcp_full_parity.py` + `test_ai_module.py` + `verify.py --diff` Exit 0 | `[x]` |
 
 ## Supabase Cloud & Production Deployment Checklist (CEO Action Required)
 
@@ -59,3 +61,5 @@
 | 2026-12-09 | Principal Audit: Cross-folder cursor lookup isolation in `0011_item_pinning.sql` / `repository.py` / `schema.sql` | `L1 + L4`: Added `c.folder_id = p_folder_id` filter + `test_folder_cursor_lookup_isolated_from_foreign_pinned_items` | Active |
 | 2026-12-09 | Principal Audit: `schema.sql` missing `0010_discord_invites.sql` parity + `0011` idempotent section | `L2 + L4`: Synced `schema.sql` + `test_schema_sql_parity_with_migrations_0010_and_0011` | Active |
 | 2026-12-09 | Principal Audit: Extension pre-save duplicate warning, Viewer edit-title gate, Viewer read-only pin badge, Mobile Watch Later `sharedBar` removal, Dark Mode kebab token | `L1 + L3 + L4`: Surgical cross-surface fixes + `.nous/rules.json` + `ruff.toml` + regression tests | Active |
+| 2026-12-10 | `F20` Hardening & Mobile Realtime: `check()`->`enforce()` 429, keycap normalization, latest-500 comments, Web delta rollback & Realtime storm fix, Mobile `realtimeEngagement.ts` | `L1 + L2 + L4`: Shared rate limiter enforcement, canonical emoji normalization, item-scoped WebSocket, regression tests | Active |
+| 2026-12-10 | MCP AI Full User Parity (`22` Tools): F20 comments/reactions, pin/favorite, reminders/snooze, folder members/invites, preview/refresh, account data (Auth/Tokens/Delete excluded) | `L1 + L4`: Delegates to canonical `Database.repository` / `Reminders.service` / `Unfurl.service` + `test_mcp_full_parity.py` | Active |

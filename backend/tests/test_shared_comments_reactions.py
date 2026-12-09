@@ -14,7 +14,7 @@ from Database.repository import (
     create_or_bump_item,
     update_item_for_user,
 )
-from Database.router import comment_rate_limiter
+from Database.router import comment_rate_limiter, reaction_rate_limiter
 from Database.schemas import (
     FolderCreateRequest,
     InviteCreateRequest,
@@ -29,7 +29,8 @@ from main import app
 def shared_db(monkeypatch):
     monkeypatch.setenv("ENV", "development")
     monkeypatch.setenv("ALLOW_DEV_AUTH_BYPASS", "true")
-    comment_rate_limiter._buckets.clear() if hasattr(comment_rate_limiter, "_buckets") else None
+    comment_rate_limiter.reset()
+    reaction_rate_limiter.reset()
     db = LocalDevDatabase(persist_path=None)
     set_override_supabase_client(db)
     yield db
@@ -391,3 +392,136 @@ def test_schema_sql_parity_with_migration_0012():
     ):
         assert token in schema_sql
         assert token in mig_0012
+
+
+def test_comment_and_reaction_rate_limits_return_429(shared_db):
+    ctx = _seed_shared_workspace(shared_db)
+    client = TestClient(app)
+    iid = ctx["shared_item"]["id"]
+
+    for idx in range(30):
+        res = client.post(
+            f"/api/items/{iid}/comments",
+            json={"body": f"คอมเมนต์ที่ {idx + 1}"},
+            headers={"X-User-Id": ctx["editor_id"]},
+        )
+        assert res.status_code == 201
+
+    limited_comment = client.post(
+        f"/api/items/{iid}/comments",
+        json={"body": "เกินโควต้า 30 ครั้งต่อนาที"},
+        headers={"X-User-Id": ctx["editor_id"]},
+    )
+    assert limited_comment.status_code == 429
+    assert "Retry-After" in limited_comment.headers
+
+    for _ in range(60):
+        res = client.post(
+            f"/api/items/{iid}/reactions/toggle",
+            json={"emoji": "❤️"},
+            headers={"X-User-Id": ctx["editor_id"]},
+        )
+        assert res.status_code == 200
+
+    limited_reaction = client.post(
+        f"/api/items/{iid}/reactions/toggle",
+        json={"emoji": "❤️"},
+        headers={"X-User-Id": ctx["editor_id"]},
+    )
+    assert limited_reaction.status_code == 429
+    assert "Retry-After" in limited_reaction.headers
+
+
+def test_keycap_emoji_canonicalization(shared_db):
+    ctx = _seed_shared_workspace(shared_db)
+    client = TestClient(app)
+    iid = ctx["shared_item"]["id"]
+
+    assert normalize_and_validate_reaction_emoji("1\u20e3") == "1\ufe0f\u20e3"
+    assert normalize_and_validate_reaction_emoji("1\ufe0f\u20e3") == "1\ufe0f\u20e3"
+    assert normalize_and_validate_reaction_emoji("👍\ufe0f") == "👍"
+
+    on_res = client.post(
+        f"/api/items/{iid}/reactions/toggle",
+        json={"emoji": "1\u20e3"},
+        headers={"X-User-Id": ctx["editor_id"]},
+    )
+    assert on_res.status_code == 200
+    assert on_res.json()["emoji"] == "1\ufe0f\u20e3"
+    assert on_res.json()["active"] is True
+
+    off_res = client.post(
+        f"/api/items/{iid}/reactions/toggle",
+        json={"emoji": "1\ufe0f\u20e3"},
+        headers={"X-User-Id": ctx["editor_id"]},
+    )
+    assert off_res.status_code == 200
+    assert off_res.json()["active"] is False
+    assert off_res.json()["reactions"] == []
+
+
+def test_engagement_returns_latest_500_comments_with_has_more_flag(shared_db):
+    ctx = _seed_shared_workspace(shared_db)
+    client = TestClient(app)
+    iid = ctx["shared_item"]["id"]
+
+    for i in range(505):
+        shared_db.tables["item_comments"].append(
+            {
+                "id": f"c-{i:04d}",
+                "item_id": iid,
+                "user_id": ctx["editor_id"],
+                "body": f"msg-{i}",
+                "edited_at": None,
+                "created_at": f"2026-12-10T00:{i // 60:02d}:{i % 60:02d}+00:00",
+                "updated_at": f"2026-12-10T00:{i // 60:02d}:{i % 60:02d}+00:00",
+            }
+        )
+
+    res = client.get(f"/api/items/{iid}/engagement", headers={"X-User-Id": ctx["viewer_id"]})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["has_more_comments"] is True
+    assert len(data["comments"]) == 500
+    assert data["comments"][0]["body"] == "msg-5"
+    assert data["comments"][-1]["body"] == "msg-504"
+
+
+def test_delete_account_cleans_local_comments_and_reactions(shared_db):
+    ctx = _seed_shared_workspace(shared_db)
+    client = TestClient(app)
+    iid = ctx["shared_item"]["id"]
+
+    c_res = client.post(
+        f"/api/items/{iid}/comments",
+        json={"body": "comment from editor"},
+        headers={"X-User-Id": ctx["editor_id"]},
+    )
+    assert c_res.status_code == 201
+    r_res = client.post(
+        f"/api/items/{iid}/reactions/toggle",
+        json={"emoji": "🔥"},
+        headers={"X-User-Id": ctx["editor_id"]},
+    )
+    assert r_res.status_code == 200
+
+    del_ed = client.delete("/api/auth/me", headers={"X-User-Id": ctx["editor_id"]})
+    assert del_ed.status_code == 200
+    assert not any(c["user_id"] == ctx["editor_id"] for c in shared_db.tables["item_comments"])
+    assert not any(r["user_id"] == ctx["editor_id"] for r in shared_db.tables["item_reactions"])
+
+    # Owner still has item; add owner comment & reaction, then delete owner account -> item rows gone too
+    client.post(
+        f"/api/items/{iid}/comments",
+        json={"body": "comment from owner"},
+        headers={"X-User-Id": ctx["owner_id"]},
+    )
+    client.post(
+        f"/api/items/{iid}/reactions/toggle",
+        json={"emoji": "👍"},
+        headers={"X-User-Id": ctx["owner_id"]},
+    )
+    del_owner = client.delete("/api/auth/me", headers={"X-User-Id": ctx["owner_id"]})
+    assert del_owner.status_code == 200
+    assert not any(c["item_id"] == iid for c in shared_db.tables["item_comments"])
+    assert not any(r["item_id"] == iid for r in shared_db.tables["item_reactions"])

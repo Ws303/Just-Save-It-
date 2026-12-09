@@ -3487,6 +3487,8 @@ test("F20: Shared folder comments, IG-style standard emoji reactions, viewer gua
   assert.equal(extractFirstStandardEmoji("‼️"), "‼️");
   assert.equal(extractFirstStandardEmoji("👍🏽"), "👍🏽");
   assert.equal(extractFirstStandardEmoji("🇹🇭"), "🇹🇭");
+  assert.equal(extractFirstStandardEmoji("1\u20E3"), "1\uFE0F\u20E3");
+  assert.equal(extractFirstStandardEmoji("👍\uFE0F"), "👍");
   assert.equal(extractFirstStandardEmoji("hello"), "");
   assert.equal(extractFirstStandardEmoji("<script>"), "");
 
@@ -3517,13 +3519,102 @@ test("F20: Shared folder comments, IG-style standard emoji reactions, viewer gua
   assert.match(detailSrc, /reactionInFlightRef/);
   assert.match(detailSrc, /commentDeleteInFlightRef/);
   assert.match(detailSrc, /applySingleReactionDelta/);
+  assert.match(detailSrc, /subscribeItemEngagementRealtime/);
+  assert.match(detailSrc, /setEngagement\(null\)/);
+  assert.match(detailSrc, /hitSlop=\{\{\s*top:\s*4,\s*bottom:\s*4,\s*left:\s*4,\s*right:\s*4\s*\}\}/);
   assert.doesNotMatch(detailSrc, /FIGMA_INK\./);
   assert.doesNotMatch(detailSrc, /\bBuffer\b/);
+
+  const rtSrc = readFileSync(resolve(testDir, "../realtimeEngagement.ts"), "utf8");
+  assert.match(rtSrc, /export function subscribeItemEngagementRealtime/);
+  assert.match(rtSrc, /table:\s*"item_comments"/);
+  assert.match(rtSrc, /table:\s*"item_reactions"/);
+  assert.match(rtSrc, /item_id=eq\.\$\{cleanItemId\}/);
+  assert.doesNotMatch(rtSrc, /\bas\s+any\b/);
+  assert.doesNotMatch(rtSrc, /:\s*any\b/);
+  assert.doesNotMatch(rtSrc, /\bBuffer\b/);
 
   const folderSrc = readFileSync(resolve(testDir, "../../app/folder/[id].tsx"), "utf8");
   assert.match(folderSrc, /engagementBadgeRow/);
   assert.match(folderSrc, /comment_count/);
   assert.match(folderSrc, /reaction_summary/);
   assert.doesNotMatch(folderSrc, /FIGMA_INK\./);
+});
+
+test("F20 Mobile Scoped Realtime: WebSocket phx_join, debounce coalescing, single reconnect, and clean unsubscribe", async () => {
+  const { subscribeItemEngagementRealtime } = await import("../realtimeEngagement.ts");
+  const origWs = globalThis.WebSocket;
+  const sockets = [];
+  class MockWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this.sent = [];
+      this.closed = false;
+      this.onopen = null;
+      this.onmessage = null;
+      this.onerror = null;
+      this.onclose = null;
+      sockets.push(this);
+    }
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 3;
+    }
+  }
+
+  globalThis.WebSocket = MockWebSocket;
+  let eventCount = 0;
+  let unsubscribe = () => {};
+  try {
+    unsubscribe = subscribeItemEngagementRealtime({
+      itemId: "item-rt-1",
+      accessToken: "jwt-rt-tok",
+      onEvent: () => {
+        eventCount += 1;
+      },
+    });
+    assert.equal(sockets.length, 1);
+    const sock = sockets[0];
+    assert.match(sock.url, /\/realtime\/v1\/websocket\?apikey=/);
+    sock.onopen();
+
+    // Verify phx_join filters both item_comments and item_reactions by item_id, plus access_token
+    assert.equal(sock.sent.length, 2);
+    assert.equal(sock.sent[0].event, "phx_join");
+    const pgChanges = sock.sent[0].payload.config.postgres_changes;
+    assert.equal(pgChanges.length, 2);
+    assert.equal(pgChanges[0].filter, "item_id=eq.item-rt-1");
+    assert.equal(pgChanges[1].filter, "item_id=eq.item-rt-1");
+    assert.equal(sock.sent[1].event, "access_token");
+    assert.equal(sock.sent[1].payload.access_token, "jwt-rt-tok");
+
+    // Multiple postgres_changes frames coalesce into 1 debounced onEvent call
+    sock.onmessage({ data: JSON.stringify({ event: "postgres_changes" }) });
+    sock.onmessage({ data: JSON.stringify({ event: "INSERT" }) });
+    await new Promise((r) => setTimeout(r, 320));
+    assert.equal(eventCount, 1);
+
+    // onerror + onclose only schedules a single reconnect attempt
+    sock.onerror();
+    sock.onclose();
+    await new Promise((r) => setTimeout(r, 1150));
+    assert.equal(sockets.length, 2);
+
+    // Unsubscribe closes active socket and stops pending debounced callbacks
+    const sock2 = sockets[1];
+    sock2.onopen();
+    sock2.onmessage({ data: JSON.stringify({ event: "DELETE" }) });
+    unsubscribe();
+    assert.equal(sock2.closed, true);
+    await new Promise((r) => setTimeout(r, 320));
+    assert.equal(eventCount, 1);
+  } finally {
+    unsubscribe();
+    globalThis.WebSocket = origWs;
+  }
 });
 

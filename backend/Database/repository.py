@@ -2020,19 +2020,24 @@ def get_item_engagement_for_user(db: Any, user_id: str, item_id: str) -> Dict[st
             "role": None,
             "can_comment": False,
             "can_react": False,
+            "has_more_comments": False,
             "comments": [],
             "reactions": [],
         }
 
-    c_res = (
-        db.table("item_comments")
-        .select("*")
-        .eq("item_id", item_id)
-        .order("created_at", desc=False)
-        .limit(500)
-        .execute()
-    )
-    comment_rows = [dict(r) for r in (c_res.data or [])]
+    c_query = db.table("item_comments").select("*").eq("item_id", item_id)
+    if hasattr(c_query, "order") and callable(getattr(c_query, "order", None)):
+        c_res = c_query.order("created_at", desc=True).order("id", desc=True).limit(501).execute()
+        raw_comment_rows = [dict(r) for r in (c_res.data or [])]
+    else:
+        c_res = c_query.execute()
+        raw_comment_rows = [dict(r) for r in (c_res.data or [])]
+        raw_comment_rows.sort(
+            key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")),
+            reverse=True,
+        )
+    has_more_comments = len(raw_comment_rows) > 500
+    comment_rows = raw_comment_rows[:500]
     comment_rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")))
 
     r_res = db.table("item_reactions").select("*").eq("item_id", item_id).limit(1000).execute()
@@ -2056,6 +2061,7 @@ def get_item_engagement_for_user(db: Any, user_id: str, item_id: str) -> Dict[st
         "role": role,
         "can_comment": can_write,
         "can_react": can_write,
+        "has_more_comments": has_more_comments,
         "comments": hydrated_comments,
         "reactions": reactions,
     }

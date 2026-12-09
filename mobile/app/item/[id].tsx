@@ -45,6 +45,7 @@ import {
   toggleItemReaction,
   updateItemComment,
 } from "../../src/engagementApi";
+import { subscribeItemEngagementRealtime } from "../../src/realtimeEngagement";
 import {
   EMOJI_PICKER_CATEGORIES,
   extractFirstStandardEmoji,
@@ -215,6 +216,7 @@ export default function ItemDetailScreen() {
   const mountedRef = useRef(true);
   const pinInFlightRef = useRef<Set<string>>(new Set());
   const reactionInFlightRef = useRef<Set<string>>(new Set());
+  const reactionInFlightDeltasRef = useRef<Map<string, 1 | -1>>(new Map());
   const commentDeleteInFlightRef = useRef<Set<string>>(new Set());
   const scrollRef = useRef<ScrollView>(null);
   const isDraggingScrollRef = useRef(false);
@@ -482,6 +484,9 @@ export default function ItemDetailScreen() {
           .finally(() => {
             if (activeIdRef.current === targetId) setEngagementLoading(false);
           });
+      } else {
+        setEngagement(null);
+        setEngagementLoading(false);
       }
       const targetUrl = String(loaded.canonical_url || loaded.url || "");
       const hasGenericTitle = isGenericOrNoisyTitle(loaded.title, loaded.platform || "", targetUrl);
@@ -529,6 +534,79 @@ export default function ItemDetailScreen() {
     useCallback(() => {
       void loadItem();
     }, [loadItem]),
+  );
+
+  useEffect(() => {
+    if (!engagement || !engagement.item_id) return;
+    const targetId = engagement.item_id;
+    const nextCommentCount = engagement.comments.length;
+    const nextReactionSummary = engagement.reactions.slice(0, 6).map((r) => ({
+      emoji: r.emoji,
+      count: r.count,
+    }));
+    setItem((cur) => {
+      if (!cur || cur.id !== targetId) return cur;
+      const prevSummary = cur.reaction_summary || [];
+      const sameSummary =
+        prevSummary.length === nextReactionSummary.length &&
+        prevSummary.every(
+          (entry, idx) =>
+            entry.emoji === nextReactionSummary[idx].emoji &&
+            entry.count === nextReactionSummary[idx].count,
+        );
+      if ((cur.comment_count || 0) === nextCommentCount && sameSummary) {
+        return cur;
+      }
+      const updated: MobileLinkItem = {
+        ...cur,
+        comment_count: nextCommentCount,
+        reaction_summary: nextReactionSummary,
+      };
+      void upsertCachedLinkItem(updated).catch(() => {});
+      return updated;
+    });
+  }, [engagement]);
+
+  const sharedRealtimeItemId = engagement?.is_shared_folder ? String(item?.id || "") : "";
+  useFocusEffect(
+    useCallback(() => {
+      if (!sharedRealtimeItemId) return undefined;
+      let cancelled = false;
+      let cleanupSocket: (() => void) | null = null;
+      const startGen = getAuthGeneration();
+
+      void loadSession().then((sess) => {
+        if (cancelled || getAuthGeneration() !== startGen || activeIdRef.current !== sharedRealtimeItemId) {
+          return;
+        }
+        const token = String(sess?.access_token || "").trim();
+        cleanupSocket = subscribeItemEngagementRealtime({
+          itemId: sharedRealtimeItemId,
+          accessToken: token,
+          onEvent: () => {
+            if (cancelled || getAuthGeneration() !== startGen || activeIdRef.current !== sharedRealtimeItemId) {
+              return;
+            }
+            void fetchItemEngagement(sharedRealtimeItemId).then((engRes) => {
+              if (cancelled || getAuthGeneration() !== startGen || activeIdRef.current !== sharedRealtimeItemId) {
+                return;
+              }
+              if (engRes.ok && engRes.data) {
+                setEngagement(engRes.data);
+              }
+            });
+          },
+        });
+      });
+
+      return () => {
+        cancelled = true;
+        if (cleanupSocket) {
+          cleanupSocket();
+          cleanupSocket = null;
+        }
+      };
+    }, [sharedRealtimeItemId]),
   );
 
   const mediaImages = useMemo(() => getPreviewMediaImages(item), [item]);
@@ -761,22 +839,6 @@ export default function ItemDetailScreen() {
     return String(iso).slice(0, 10);
   }
 
-  function syncEngagementCacheCounts(targetId: string, nextEng: ItemEngagementResponse) {
-    setItem((cur) => {
-      if (!cur || cur.id !== targetId) return cur;
-      const updated: MobileLinkItem = {
-        ...cur,
-        comment_count: nextEng.comments.length,
-        reaction_summary: nextEng.reactions.slice(0, 6).map((r) => ({
-          emoji: r.emoji,
-          count: r.count,
-        })),
-      };
-      void upsertCachedLinkItem(updated).catch(() => {});
-      return updated;
-    });
-  }
-
   function applySingleReactionDelta(
     reactions: ItemEngagementResponse["reactions"],
     emoji: string,
@@ -823,43 +885,48 @@ export default function ItemDetailScreen() {
     const wasReacted = Boolean(engagement.reactions.find((r) => r.emoji === emoji)?.reacted_by_me);
     const optimisticDelta: 1 | -1 = wasReacted ? -1 : 1;
     const rollbackDelta: 1 | -1 = wasReacted ? 1 : -1;
+    reactionInFlightDeltasRef.current.set(lockKey, optimisticDelta);
 
     setEngagement((cur) => {
       if (!cur) return cur;
-      const nextState: ItemEngagementResponse = {
+      return {
         ...cur,
         reactions: applySingleReactionDelta(cur.reactions, emoji, optimisticDelta),
       };
-      syncEngagementCacheCounts(targetId, nextState);
-      return nextState;
     });
     setEmojiPickerOpen(false);
     setCustomEmojiInput("");
 
     try {
       const res = await toggleItemReaction(targetId, emoji);
+      reactionInFlightDeltasRef.current.delete(lockKey);
       if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
       if (res.ok && res.data) {
         const serverReactions = res.data.reactions;
         setEngagement((cur) => {
           if (!cur) return cur;
-          const nextState: ItemEngagementResponse = { ...cur, reactions: serverReactions };
-          syncEngagementCacheCounts(targetId, nextState);
-          return nextState;
+          let merged = serverReactions;
+          const prefix = `${targetId}:`;
+          for (const [k, delta] of reactionInFlightDeltasRef.current.entries()) {
+            if (k.startsWith(prefix)) {
+              const otherEmoji = k.slice(prefix.length);
+              merged = applySingleReactionDelta(merged, otherEmoji, delta);
+            }
+          }
+          return { ...cur, reactions: merged };
         });
       } else {
         setEngagement((cur) => {
           if (!cur) return cur;
-          const rolledBack: ItemEngagementResponse = {
+          return {
             ...cur,
             reactions: applySingleReactionDelta(cur.reactions, emoji, rollbackDelta),
           };
-          syncEngagementCacheCounts(targetId, rolledBack);
-          return rolledBack;
         });
         Alert.alert("กดปฏิกิริยาไม่สำเร็จ", res.error || "กรุณาลองใหม่");
       }
     } finally {
+      reactionInFlightDeltasRef.current.delete(lockKey);
       reactionInFlightRef.current.delete(lockKey);
     }
   }
@@ -882,12 +949,10 @@ export default function ItemDetailScreen() {
           setCommentDraft("");
           setEngagement((cur) => {
             if (!cur) return cur;
-            const nextState: ItemEngagementResponse = {
+            return {
               ...cur,
               comments: [...cur.comments, res.data as ItemComment],
             };
-            syncEngagementCacheCounts(targetId, nextState);
-            return nextState;
           });
         } else {
           Alert.alert("ส่งความคิดเห็นไม่สำเร็จ", res.error || "กรุณาลองใหม่");
@@ -949,12 +1014,10 @@ export default function ItemDetailScreen() {
               if (res.ok) {
                 setEngagement((cur) => {
                   if (!cur) return cur;
-                  const nextState: ItemEngagementResponse = {
+                  return {
                     ...cur,
                     comments: cur.comments.filter((c) => c.id !== commentId),
                   };
-                  syncEngagementCacheCounts(targetId, nextState);
-                  return nextState;
                 });
               } else {
                 Alert.alert("ลบความคิดเห็นไม่สำเร็จ", res.error || "กรุณาลองใหม่");
@@ -2402,6 +2465,7 @@ export default function ItemDetailScreen() {
                 return (
                   <Pressable
                     key={cat.id}
+                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                     style={[
                       styles.emojiTabPill,
                       active && { backgroundColor: theme.soft, borderColor: theme.softBorder },

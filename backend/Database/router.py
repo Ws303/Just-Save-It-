@@ -65,6 +65,7 @@ from .schemas import (
 
 router = APIRouter(prefix="/api", tags=["Database CRUD & Export"])
 comment_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60, name="item_comments")
+reaction_rate_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60, name="item_reactions")
 
 
 async def _run_local_enrichment(db: Any, item_id: str) -> None:
@@ -217,7 +218,7 @@ def create_item_comment_endpoint(
     user_id: str = Depends(get_current_user_id),
     db: Any = Depends(get_db),
 ) -> Dict[str, Any]:
-    comment_rate_limiter.check(user_id)
+    comment_rate_limiter.enforce(user_id)
     return create_item_comment_for_user(db, user_id, item_id, req)
 
 
@@ -249,6 +250,7 @@ def toggle_item_reaction_endpoint(
     user_id: str = Depends(get_current_user_id),
     db: Any = Depends(get_db),
 ) -> Dict[str, Any]:
+    reaction_rate_limiter.enforce(user_id)
     return toggle_item_reaction_for_user(db, user_id, item_id, req)
 
 

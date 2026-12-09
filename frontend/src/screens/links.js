@@ -1349,7 +1349,11 @@ export function renderSharedEngagementSection(state, item) {
   const folder = item.folderId ? folders.find((f) => f.id === item.folderId) || getFolderById(item.folderId) : null;
   const ui = state?.ui || {};
   const engagement = ui.itemEngagementById?.[item.id] || null;
-  const isShared = Boolean(engagement?.loaded ? engagement.isSharedFolder : isFolderSharedFlag(folder));
+  const folderKnown = Boolean(folder);
+  const folderShared = isFolderSharedFlag(folder);
+  const isShared = folderKnown
+    ? folderShared && (engagement?.loaded ? Boolean(engagement.isSharedFolder) : true)
+    : Boolean(item.folderId && engagement?.loaded && engagement.isSharedFolder);
   if (!isShared) return "";
 
   const roleNorm = String(engagement?.role || folder?.role || "owner").trim().toLowerCase();

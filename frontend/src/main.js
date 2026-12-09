@@ -1882,6 +1882,13 @@ appEl.addEventListener("click", async (e) => {
     const targetId = d.itemId || ui.activeLinkId;
     const commentId = d.deleteComment;
     if (!targetId || !commentId || _commentDeleteInFlightIds.has(commentId)) return;
+    if (
+      typeof window !== "undefined" &&
+      typeof window.confirm === "function" &&
+      !window.confirm("ลบความคิดเห็นนี้ถาวรหรือไม่?")
+    ) {
+      return;
+    }
     _commentDeleteInFlightIds.add(commentId);
     try {
       await apiClient.deleteItemComment(targetId, commentId);

@@ -68,7 +68,7 @@
 | F9 | **Shared Folder** | เชิญด้วยลิงก์/อีเมล, role `owner/editor/viewer`, ทุกคนเห็นของใหม่แบบ realtime |
 | F10 | **On-Demand AI Summary (3-Tier + Persist Forever)** | ปุ่ม **"✨ สรุปด้วย AI"** บนการ์ด/หน้ารายละเอียด: เช็ก `ai_summary` ใน DB หรือ `url_hash` ข้าม user ก่อน ถ้ามีแล้วคืนทันที (0 โทเค็น); ถ้ายังไม่มีจึงสกัดเนื้อหา ($\le 6,000$ ตัวอักษร) สรุป 3 ข้อไทย + แนะนำ $\le 5$ แท็ก (จับคู่แท็กเดิมก่อน) บันทึกลง DB ถาวร รองรับ **3 Tiers:** Built-in (Gemini Flash + Groq 429 failover, 50 ครั้ง/ด.), BYOK (Stateless Header), และ Custom/Local (Ollama/vLLM Keyless ไม่จำกัดโควต้า) |
 | F11 | **Multi-device Sync** | บัญชีเดียว ข้อมูลเดียว ทุกแพลตฟอร์ม (Supabase Realtime + Keyset Pagination) |
-| F12 | **MCP Server (Full-Featured)** | Remote MCP (`/mcp`, Streamable HTTP + SHA-256 PAT `jsi_live_xxx`) ครบ **13 Tools** (จัดการ items, tags, folders, share invite link, summarize-to-note, reminders) |
+| F12 | **MCP Server (Full-Featured)** | Remote MCP (`/mcp`, Streamable HTTP + SHA-256 PAT `jsi_live_xxx`) ครบ **22 Tools** (จัดการ items, rich preview, F20 comments & reactions, tags, folders/members/invites, summarize, reminders/snooze, profile/quota/feedback/export; ยกเว้น auth/token/ลบบัญชี) |
 
 ### 🟡 SHOULD & Active Expansion
 - F15 Semantic Search (`pgvector`) — "ร้านกาแฟเปิดเช้าแถวอารีย์" *(ค้างไว้ก่อน จนกว่า F20 จะเสร็จ 100%)*
@@ -200,7 +200,7 @@ flowchart TD
         UNF["Rich Unfurl Engine (oEmbed + selectolax + Pillow)"]
         AI["AI Summarizer (Gemini/Groq + BYOK/Custom)"]
         NOTI["Notification Sender"]
-        MCP["Remote MCP (Streamable HTTP - 13 Tools)"]
+        MCP["Remote MCP (Streamable HTTP - 22 Tools)"]
     end
     W & A & I & E -->|"FastAPI REST + JWT (CRUD + RLS)"| PG
     W & A & I & E --> AUTH
@@ -559,7 +559,7 @@ create policy items_delete on public.items for delete using (owner_id = (select 
 | `POST /api/ai/summarize` | Client (กดปุ่ม **"✨ สรุปด้วย AI"**) | เช็ก DB/`url_hash` ก่อน ถ้าไม่มีค่อยสกัดบทความ + เรียก AI 3-Tier แล้วเซฟถาวร | ✅ สร้างแล้ว |
 | `POST /cron/reminders` | pg_cron (ทุก 5 นาที `*/5 * * * *`) | เรียก `claim_due_reminders()` ยิง push (ครั้งเดียว → mark `sent`; เตือนซ้ำทุกๆ $N$ วัน → เลื่อน `remind_at` ไปรอบถัดไปอัตโนมัติ) | ✅ สร้างแล้ว |
 | `POST /cron/retry-enrich` | pg_cron (ทุก 10 นาที) | retry unfurl ที่ `failed` และ `enrich_attempts < 3` | ✅ สร้างแล้ว |
-| `/mcp` | External AI (Claude/Cursor) | Remote MCP (SSE & Streamable HTTP + SHA-256 PAT `jsi_live_xxx`, 13 Tools) | ✅ สร้างแล้ว |
+| `/mcp` | External AI (Claude/Cursor) | Remote MCP (SSE & Streamable HTTP + SHA-256 PAT `jsi_live_xxx`, 22 Tools) | ✅ สร้างแล้ว |
 
 ### 8.1 Rich Unfurl Engine (ไม่ใช้ AI — ฟรี เร็ว ประหยัด Storage & ถูกกฎ)
 **ลำดับการทำงาน:**
@@ -594,24 +594,33 @@ create policy items_delete on public.items for delete using (owner_id = (select 
      - **Tier 3 (Custom / Local):** `X-AI-Base-Url` (เช่น Ollama / vLLM, รองรับ Keyless) ไม่จำกัดโควต้า
   4. สรุปเป็น JSON `{summary_th (3 ข้อไทย), suggested_tags (≤5 จับคู่แท็กเดิมก่อน), content_type}` แล้ว **`UPDATE` ลง `ai_summary` (และต่อท้าย `note` ถ้าเลือก `save_to_note=true`) ถาวร**
 
-### 8.3 MCP Tools (Full-Featured — ✅ สร้างแล้ว 13 Tools ใน `backend/Ai/mcp_server.py`)
+### 8.3 MCP Tools (Full-Featured — ✅ สร้างแล้ว 22 Tools ใน `backend/Ai/mcp_server.py`)
 | หมวด | Tool | Params | หน้าที่ |
 |---|---|---|---|
-| **บันทึก (Items)** | `search_and_list_items` | `query?, folder_id?, tag_name?, status?, limit=20` | ดู/ค้นหาลิงก์จากคำค้น โฟลเดอร์ แท็ก หรือสถานะ |
-| | `get_item_detail` | `item_id` | ดูรายละเอียดลิงก์ + โน้ต + บทสรุป AI + แท็ก + เวลาเตือน |
-| | `create_item` | `url, title?, note?, folder_id?, tags?, status='inbox'` | เพิ่มบันทึก/ลิงก์ใหม่พร้อมโน้ต โฟลเดอร์ และแท็ก |
-| | `update_item` | `item_id, title?, note?, folder_id?, status?` | แก้ไขชื่อ/โน้ต, ย้ายโฟลเดอร์, ติ๊กสถานะ (`inbox`/`todo`/`done`/`archived`) |
-| | `delete_item` | `item_id` | ลบบันทึก |
-| | `summarize_item_to_note` | `item_id, force_refresh=false` | สั่ง AI สรุปเนื้อหาลิงก์เก็บลง DB ถาวร |
-| **แท็ก (Tags)** | `list_tags` | – | ดูแท็กทั้งหมดของผู้ใช้ |
+| **บันทึก & พรีวิว (Items & Unfurl)** | `search_and_list_items` | `query?, folder_id?, tag_name?, status?, platform?, content_type?, limit=20, offset=0, cursor?` | ดู/ค้นหาลิงก์ (รวม shared folders) พร้อมกรอง `platform`/`content_type`, ปักหมุดขึ้นก่อน, และยอด F20 |
+| | `get_item_detail` | `item_id` | ดูรายละเอียดลิงก์ + โน้ต + บทสรุป AI + แท็ก + เวลาเตือน + `engagement` (ถ้าอยู่ใน Shared Folder) |
+| | `create_item` | `url, title?, note?, folder_id?, tags?, status='inbox', is_favorite?, is_pinned?, enrich=true` | เพิ่มบันทึก/ลิงก์ใหม่ (dedup + auto-unfurl + pin/favorite) |
+| | `update_item` | `item_id, title?, note?, description?, folder_id?, status?, is_favorite?, is_pinned?` | แก้ไขชื่อ/โน้ต/คำโปรย, ติดดาว, ปักหมุดในโฟลเดอร์, ย้ายโฟลเดอร์, ติ๊กสถานะ |
+| | `delete_item` | `item_id` | ลบบันทึก (เฉพาะเจ้าของ) |
+| | `summarize_item_to_note` | `item_id, force_refresh=false, save_to_note=false, language?` | สั่ง AI สรุปเนื้อหาลิงก์เก็บลง `ai_summary` (และลง `note` เมื่อเปิด `save_to_note=true`) |
+| | `preview_url` | `url, force_refresh=false` | พรีวิวลิงก์แบบอ่านอย่างเดียว (0 writes, rate-limit 30/นาที) |
+| | `refresh_item_preview` | `item_id` | บังคับดึงพรีวิวใหม่ให้ลิงก์ที่มีอยู่ (editor+, rate-limit 10/ชม.) |
+| **F20 Engagement** | `get_item_engagement` | `item_id` | อ่านคอมเมนต์, สรุป Reaction, รายชื่อผู้กด และสิทธิ์ใน Shared Folder |
+| | `manage_item_comment` | `item_id, action ('create'\|'edit'\|'delete'), body?, comment_id?` | คอมเมนต์/แก้ไขของตัวเอง/ลบ (author หรือ folder owner; viewer ถูกบล็อก) |
+| | `toggle_item_reaction` | `item_id, emoji` | กด/ถอด Standard Unicode Emoji Reaction บนโพสต์ใน Shared Folder |
+| **แท็ก (Tags)** | `list_tags` | – | ดูแท็กทั้งหมดของผู้ใช้พร้อมจำนวนลิงก์ |
 | | `manage_item_tags` | `item_id, add_tags?, remove_tags?` | ติดแท็กเพิ่ม หรือเอาแท็กออกจากบันทึก |
-| | `rename_or_delete_tag` | `tag_name, new_name?, delete=false` | เปลี่ยนชื่อหรือลบแท็ก |
-| **โฟลเดอร์ & แชร์** | `list_folders` | – | ดูโฟลเดอร์ส่วนตัวและโฟลเดอร์ที่แชร์กับเพื่อน |
-| | `manage_folder` | `action ('create'\|'rename'\|'delete'), name?, folder_id?, emoji?` | สร้าง/เปลี่ยนชื่อ/ลบโฟลเดอร์ |
-| | `share_folder_link` | `folder_id, role ('viewer'\|'editor'), expires_in_days=7, revoke_all=false` | **กดสร้างลิงก์แชร์โฟลเดอร์ให้เพื่อนเข้ามาดูหรือร่วมเพิ่ม/แก้ไขบันทึกได้** |
-| **แจ้งเตือน** | `set_or_cancel_reminder` | `item_id, remind_at_iso?, repeat_every_days?, remind_time?, cancel=false` | ตั้งเวลาครั้งเดียว, ตั้งซ้ำทุกๆ $N$ วันตามเวลา, หรือยกเลิกการเตือน |
+| | `rename_or_delete_tag` | `tag_name, new_name?, delete=false, color?, create=false` | สร้าง/เปลี่ยนชื่อ/เปลี่ยนสี/ลบแท็ก |
+| **โฟลเดอร์ & แชร์** | `list_folders` | – | ดูโฟลเดอร์ส่วนตัวและโฟลเดอร์ที่แชร์พร้อม `member_count` |
+| | `manage_folder` | `action ('create'\|'rename'\|'delete'), name?, folder_id?, emoji?, cover_url?` | สร้าง/เปลี่ยนชื่อ/ตั้งปก/ลบโฟลเดอร์ |
+| | `share_folder_link` | `folder_id, role ('viewer'\|'editor'), expires_in_days=7, expires_in_minutes?, never_expires=false, max_uses?, revoke_all=false, revoke_token?` | สร้างลิงก์เชิญ (รวม `never_expires`/`max_uses`) หรือยกเลิกลิงก์รายตัว/ทั้งหมด |
+| | `manage_folder_members` | `folder_id, action ('list'\|'update_role'\|'remove'), member_user_id?, role?` | ดูสมาชิก/invite, เปลี่ยน role (`viewer`/`editor`), ลบสมาชิก หรือออกจากโฟลเดอร์ |
+| | `handle_folder_invite` | `token, action ('preview'\|'accept')` | พรีวิวลิงก์เชิญหรือกดตอบรับเข้า Shared Folder |
+| **แจ้งเตือน** | `list_reminders` | `status?, include_cancelled=false` | ดูรายการแจ้งเตือนทั้งหมดของผู้ใช้ |
+| | `set_or_cancel_reminder` | `item_id, remind_at_iso?, cancel=false, snooze_minutes?, schedule_type?, repeat_every_days?, remind_time?, timezone='Asia/Bangkok'` | ตั้งเตือนครั้งเดียว/ซ้ำทุก $N$ วัน, Snooze เลื่อนเวลา, หรือยกเลิกการเตือน |
+| **โปรไฟล์ & ข้อมูล** | `manage_account_data` | `action ('get_profile'\|'update_profile'\|'export_json'\|'submit_feedback'\|'list_feedback'), ...` | ดู/แก้โปรไฟล์และโควต้า AI, Export JSON, ส่ง/ดู Feedback *(ปิด Auth/Token/Delete Account เพื่อความปลอดภัย)* |
 
-**Invariant:** `user_id` มาจาก SHA-256 hash ของ Token เท่านั้น; *(หมายเหตุปรับให้ตรงกับ DB §7: ใน `mcp_server.py` ปัจจุบัน `search_and_list_items` ควรขยายให้ค้น Shared Folder ที่ร่วมเป็นสมาชิกด้วย, `create_item` ควรส่ง `canonical_url`, และ `set_or_cancel_reminder` รองรับเพิ่มพารามิเตอร์ `repeat_every_days` + `remind_time` แบบ backward-compatible)*
+**Invariant:** `user_id` มาจาก SHA-256 hash ของ Token เท่านั้น และทุก tool ใช้กฎสิทธิ์/rate-limit/SSRF เดียวกับ REST API (auth/token/delete-account ถูกปิดถาวรบน MCP)
 
 ### 8.4 Hybrid Reminder Engine (One-Time + Every-N-Days) & iOS Pre-APNs Local Sync
 1. **Single Source of Truth (`public.reminders`):** ทุกแพลตฟอร์มตั้งเวลาเตือนผูกกับ `item_id` ลงตาราง `reminders` บน Supabase รองรับ **2 รูปแบบการตั้งเตือน:**
@@ -678,7 +687,7 @@ Just-Save-It-/
 ├── backend/                     # FastAPI (โครงสร้างจริงปัจจุบัน)
 │   ├── main.py                  # ✅ Entrypoint (/api/auth, /api/items, /api/folders, /api/feedback, /api/ai, /api/preview, /api/reminders, /hooks, /cron, /mcp [SSE + Streamable HTTP], /health)
 │   ├── requirements.txt         # ✅ รวม Pillow>=10.0.0 แล้ว
-│   ├── Ai/                      # ✅ เสร็จแล้ว (schemas, content_extractor 3MB cap, llm_client 3-Tier, summarizer_service, router, mcp_server 13 Tools)
+│   ├── Ai/                      # ✅ เสร็จแล้ว (schemas, content_extractor 3MB cap, llm_client 3-Tier, summarizer_service, router, mcp_server 22 Tools)
 │   ├── Database/                # ✅ สร้างแล้ว (client, schemas, repository + keyset cursor + members/feedback, text_hygiene, router)
 │   ├── Unfurl/                  # ✅ สร้างแล้ว (security, extractors 0-token, webp_storage, service 7-day cache, router)
 │   ├── Login/                   # ✅ สร้างแล้ว (auth_dep JWT/Dev bypass, router /me + DELETE /me + tokens)
@@ -703,7 +712,7 @@ Just-Save-It-/
 | **W1 — Foundation** | Supabase project, migrations §7 + RLS + `daily_ai_usage`, FastAPI skeleton + **Rich Unfurl**, **สมัคร Meta App** | Next.js + Auth (Google/Email) + layout, หน้า Inbox (list) | Expo dev build (Android ฟรี + iOS Simulator/Free Dev Build), Auth (Google + **Apple**), เตรียม **Apple Developer account** | Monorepo (pnpm/turbo), `packages/shared` + gen types, url-normalize (strip tracking params), design tokens |
 | **W2 — Save loop** | Webhook → Rich Unfurl (5-image cap + Cover WebP → Storage + `embed_url` + cross-user cache) → update | Paste-to-save, การ์ด preview + **5-image Carousel & Lazy Video Embed**, Folder/Tag/Note/Status | **Share intent → save (Android ก่อน)**, list + การ์ด + **Swipe Carousel & WebView Embed**, status | WXT popup 1-click save, context menu, auth via web connect |
 | **W3 — Retrieve & Share** | ✅ AI summary (3-Tier) + reminders cron + Expo/Web push | Search (FTS+trgm) + **Platform/Type filter**, Shared folder + invite page, Realtime | Folder/Tag/Note, search + filter, **reminder picker + iOS Local Sync (≤64) / Android FCM registration** | Ext: เลือก folder/tag/reminder ตอนเซฟ, รายการล่าสุด; เขียน E2E (Playwright) web |
-| **W4 — MCP, Polish, Ship** | ✅ MCP server (13 Tools) + PAT UI API, rate-limit, Sentry | Settings (token MCP, ลบบัญชี, export), PWA share target, deploy Vercel | Polish, offline queue, **เปิด APNs ($99) + ปิด Local Sync ซ้ำ → TestFlight + Play Internal Testing** | Publish Chrome Web Store (unlisted), QA matrix ทุกแพลตฟอร์ม, bug bash |
+| **W4 — MCP, Polish, Ship** | ✅ MCP server (22 Tools) + PAT UI API, rate-limit, Sentry | Settings (token MCP, ลบบัญชี, export), PWA share target, deploy Vercel | Polish, offline queue, **เปิด APNs ($99) + ปิด Local Sync ซ้ำ → TestFlight + Play Internal Testing** | Publish Chrome Web Store (unlisted), QA matrix ทุกแพลตฟอร์ม, bug bash |
 
 **Milestone demo ทุกวันศุกร์** — DoD ของแต่ละ ticket: ทำงานได้บนแพลตฟอร์มจริง + มี test (pytest สำหรับ API, vitest สำหรับ shared, Playwright 1 flow หลักบน web) + ไม่ทำ RLS พัง
 
@@ -721,7 +730,7 @@ Just-Save-It-/
 - [ ] สร้าง folder/tag/note/status/search + filter platform/media type ได้ทุก client หลัก
 - [ ] ตั้งเตือนได้ทั้ง **กำหนดวัน-เวลา (ครั้งเดียว)** และ **ซ้ำทุกๆ $N$ วันตามเวลาที่กำหนด** จากคอม/มือถือ แล้วได้ push จริงบน **Android (FCM) + Web Push**, ส่วน **iOS** ซิงค์ลง Local Notification (≤ 64 slots) ในโหมดทดสอบ และยิง **APNs** จริงหลังเปิด Apple Developer Account (ไม่เด้งซ้ำ + auto-cancel เมื่อ `done`)
 - [ ] เพื่อน 2 คนใช้ shared folder ร่วมกันได้ realtime
-- [ ] Claude Desktop ค้น + เซฟผ่าน MCP ได้ (13 Tools)
+- [ ] Claude Desktop ค้น + เซฟผ่าน MCP ได้ (22 Tools)
 - [ ] ผ่าน RLS test: user B อ่าน item ส่วนตัวของ user A ไม่ได้
 
 ---

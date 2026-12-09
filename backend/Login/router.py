@@ -418,9 +418,19 @@ def delete_my_account(
     owned_folder_ids = [row["id"] for row in (owned_folders_res.data or []) if row.get("id")]
 
     db.table("reminders").delete().eq("user_id", user_id).execute()
+    try:
+        db.table("item_comments").delete().eq("user_id", user_id).execute()
+        db.table("item_reactions").delete().eq("user_id", user_id).execute()
+    except Exception as exc:
+        logger.debug("Optional engagement user cleanup skipped during account deletion: %s", exc)
     if owned_item_ids:
         db.table("reminders").delete().in_("item_id", owned_item_ids).execute()
         db.table("item_tags").delete().in_("item_id", owned_item_ids).execute()
+        try:
+            db.table("item_comments").delete().in_("item_id", owned_item_ids).execute()
+            db.table("item_reactions").delete().in_("item_id", owned_item_ids).execute()
+        except Exception as exc:
+            logger.debug("Optional engagement item cleanup skipped during account deletion: %s", exc)
 
     db.table("items").delete().eq("owner_id", user_id).execute()
     db.table("tags").delete().eq("owner_id", user_id).execute()

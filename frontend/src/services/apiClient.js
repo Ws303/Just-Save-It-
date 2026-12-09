@@ -66,6 +66,8 @@ function staleAuthResult(status = 409) {
   return { ok: false, status, data: null, error: "Auth context changed", stale: true };
 }
 
+const _inFlightReactionsByItem = new Map();
+
 function mergeUniqueRowsById(targetRows, seenIds, batch) {
   let added = 0;
   for (const row of batch || []) {
@@ -1172,6 +1174,24 @@ export const apiClient = {
       if ("is_pinned" in res.data) item.isPinned = Boolean(res.data.is_pinned);
       if ("pinned_at" in res.data) item.pinnedAt = res.data.pinned_at ?? null;
       if ("title" in res.data && res.data.title) item.title = res.data.title;
+      if ("comment_count" in res.data) item.commentCount = Number(res.data.comment_count || 0);
+      if (Array.isArray(res.data.reaction_summary)) item.reactionSummary = res.data.reaction_summary;
+    }
+    if ("folderId" in rollbackFields) {
+      const nextFolderId = item.folderId ?? item.folder_id ?? null;
+      if (nextFolderId !== rollbackFields.folderId) {
+        if (store.state.ui.itemEngagementById) {
+          delete store.state.ui.itemEngagementById[itemId];
+        }
+        const nextFolder = nextFolderId ? getFolderById(nextFolderId) : null;
+        if (
+          nextFolder &&
+          (nextFolder.is_shared || nextFolder.shared || (nextFolder.sharedCount || 0) > 0) &&
+          store.state.ui.activeLinkId === itemId
+        ) {
+          this.fetchItemEngagement(itemId).catch(() => {});
+        }
+      }
     }
     store.rebuildNotificationsFromWorkspace();
     saveWorkspaceCache();
@@ -1262,22 +1282,73 @@ export const apiClient = {
     return res;
   },
 
+  _applyReactionDelta(reactions, emoji, delta, currentUser = null) {
+    const list = Array.isArray(reactions) ? reactions : [];
+    const existing = list.find((r) => r.emoji === emoji);
+    if (delta === 1) {
+      if (existing) {
+        return list.map((r) =>
+          r.emoji === emoji
+            ? {
+                ...r,
+                count: r.reacted_by_me ? Number(r.count || 0) : Number(r.count || 0) + 1,
+                reacted_by_me: true,
+              }
+            : r
+        );
+      }
+      return [
+        ...list,
+        {
+          emoji,
+          count: 1,
+          reacted_by_me: true,
+          reactors: [
+            {
+              user_id: currentUser?.id || "",
+              display_name: currentUser?.displayName || "ฉัน",
+            },
+          ],
+        },
+      ];
+    }
+    return list
+      .map((r) =>
+        r.emoji === emoji
+          ? {
+              ...r,
+              count: r.reacted_by_me ? Math.max(0, Number(r.count || 0) - 1) : Number(r.count || 0),
+              reacted_by_me: false,
+            }
+          : r
+      )
+      .filter((r) => Number(r.count || 0) > 0);
+  },
+
+  _ensureEngagementBucket(targetId) {
+    const ui = store.state.ui;
+    const map = ui.itemEngagementById || (ui.itemEngagementById = {});
+    if (!map[targetId]) {
+      map[targetId] = {
+        loaded: true,
+        loading: false,
+        isSharedFolder: true,
+        canComment: true,
+        canReact: true,
+        comments: [],
+        reactions: [],
+      };
+    }
+    return map[targetId];
+  },
+
   async createItemComment(itemId, rawBody) {
     const startKey = getAuthContextKey();
     const targetId = String(itemId || "").trim();
     const bodyText = String(rawBody || "").trim();
     if (!targetId || !bodyText) return { ok: false, status: 422, error: "กรุณาพิมพ์ข้อความก่อนส่ง" };
     const ui = store.state.ui;
-    const map = ui.itemEngagementById || (ui.itemEngagementById = {});
-    const bucket = map[targetId] || {
-      loaded: true,
-      loading: false,
-      isSharedFolder: true,
-      canComment: true,
-      canReact: true,
-      comments: [],
-      reactions: [],
-    };
+    const bucket = this._ensureEngagementBucket(targetId);
     const tempId = `temp-${generateUuid()}`;
     const optimisticComment = {
       id: tempId,
@@ -1293,9 +1364,7 @@ export const apiClient = {
       can_delete: true,
       _optimistic: true,
     };
-    const prevComments = [...(bucket.comments || [])];
-    bucket.comments = [...prevComments, optimisticComment];
-    map[targetId] = bucket;
+    bucket.comments = [...(bucket.comments || []), optimisticComment];
     if (ui.commentDraftByItemId) ui.commentDraftByItemId[targetId] = "";
     this._syncLinkEngagementCounts(targetId, bucket);
     store.emit();
@@ -1309,16 +1378,30 @@ export const apiClient = {
     });
     if (!isAuthContextCurrent(startKey)) return staleAuthResult();
 
+    const liveBucket = this._ensureEngagementBucket(targetId);
     if (res.ok && res.data) {
-      bucket.comments = bucket.comments.map((c) => (c.id === tempId ? res.data : c));
-      this._syncLinkEngagementCounts(targetId, bucket);
+      const serverId = res.data.id;
+      const alreadyPresent = serverId && (liveBucket.comments || []).some((c) => c.id === serverId);
+      if (alreadyPresent) {
+        liveBucket.comments = (liveBucket.comments || [])
+          .filter((c) => c.id !== tempId)
+          .map((c) => (c.id === serverId ? res.data : c));
+      } else {
+        const hasTemp = (liveBucket.comments || []).some((c) => c.id === tempId);
+        liveBucket.comments = hasTemp
+          ? (liveBucket.comments || []).map((c) => (c.id === tempId ? res.data : c))
+          : [...(liveBucket.comments || []), res.data];
+      }
+      this._syncLinkEngagementCounts(targetId, liveBucket);
       broadcastLocalChange("itemComment");
       store.emit();
       return { ok: true, data: res.data };
     }
-    bucket.comments = prevComments;
-    if (ui.commentDraftByItemId) ui.commentDraftByItemId[targetId] = bodyText;
-    this._syncLinkEngagementCounts(targetId, bucket);
+    liveBucket.comments = (liveBucket.comments || []).filter((c) => c.id !== tempId);
+    if (ui.commentDraftByItemId && !ui.commentDraftByItemId[targetId]) {
+      ui.commentDraftByItemId[targetId] = bodyText;
+    }
+    this._syncLinkEngagementCounts(targetId, liveBucket);
     store.showToast(res.error || "ส่งความคิดเห็นไม่สำเร็จ");
     store.emit();
     return res;
@@ -1333,9 +1416,11 @@ export const apiClient = {
     }
     const ui = store.state.ui;
     const bucket = ui.itemEngagementById?.[targetId];
-    const prevComments = bucket ? bucket.comments.map((c) => ({ ...c })) : [];
+    const prevComment = bucket?.comments?.find((c) => c.id === commentId)
+      ? { ...bucket.comments.find((c) => c.id === commentId) }
+      : null;
     if (bucket) {
-      bucket.comments = bucket.comments.map((c) =>
+      bucket.comments = (bucket.comments || []).map((c) =>
         c.id === commentId ? { ...c, body: bodyText, edited_at: new Date().toISOString() } : c
       );
       ui.editingCommentId = null;
@@ -1350,18 +1435,21 @@ export const apiClient = {
       skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
-        data: { ...(prevComments.find((c) => c.id === commentId) || {}), body: bodyText, edited_at: new Date().toISOString() },
+        data: { ...(prevComment || {}), body: bodyText, edited_at: new Date().toISOString() },
       }),
     });
     if (!isAuthContextCurrent(startKey)) return staleAuthResult();
 
-    if (res.ok && res.data && bucket) {
-      bucket.comments = bucket.comments.map((c) => (c.id === commentId ? res.data : c));
+    const liveBucket = ui.itemEngagementById?.[targetId];
+    if (res.ok && res.data && liveBucket) {
+      liveBucket.comments = (liveBucket.comments || []).map((c) => (c.id === commentId ? res.data : c));
       broadcastLocalChange("itemComment");
       store.emit();
       return { ok: true, data: res.data };
     }
-    if (bucket) bucket.comments = prevComments;
+    if (liveBucket && prevComment) {
+      liveBucket.comments = (liveBucket.comments || []).map((c) => (c.id === commentId ? prevComment : c));
+    }
     store.showToast(res.error || "แก้ไขความคิดเห็นไม่สำเร็จ");
     store.emit();
     return res;
@@ -1372,9 +1460,11 @@ export const apiClient = {
     const targetId = String(itemId || "").trim();
     const ui = store.state.ui;
     const bucket = ui.itemEngagementById?.[targetId];
-    const prevComments = bucket ? [...bucket.comments] : [];
+    const deletedComment = bucket?.comments?.find((c) => c.id === commentId)
+      ? { ...bucket.comments.find((c) => c.id === commentId) }
+      : null;
     if (bucket) {
-      bucket.comments = bucket.comments.filter((c) => c.id !== commentId);
+      bucket.comments = (bucket.comments || []).filter((c) => c.id !== commentId);
       this._syncLinkEngagementCounts(targetId, bucket);
       store.emit();
     }
@@ -1393,9 +1483,15 @@ export const apiClient = {
       store.emit();
       return { ok: true };
     }
-    if (bucket) {
-      bucket.comments = prevComments;
-      this._syncLinkEngagementCounts(targetId, bucket);
+    const liveBucket = ui.itemEngagementById?.[targetId];
+    if (liveBucket && deletedComment) {
+      const exists = (liveBucket.comments || []).some((c) => c.id === commentId);
+      if (!exists) {
+        liveBucket.comments = [...(liveBucket.comments || []), deletedComment].sort((a, b) =>
+          String(a.created_at || "").localeCompare(String(b.created_at || ""))
+        );
+      }
+      this._syncLinkEngagementCounts(targetId, liveBucket);
     }
     store.showToast(res.error || "ลบความคิดเห็นไม่สำเร็จ");
     store.emit();
@@ -1408,61 +1504,77 @@ export const apiClient = {
     const cleanEmoji = String(emoji || "").trim();
     if (!targetId || !cleanEmoji) return { ok: false, status: 422 };
     const ui = store.state.ui;
-    const map = ui.itemEngagementById || (ui.itemEngagementById = {});
-    const bucket = map[targetId] || {
-      loaded: true,
-      loading: false,
-      isSharedFolder: true,
-      canComment: true,
-      canReact: true,
-      comments: [],
-      reactions: [],
-    };
-    const prevReactions = (bucket.reactions || []).map((r) => ({ ...r, reactors: [...(r.reactors || [])] }));
-    const existing = bucket.reactions.find((r) => r.emoji === cleanEmoji);
-    if (existing) {
-      if (existing.reacted_by_me) {
-        existing.count = Math.max(0, Number(existing.count || 0) - 1);
-        existing.reacted_by_me = false;
-        bucket.reactions = bucket.reactions.filter((r) => r.count > 0);
-      } else {
-        existing.count = Number(existing.count || 0) + 1;
-        existing.reacted_by_me = true;
-      }
-    } else {
-      bucket.reactions = [
-        ...bucket.reactions,
-        {
-          emoji: cleanEmoji,
-          count: 1,
-          reacted_by_me: true,
-          reactors: [{ user_id: store.state.data.user?.id || "", display_name: store.state.data.user?.displayName || "ฉัน" }],
-        },
-      ];
+    const bucket = this._ensureEngagementBucket(targetId);
+    const wasReacted = Boolean((bucket.reactions || []).find((r) => r.emoji === cleanEmoji)?.reacted_by_me);
+    const optimisticDelta = wasReacted ? -1 : 1;
+    const rollbackDelta = wasReacted ? 1 : -1;
+
+    const flightKey = `${startKey}::${targetId}`;
+    let activeEmojis = _inFlightReactionsByItem.get(flightKey);
+    if (!activeEmojis) {
+      activeEmojis = new Map();
+      _inFlightReactionsByItem.set(flightKey, activeEmojis);
     }
-    map[targetId] = bucket;
+    activeEmojis.set(cleanEmoji, optimisticDelta);
+
+    bucket.reactions = this._applyReactionDelta(
+      bucket.reactions,
+      cleanEmoji,
+      optimisticDelta,
+      store.state.data.user
+    );
     ui.emojiPickerOpenForItemId = null;
     this._syncLinkEngagementCounts(targetId, bucket);
     store.emit();
 
-    const res = await dispatchRequest({
-      method: "POST",
-      path: `/api/items/${encodeURIComponent(targetId)}/reactions/toggle`,
-      body: { emoji: cleanEmoji },
-      skipUnauthRedirect: true,
-      mockHandler: () => ({ status: 200, data: { item_id: targetId, emoji: cleanEmoji, active: true, reactions: bucket.reactions } }),
-    });
+    let res;
+    try {
+      res = await dispatchRequest({
+        method: "POST",
+        path: `/api/items/${encodeURIComponent(targetId)}/reactions/toggle`,
+        body: { emoji: cleanEmoji },
+        skipUnauthRedirect: true,
+        mockHandler: () => ({
+          status: 200,
+          data: {
+            item_id: targetId,
+            emoji: cleanEmoji,
+            active: !wasReacted,
+            reactions: store.state.ui.itemEngagementById?.[targetId]?.reactions || [],
+          },
+        }),
+      });
+    } finally {
+      const currentMap = _inFlightReactionsByItem.get(flightKey);
+      if (currentMap) {
+        currentMap.delete(cleanEmoji);
+        if (currentMap.size === 0) _inFlightReactionsByItem.delete(flightKey);
+      }
+    }
     if (!isAuthContextCurrent(startKey)) return staleAuthResult();
 
+    const liveBucket = this._ensureEngagementBucket(targetId);
     if (res.ok && res.data && Array.isArray(res.data.reactions)) {
-      bucket.reactions = res.data.reactions;
-      this._syncLinkEngagementCounts(targetId, bucket);
+      let merged = res.data.reactions;
+      const pendingOthers = _inFlightReactionsByItem.get(flightKey);
+      if (pendingOthers) {
+        for (const [otherEmoji, otherDelta] of pendingOthers.entries()) {
+          merged = this._applyReactionDelta(merged, otherEmoji, otherDelta, store.state.data.user);
+        }
+      }
+      liveBucket.reactions = merged;
+      this._syncLinkEngagementCounts(targetId, liveBucket);
       broadcastLocalChange("itemReaction");
       store.emit();
       return { ok: true, data: res.data };
     }
-    bucket.reactions = prevReactions;
-    this._syncLinkEngagementCounts(targetId, bucket);
+    liveBucket.reactions = this._applyReactionDelta(
+      liveBucket.reactions,
+      cleanEmoji,
+      rollbackDelta,
+      store.state.data.user
+    );
+    this._syncLinkEngagementCounts(targetId, liveBucket);
     store.showToast(res.error || "กดปฏิกิริยาไม่สำเร็จ");
     store.emit();
     return res;
@@ -1787,14 +1899,36 @@ export const apiClient = {
     });
   },
 
+  _clearFolderEngagementIfUnshared(folderId, isShared) {
+    if (isShared !== false) return;
+    const f = getFolderById(folderId);
+    if (f) {
+      f.is_shared = false;
+      f.sharedCount = 0;
+    }
+    const engMap = store.state.ui.itemEngagementById;
+    if (engMap) {
+      for (const [iid, entry] of Object.entries(engMap)) {
+        if (entry?.folderId === folderId) {
+          delete engMap[iid];
+        }
+      }
+    }
+    store.emit();
+  },
+
   async removeFolderMember(folderId, memberUserId) {
-    return dispatchRequest({
+    const res = await dispatchRequest({
       method: "DELETE",
       path: `/api/folders/${folderId}/members/${memberUserId}`,
       body: null,
       skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { removed: true, user_id: memberUserId } }),
     });
+    if (res.ok) {
+      this._clearFolderEngagementIfUnshared(folderId, res.data?.is_shared);
+    }
+    return res;
   },
 
   async revokeFolderInvite(folderId, token) {
@@ -1810,6 +1944,7 @@ export const apiClient = {
       if (f && f.inviteSlug === token) {
         f.inviteUrl = "";
       }
+      this._clearFolderEngagementIfUnshared(folderId, res.data?.is_shared);
       store.emit();
     }
     return res;
@@ -2201,6 +2336,8 @@ export const apiClient = {
     if (!forceFullSync) {
       let handledAll = true;
       let mutated = false;
+      const engagementRefreshIds = new Set();
+      const itemSummaryRefreshIds = new Set();
       for (const delta of deltas) {
         if (delta.table === "items" && delta.type === "DELETE" && delta.oldRecord?.id) {
           const before = store.state.data.links.length;
@@ -2209,9 +2346,11 @@ export const apiClient = {
         } else if (delta.table === "items" && delta.type === "UPDATE" && delta.record?.id) {
           const existing = getLinkById(delta.record.id);
           if (existing) {
+            const prevFolderId = existing.folderId ?? null;
+            const hasFolderField = "folder_id" in delta.record;
             const mapped = mapBackendItemToUi(delta.record);
             Object.assign(existing, {
-              folderId: mapped.folderId,
+              ...(hasFolderField ? { folderId: mapped.folderId } : {}),
               title: mapped.title,
               description: mapped.description,
               coverUrl: mapped.coverUrl || existing.coverUrl,
@@ -2227,21 +2366,64 @@ export const apiClient = {
               aiSummary: mapped.aiSummary,
               aiCached: mapped.aiCached,
             });
+            if (hasFolderField && prevFolderId !== (mapped.folderId ?? null)) {
+              if (store.state.ui.itemEngagementById) {
+                delete store.state.ui.itemEngagementById[existing.id];
+              }
+              const nextFolder = mapped.folderId ? getFolderById(mapped.folderId) : null;
+              const nextIsShared = Boolean(
+                nextFolder &&
+                  (nextFolder.is_shared ||
+                    nextFolder.shared ||
+                    (nextFolder.sharedCount || 0) > 0 ||
+                    (nextFolder.role && String(nextFolder.role).toLowerCase() !== "owner"))
+              );
+              if (nextIsShared && store.state.ui.activeLinkId === existing.id) {
+                engagementRefreshIds.add(existing.id);
+              }
+            }
             mutated = true;
           } else {
             handledAll = false;
           }
         } else if (delta.table === "item_comments" || delta.table === "item_reactions") {
           const changedItemId = delta.record?.item_id || delta.oldRecord?.item_id || null;
-          if (changedItemId && store.state.ui.activeLinkId === changedItemId) {
-            this.fetchItemEngagement(changedItemId).catch(() => {});
+          if (!changedItemId) {
+            handledAll = false;
+          } else if (store.state.ui.activeLinkId === changedItemId) {
+            engagementRefreshIds.add(changedItemId);
+          } else if (getLinkById(changedItemId)) {
+            itemSummaryRefreshIds.add(changedItemId);
           }
-          handledAll = false;
         } else {
           handledAll = false;
         }
       }
       if (handledAll) {
+        for (const eid of engagementRefreshIds) {
+          this.fetchItemEngagement(eid).catch(() => {});
+        }
+        for (const iid of itemSummaryRefreshIds) {
+          dispatchRequest({
+            method: "GET",
+            path: `/api/items/${encodeURIComponent(iid)}`,
+            body: null,
+            skipUnauthRedirect: true,
+            mockHandler: () => ({ status: 200, data: null }),
+          })
+            .then((itemRes) => {
+              if (!isAuthContextCurrent(startKey) || !itemRes?.ok || !itemRes.data) return;
+              const target = getLinkById(iid);
+              if (!target) return;
+              target.commentCount = Number(itemRes.data.comment_count ?? target.commentCount ?? 0);
+              if (Array.isArray(itemRes.data.reaction_summary)) {
+                target.reactionSummary = itemRes.data.reaction_summary;
+              }
+              saveWorkspaceCache();
+              store.emit();
+            })
+            .catch(() => {});
+        }
         if (mutated) {
           store.rebuildNotificationsFromWorkspace();
           saveWorkspaceCache();
