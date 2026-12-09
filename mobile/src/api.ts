@@ -47,11 +47,25 @@ const RAW_ENV_API_BASE = (
     : ""
 ).replace(/\/+$/, "");
 
+const RAW_ENV_SUPABASE_URL = (
+  typeof process !== "undefined" && process.env?.EXPO_PUBLIC_SUPABASE_URL
+    ? String(process.env.EXPO_PUBLIC_SUPABASE_URL).trim()
+    : ""
+).replace(/\/+$/, "");
+
+const RAW_ENV_SUPABASE_ANON_KEY =
+  typeof process !== "undefined" && process.env?.EXPO_PUBLIC_SUPABASE_ANON_KEY
+    ? String(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY).trim()
+    : "";
+
 export const API_BASE = /^https?:\/\//i.test(RAW_ENV_API_BASE)
   ? RAW_ENV_API_BASE
   : "https://just-save-it-api.onrender.com";
-export const SUPABASE_URL = "https://pnqjamwhgzqzvpiytcln.supabase.co";
+export const SUPABASE_URL = /^https?:\/\//i.test(RAW_ENV_SUPABASE_URL)
+  ? RAW_ENV_SUPABASE_URL
+  : "https://pnqjamwhgzqzvpiytcln.supabase.co";
 export const SUPABASE_ANON_KEY =
+  RAW_ENV_SUPABASE_ANON_KEY ||
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBucWphbXdoZ3pxenZwaXl0Y2xuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ2NjAzMjIsImV4cCI6MjExMDIzNjMyMn0.4RfZtHD9-23dSQw2P6tWRz45mty5BumKWAKKBifbebw";
 
 export type JsonRecord = Record<string, unknown>;
