@@ -8,12 +8,7 @@ import { renderWebAuthView } from "./auth.js";
 import { renderNotificationsFullScreen } from "./home.js";
 import { renderLinkCard } from "./common.js";
 import { renderAiPanelBody } from "./ai.js";
-import {
-  WATCH_LATER_FOLDER_ID,
-  computeWebFolderShareState,
-  getLinksForFolderDetail,
-  resolveFolderDetailTarget,
-} from "./folders.js";
+import { computeWebFolderShareState } from "./folders.js";
 import { renderProfileBody, renderDisplayBody, renderSecurityBody, renderHelpBody } from "./profile.js";
 import {
   formatPostDetailTitleAndDesc,
@@ -71,7 +66,9 @@ function renderDesktopFolderCard(folder, allLinks, activeFolderId, options = {})
       : isSharedNonOwner
         ? "โฟลเดอร์ที่แชร์"
         : "ส่วนตัว";
-  const clickAttr = `data-open-folder="${escHtml(folder.id)}"`;
+  const clickAttr = isWatchLater
+    ? `data-filter-chip="unread" data-filter-scope="home"`
+    : `data-open-folder="${escHtml(folder.id)}"`;
 
   return `
     <div class="pc-folder-card figma-style ${selected ? "active" : ""}" ${clickAttr} role="button" tabindex="0">
@@ -359,43 +356,21 @@ export function renderPcFoldersGridInner(state) {
   const { ui } = state;
   const q = (ui.folderSearch || "").trim().toLowerCase();
   const visibleFolders = q ? folders.filter((f) => f.name.toLowerCase().includes(q)) : folders;
-  const uncatLinks = (links || []).filter((l) => !l.folderId);
-  const hasUncatFolder = visibleFolders.some((f) => f.name === "ยังไม่จัดหมวด" || f.name === "รวมไว้ดูทีหลัง");
-  const activeFolder = resolveFolderDetailTarget(state);
-  const cards = [];
-  if (!hasUncatFolder && uncatLinks.length > 0 && !q) {
-    cards.push(
-      renderDesktopFolderCard(
-        { id: WATCH_LATER_FOLDER_ID, name: "รวมไว้ดูทีหลัง" },
-        links,
-        activeFolder?.id,
-        { isWatchLater: true, watchLaterCount: uncatLinks.length }
-      )
-    );
-  }
-  for (const f of visibleFolders) {
-    const isWatchLater = f.name === "ยังไม่จัดหมวด" || f.name === "รวมไว้ดูทีหลัง";
-    const displayFolder = f.name === "ยังไม่จัดหมวด" ? { ...f, name: "รวมไว้ดูทีหลัง" } : f;
-    cards.push(
-      renderDesktopFolderCard(displayFolder, links, activeFolder?.id, {
-        isWatchLater,
-        watchLaterCount: isWatchLater ? getFolderCount(f) : undefined,
-      })
-    );
-  }
-  return cards.length === 0
+  const activeFolder = getFolderById(ui.activeFolderId) || folders[0];
+  return visibleFolders.length === 0
     ? `<div class="figma-empty-state" style="grid-column:1/-1;">
          <div class="figma-empty-icon">${icons.folder(22)}</div>
          <p>ไม่พบโฟลเดอร์</p>
        </div>`
-    : cards.join("");
+    : visibleFolders.map((f) => renderDesktopFolderCard(f, links, activeFolder?.id)).join("");
 }
 
 export function renderPcFolderDetailLinksInner(state, folderOverride = null) {
+  const { links, folders } = state.data;
   const { ui } = state;
-  const activeFolder = resolveFolderDetailTarget(state, folderOverride);
+  const activeFolder = folderOverride || getFolderById(ui.activeFolderId) || folders[0];
   if (!activeFolder) return "";
-  const folderLinks = getLinksForFolderDetail(state, activeFolder);
+  const folderLinks = links.filter((l) => l.folderId === activeFolder.id);
   const filteredFolderLinks = filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter);
   return filteredFolderLinks.length === 0
     ? `<div class="figma-empty-state">
@@ -439,9 +414,10 @@ export function renderWebView(state) {
   const user = state.data.user || {};
   const displayName = user.displayName || user.email?.split("@")[0] || "ผู้ใช้งาน";
   const userInitial = displayName.trim().charAt(0).toUpperCase() || "U";
-  const activeFolder = resolveFolderDetailTarget(state);
+  const activeFolderId = ui.activeFolderId || folders[0]?.id || null;
+  const activeFolder = getFolderById(activeFolderId) || folders[0] || null;
   const unreadNotifications = (state.data.notifications || []).filter((n) => n.unread).length;
-  const nonUncatFolders = folders.filter((f) => f.name !== "ยังไม่จัดหมวด" && f.name !== "รวมไว้ดูทีหลัง");
+  const nonUncatFolders = folders.filter((f) => f.name !== "ยังไม่จัดหมวด");
 
   const section =
     ui.screen === "savedPreview"
@@ -455,7 +431,7 @@ export function renderWebView(state) {
   let mainContent = "";
 
   const uncatLinks = links.filter((l) => !l.folderId);
-  const uncatFolder = folders.find((f) => f.name === "ยังไม่จัดหมวด" || f.name === "รวมไว้ดูทีหลัง") || null;
+  const uncatFolder = folders.find((f) => f.name === "ยังไม่จัดหมวด") || null;
 
   if (section === "home") {
     mainContent = `
@@ -506,7 +482,7 @@ export function renderWebView(state) {
           ${
             uncatLinks.length > 0 || uncatFolder
               ? renderDesktopFolderCard(
-                  { id: uncatFolder?.id || WATCH_LATER_FOLDER_ID, name: "รวมไว้ดูทีหลัง", cover: uncatFolder?.cover },
+                  { id: uncatFolder?.id || "__watch_later__", name: "รวมไว้ดูทีหลัง", cover: uncatFolder?.cover },
                   links,
                   null,
                   { isWatchLater: !uncatFolder, watchLaterCount: uncatFolder ? getFolderCount(uncatFolder) : uncatLinks.length }
@@ -567,11 +543,10 @@ export function renderWebView(state) {
         <div class="figma-empty-state"><p>ยังไม่มีโฟลเดอร์</p></div>
       `;
     } else {
-      const isVirtualWatchLater = Boolean(activeFolder.isWatchLaterVirtual);
-      const count = isVirtualWatchLater ? Number(activeFolder.item_count || 0) : getFolderCount(activeFolder);
+      const count = getFolderCount(activeFolder);
       const { isOwner, shareCount, cached: cachedMembers } = computeWebFolderShareState(
         activeFolder,
-        isVirtualWatchLater ? null : (state.ui.folderMembers?.[activeFolder.id] || null),
+        state.ui.folderMembers?.[activeFolder.id] || null,
       );
       const initials = cachedMembers.length
         ? cachedMembers.slice(0, 3).map((m) => (m.display_name || m.email || m.user_id || "U").trim().charAt(0).toUpperCase())
@@ -586,7 +561,7 @@ export function renderWebView(state) {
             <span>${escHtml(activeFolder.name)}</span>
           </button>
           ${
-            isOwner && !isVirtualWatchLater
+            isOwner
               ? `<div class="pc-main-actions">
                    <button type="button" class="pc-invite-btn" data-open-invite-sheet="${escHtml(activeFolder.id)}">
                      <span>เชิญเพื่อน</span>
@@ -597,22 +572,18 @@ export function renderWebView(state) {
         </header>
 
         <div class="shared-bar" style="padding:0;background:transparent;">
-          ${
-            isVirtualWatchLater
-              ? `<span style="font-size:13.5px;color:var(--ink-secondary);">ลิงก์ที่ยังไม่ได้จัดเข้าโฟลเดอร์</span>`
-              : `<div class="avatar-stack">
-                   ${initials.map((ch) => `<div class="avatar-circle">${escHtml(ch)}</div>`).join("")}
-                 </div>
-                 <span style="font-size:13.5px;color:var(--ink-secondary);">
-                   ${
-                     shareCount > 0
-                       ? `แชร์กับ ${shareCount} คน`
-                       : isOwner
-                         ? "โฟลเดอร์ส่วนตัว · กดเชิญเพื่อนเพื่อแชร์"
-                         : "โฟลเดอร์ที่แชร์"
-                   }
-                 </span>`
-          }
+          <div class="avatar-stack">
+            ${initials.map((ch) => `<div class="avatar-circle">${escHtml(ch)}</div>`).join("")}
+          </div>
+          <span style="font-size:13.5px;color:var(--ink-secondary);">
+            ${
+              shareCount > 0
+                ? `แชร์กับ ${shareCount} คน`
+                : isOwner
+                  ? "โฟลเดอร์ส่วนตัว · กดเชิญเพื่อนเพื่อแชร์"
+                  : "โฟลเดอร์ที่แชร์"
+            }
+          </span>
         </div>
 
         <div class="pc-search-filter-block figma-col">
