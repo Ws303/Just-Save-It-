@@ -1552,6 +1552,24 @@ export function canPinMobileItem(
   return true;
 }
 
+export function canEditMobileItemTitle(
+  item: { folder_id?: string | null; owner_id?: string | null } | null | undefined,
+  folders: ReadonlyArray<{ id: string; role?: string | null }> = [],
+  currentUserId?: string | null,
+): boolean {
+  if (!item) return false;
+  const folderId = item?.folder_id ?? null;
+  if (!folderId) return true;
+  if (currentUserId && item.owner_id && String(item.owner_id) === String(currentUserId)) {
+    return true;
+  }
+  const matched = (folders || []).find((f) => f && f.id === folderId);
+  if (matched?.role && String(matched.role).trim().toLowerCase() === "viewer") {
+    return false;
+  }
+  return true;
+}
+
 export function sortFolderItemsPinnedFirst<
   T extends { is_pinned?: boolean | null; pinned_at?: string | null },
 >(items: ReadonlyArray<T>): T[] {

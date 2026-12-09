@@ -19,6 +19,7 @@ export interface StoredSession {
 
 export interface MobileLinkItem {
   id: string;
+  owner_id?: string | null;
   url: string;
   canonical_url?: string | null;
   title?: string;

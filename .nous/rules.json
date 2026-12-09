@@ -1,0 +1,69 @@
+{
+  "forbidden_patterns": [
+    {
+      "id": "no-ts-as-any",
+      "pattern": "\\bas\\s+any\\b",
+      "globs": ["mobile/app/**/*.ts", "mobile/app/**/*.tsx", "mobile/src/**/*.ts", "mobile/src/**/*.tsx"],
+      "message": "Do not use 'as any'; type explicitly."
+    },
+    {
+      "id": "no-ts-colon-any",
+      "pattern": ":\\s*any\\b",
+      "globs": ["mobile/app/**/*.ts", "mobile/app/**/*.tsx", "mobile/src/**/*.ts", "mobile/src/**/*.tsx"],
+      "message": "Do not annotate with ': any'; use unknown or explicit types."
+    },
+    {
+      "id": "no-bare-except-pass",
+      "pattern": "^\\s*except(?:\\s+Exception)?\\s*:\\s*pass\\b",
+      "globs": ["backend/**/*.py"],
+      "message": "Do not swallow exceptions with 'except: pass'."
+    },
+    {
+      "id": "no-hack-workaround",
+      "pattern": "\\b(HACK|WORKAROUND)\\b",
+      "globs": ["backend/**/*.py", "frontend/src/**/*.js", "mobile/app/**/*.tsx", "mobile/src/**/*.ts", "extension/**/*.js"],
+      "message": "No HACK/WORKAROUND comments; fix root cause."
+    },
+    {
+      "id": "no-runtime-buffer",
+      "pattern": "\\bBuffer\\b",
+      "globs": ["mobile/app/**/*.ts", "mobile/app/**/*.tsx", "mobile/src/*.ts", "mobile/src/components/**/*.tsx", "extension/**/*.js"],
+      "message": "Hermes/runtime zero-Buffer invariant violated; use pure-JS / Web APIs."
+    },
+    {
+      "id": "no-static-figma-ink",
+      "pattern": "FIGMA_INK\\.",
+      "globs": ["mobile/app/**/*.tsx", "mobile/app/**/*.ts"],
+      "message": "Do not reference static FIGMA_INK.* in screens; use dynamic useAppColors() ink palette."
+    },
+    {
+      "id": "no-hardcoded-secrets",
+      "pattern": "(?:sk-[A-Za-z0-9]{20,}|eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}|AIzaSy[A-Za-z0-9_-]{20,})",
+      "globs": ["backend/**/*.py", "frontend/src/**/*.js", "mobile/app/**/*.tsx", "mobile/src/**/*.ts", "extension/**/*.js"],
+      "message": "Potential hardcoded secret or token detected."
+    }
+  ],
+  "protected_paths": [
+    "backend/.env",
+    ".qa_users.json"
+  ],
+  "js_workspaces": [
+    "mobile"
+  ],
+  "lint_commands": [
+    "node --check extension/api.js",
+    "node --check extension/background.js",
+    "node --check extension/content_assist.js",
+    "node --check extension/popup.js",
+    "node --check docs/kanban/board-data.js"
+  ],
+  "fast_test_commands": [
+    "powershell -NoProfile -Command \"Set-Location frontend; node --test tests/security_and_state.test.mjs tests/ui_parity_and_fixes.test.mjs tests/cycle2_regressions.test.mjs\"",
+    "node --test mobile/src/__tests__/mobile_core.test.mjs"
+  ],
+  "test_commands": [
+    "powershell -NoProfile -Command \"Set-Location backend; python -m pytest -q\"",
+    "powershell -NoProfile -Command \"Set-Location frontend; node --test tests/security_and_state.test.mjs tests/ui_parity_and_fixes.test.mjs tests/cycle2_regressions.test.mjs\"",
+    "node --test mobile/src/__tests__/mobile_core.test.mjs"
+  ]
+}

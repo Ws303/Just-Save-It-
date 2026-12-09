@@ -1156,6 +1156,7 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
   } = await import("../src/state/store.js");
   const { apiClient } = await import("../src/services/apiClient.js");
   const {
+    canEditItemTitle,
     canPinItemInFolder,
     formatCardDisplayTitle,
     formatPostDetailTitleAndDesc,
@@ -1188,10 +1189,25 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
   assert.equal(canPinItemInFolder({ id: "x", folderId: "fld-w3" }, [ownerFolder]), true);
   store.state.data.folders = [ownerFolder, viewerFolder];
   const viewerCardHtml = renderLinkCard(
-    { id: "v-1", folderId: "fld-viewer", platform: "Web", title: "Viewer Card", status: "unread", favorite: false },
+    { id: "v-1", folderId: "fld-viewer", platform: "Web", title: "Viewer Card", status: "unread", favorite: false, isPinned: true },
     { variant: "folder", folderContextId: "fld-viewer" }
   );
   assert.doesNotMatch(viewerCardHtml, /data-toggle-pin=/);
+  assert.match(viewerCardHtml, /class="pinned-badge"[\s\S]*ปักหมุด/);
+
+  // Viewer cannot see or trigger Edit Title in shared folder, while owner/editor can
+  assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-viewer", ownerId: "alice" }, [viewerFolder], "bob"), false);
+  assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-viewer", ownerId: "bob" }, [viewerFolder], "bob"), true);
+  assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-w3", ownerId: "alice" }, [ownerFolder], "alice"), true);
+  assert.match(mainSrc, /if \(act === "open-edit-title"\)[\s\S]{0,160}canEditItemTitle/);
+
+  // Extension pre-save duplicate URL warning parity (FEAT-04)
+  const extPopupHtml = fs.readFileSync(path.resolve(frontendRoot, "../extension/popup.html"), "utf8");
+  const extPopupJs = fs.readFileSync(path.resolve(frontendRoot, "../extension/popup.js"), "utf8");
+  assert.match(extPopupHtml, /id="dupLinkWarningCard"/);
+  assert.match(extPopupJs, /function normalizeUrlForDuplicateCheck/);
+  assert.match(extPopupJs, /function findDuplicateRecentItem/);
+  assert.match(extPopupJs, /function refreshDuplicateWarningUi/);
 
   // MEDIUM #5: XSS escaping in renderDuplicateUrlWarningBanner
   const xssDupHtml = renderDuplicateUrlWarningBanner(

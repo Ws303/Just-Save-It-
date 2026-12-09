@@ -368,6 +368,7 @@ export function mapBackendItemToUi(item, reminderMap = {}) {
 
   return {
     id: item.id,
+    ownerId: item.owner_id ?? item.ownerId ?? null,
     folderId: item.folder_id ?? null,
     platform: formatPlatformDisplayName(item.platform, item.url) || inferredPlat,
     url: item.url,

@@ -755,11 +755,12 @@ def list_and_search_items(
         candidates.sort(key=_folder_sort_key, reverse=True)
         if cursor_tuple is not None:
             cursor_row = next((row for row in candidates if str(row.get("id") or "") == cursor_tuple[1]), None)
-            if cursor_row is None:
+            if cursor_row is None and (not hasattr(db, "rpc") or _is_valid_uuid(cursor_tuple[1])):
                 c_res = (
                     db.table("items")
                     .select("id, is_pinned, pinned_at, saved_at")
                     .eq("id", cursor_tuple[1])
+                    .eq("folder_id", folder_id)
                     .execute()
                 )
                 cursor_row = c_res.data[0] if getattr(c_res, "data", None) else None
@@ -834,7 +835,7 @@ def update_item_for_user(db: Any, user_id: str, item_id: str, req: ItemUpdateReq
                 if role not in ("owner", "editor"):
                     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Target folder access denied.")
         updates["folder_id"] = req.folder_id
-        if req.folder_id != item.get("folder_id") and "is_pinned" not in fields_set:
+        if req.folder_id != item.get("folder_id") and ("is_pinned" not in fields_set or req.is_pinned is None):
             updates["is_pinned"] = False
             updates["pinned_at"] = None
     if "platform" in fields_set:

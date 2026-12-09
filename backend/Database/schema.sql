@@ -11,6 +11,8 @@
 --   supabase/migrations/0007_ui_parity_fixes.sql
 --   supabase/migrations/0008_fix_private_schema_and_cron_5m.sql
 --   supabase/migrations/0009_private_revoke_and_realtime_check.sql
+--   supabase/migrations/0010_discord_invites.sql
+--   supabase/migrations/0011_item_pinning.sql
 --
 -- Safe & idempotent: can be pasted directly into Supabase SQL Editor as one run.
 -- =============================================================================
@@ -146,7 +148,7 @@ create table if not exists public.folder_invites (
   max_uses   int check (max_uses is null or max_uses > 0),
   use_count  int not null default 0 check (use_count >= 0),
   revoked_at timestamptz,
-  expires_at timestamptz not null default now() + interval '7 days',
+  expires_at timestamptz default now() + interval '7 days',
   created_at timestamptz not null default now()
 );
 
@@ -676,7 +678,7 @@ begin
     raise exception 'Invite has been revoked';
   end if;
 
-  if v_invite.expires_at <= now() then
+  if v_invite.expires_at is not null and v_invite.expires_at <= now() then
     raise exception 'Invite has expired';
   end if;
 
@@ -1226,9 +1228,9 @@ as $$
            i.saved_at,
            i.id
          ) < (
-           coalesce((select c.is_pinned from public.items c where c.id = p_cursor_id), false),
-           coalesce((select c.pinned_at from public.items c where c.id = p_cursor_id), '-infinity'::timestamptz),
-           coalesce((select c.saved_at from public.items c where c.id = p_cursor_id), p_cursor_saved_at),
+           coalesce((select c.is_pinned from public.items c where c.id = p_cursor_id and c.folder_id = p_folder_id), false),
+           coalesce((select c.pinned_at from public.items c where c.id = p_cursor_id and c.folder_id = p_folder_id), '-infinity'::timestamptz),
+           coalesce((select c.saved_at from public.items c where c.id = p_cursor_id and c.folder_id = p_folder_id), p_cursor_saved_at),
            p_cursor_id
          )
        )
@@ -1536,5 +1538,25 @@ begin
   end if;
 end
 $$;
+
+-- -----------------------------------------------------------------------------
+-- SECTION: 0010_discord_invites.sql
+-- -----------------------------------------------------------------------------
+
+alter table if exists public.folder_invites
+  alter column expires_at drop not null;
+
+
+-- -----------------------------------------------------------------------------
+-- SECTION: 0011_item_pinning.sql
+-- -----------------------------------------------------------------------------
+
+alter table if exists public.items
+  add column if not exists is_pinned boolean not null default false,
+  add column if not exists pinned_at timestamptz null;
+
+create index if not exists idx_items_folder_pinned
+  on public.items (folder_id, is_pinned desc, pinned_at desc, saved_at desc)
+  where is_pinned = true;
 
 notify pgrst, 'reload schema';

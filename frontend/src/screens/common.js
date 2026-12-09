@@ -135,10 +135,10 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
       String(folder?.role || "").trim().toLowerCase() !== "viewer"
   );
   const isPinned = Boolean(item.isPinned ?? item.is_pinned);
-  const pinnedBadgeHtml =
-    showPin && isPinned
-      ? `<span class="pinned-badge">${icons.pin(11)}<span>ปักหมุด</span></span>`
-      : "";
+  const showPinnedBadge = Boolean(folderContextId && item?.folderId && isPinned);
+  const pinnedBadgeHtml = showPinnedBadge
+    ? `<span class="pinned-badge">${icons.pin(11)}<span>ปักหมุด</span></span>`
+    : "";
 
   if (variant === "figma-home") {
     return `
@@ -157,7 +157,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
           actionsClass: "figma-link-actions",
           favClass: "cherry-btn",
           kebabClass: "icon-btn",
-          kebabStyle: "width:30px;height:30px;color:#5c6269;",
+          kebabStyle: "width:30px;height:30px;color:var(--ink-secondary);",
           kebabSize: 16,
         })}
       </div>
@@ -170,7 +170,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
       "pc-link-row",
       isRead ? "is-read" : "",
       selected ? "selected" : "",
-      showPin && isPinned ? "is-pinned" : "",
+      showPinnedBadge ? "is-pinned" : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -203,7 +203,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
   const thumbCode = (item.platform || "WEB").slice(0, 3).toUpperCase();
 
   return `
-    <div class="link-card${selected ? " selected" : ""}${showPin && isPinned ? " is-pinned" : ""}" data-link-card="${safeId}">
+    <div class="link-card${selected ? " selected" : ""}${showPinnedBadge ? " is-pinned" : ""}" data-link-card="${safeId}">
       <div class="link-thumb" data-open-link="${safeId}">
         ${
           thumbImg
@@ -228,7 +228,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
         actionsClass: "link-actions",
         favClass: "cherry-btn",
         kebabClass: "icon-btn",
-        kebabStyle: "width:30px;height:30px;color:#5c6269;",
+        kebabStyle: "width:30px;height:30px;color:var(--ink-secondary);",
         kebabSize: 16,
         menuFolderAttr: ` data-menu-folder="${escHtml(folderContextId || "")}"`,
         kebabTitle: "เมนูโพสต์",

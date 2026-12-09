@@ -3368,6 +3368,7 @@ test("31) VideoPreviewMode storage defaults to inline, persists & notifies subsc
 
 test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post warnings, iOS Share Extension deduplicated, and folder pinning", async () => {
   const {
+    canEditMobileItemTitle,
     canPinMobileItem,
     formatCardDisplayTitle,
     formatPostDetailTitleAndDesc,
@@ -3429,6 +3430,12 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post wa
   assert.equal(dup?.id, "m-1");
   assert.equal(findDuplicateLinkItem("https://example.com/new-post", sampleItems), null);
 
+  // Viewer cannot edit title in shared folder unless item owner
+  assert.equal(canEditMobileItemTitle({ folder_id: "fld-v", owner_id: "alice" }, [{ id: "fld-v", role: "viewer" }], "bob"), false);
+  assert.equal(canEditMobileItemTitle({ folder_id: "fld-v", owner_id: "bob" }, [{ id: "fld-v", role: "viewer" }], "bob"), true);
+  assert.equal(canEditMobileItemTitle({ folder_id: "fld-e", owner_id: "alice" }, [{ id: "fld-e", role: "editor" }], "bob"), true);
+  assert.equal(canEditMobileItemTitle({ folder_id: null, owner_id: "alice" }, [], "alice"), true);
+
   // FEAT-03: Pinned sorting puts newest pinned first, then unpinned in original order
   const sorted = sortFolderItemsPinnedFirst(sampleItems);
   assert.deepEqual(sorted.map((x) => x.id), ["m-3", "m-2", "m-1"]);
@@ -3437,6 +3444,7 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post wa
   const testDir = dirname(fileURLToPath(import.meta.url));
   const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
   assert.match(detailSrc, /handleSaveTitle/);
+  assert.match(detailSrc, /canEditMobileItemTitle/);
   assert.match(detailSrc, /titleModalOpen/);
   assert.match(detailSrc, /patchLinkItem\(targetId, \{ title: trimmed \}\)/);
   assert.match(detailSrc, /handleTogglePin/);
@@ -3450,6 +3458,7 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post wa
   assert.match(folderSrc, /pinnedPill/);
   assert.match(folderSrc, /ย้ายไปโฟลเดอร์อื่น/);
   assert.match(folderSrc, /ลบโพสต์/);
+  assert.match(folderSrc, /\{!isVirtualInbox \? \(\s*<View style=\{styles\.sharedBar\}>/);
 
   const homeSrc = readFileSync(resolve(testDir, "../../app/(tabs)/index.tsx"), "utf8");
   assert.match(homeSrc, /findDuplicateLinkItem/);

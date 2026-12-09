@@ -620,26 +620,26 @@ export default function FolderDetailScreen() {
         ) : null}
       </View>
 
-      <View style={styles.sharedBar}>
-        <View style={styles.avatarStack}>
-          {avatarInitials.map((ch, idx) => (
-            <View key={`av-${idx}`} style={styles.avatarCircle}>
-              <Text style={styles.avatarCircleText}>{ch}</Text>
-            </View>
-          ))}
-        </View>
-        <Text style={styles.sharedBarText}>
-          {sharedPeerCount > 0
-            ? `แชร์กับ ${sharedPeerCount} คน`
-            : isVirtualInbox
-              ? "ลิงก์ที่ยังไม่ได้จัดหมวดหมู่"
+      {!isVirtualInbox ? (
+        <View style={styles.sharedBar}>
+          <View style={styles.avatarStack}>
+            {avatarInitials.map((ch, idx) => (
+              <View key={`av-${idx}`} style={styles.avatarCircle}>
+                <Text style={styles.avatarCircleText}>{ch}</Text>
+              </View>
+            ))}
+          </View>
+          <Text style={styles.sharedBarText}>
+            {sharedPeerCount > 0
+              ? `แชร์กับ ${sharedPeerCount} คน`
               : !folder
                 ? "กำลังตรวจสอบสถานะโฟลเดอร์..."
                 : isOwner
                   ? "โฟลเดอร์ส่วนตัว · กดเชิญเพื่อนเพื่อแชร์"
                   : "โฟลเดอร์ที่แชร์"}
-        </Text>
-      </View>
+          </Text>
+        </View>
+      ) : null}
 
       <View style={styles.controlsWrap}>
         <View style={styles.searchBox}>

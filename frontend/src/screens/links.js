@@ -474,6 +474,21 @@ export function canPinItemInFolder(item, folders = []) {
   return true;
 }
 
+export function canEditItemTitle(item, folders = [], currentUserId = null) {
+  if (!item) return false;
+  const folderId = item?.folderId ?? item?.folder_id ?? null;
+  if (!folderId) return true;
+  const ownerId = item?.ownerId ?? item?.owner_id ?? null;
+  if (currentUserId && ownerId && String(ownerId) === String(currentUserId)) {
+    return true;
+  }
+  const folder = (folders || []).find((f) => f && f.id === folderId);
+  if (folder?.role && String(folder.role).trim().toLowerCase() === "viewer") {
+    return false;
+  }
+  return true;
+}
+
 export function formatCardDisplayTitle(item) {
   return formatPostDetailTitleAndDesc(item).displayTitle || String(item?.title || item?.url || "").trim();
 }
@@ -1357,16 +1372,20 @@ export function renderLinkDetailScreen(state) {
               <span>${escHtml(displayTitle)}</span>
               <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
             </a>
-            <button
-              type="button"
-              class="figma-detail-title-edit-btn"
-              data-action="open-edit-title"
-              data-id="${escHtml(item.id)}"
-              title="แก้ไขชื่อ"
-              aria-label="แก้ไขชื่อ"
-            >
-              ${icons.pencil(15)}
-            </button>
+            ${
+              canEditItemTitle(item, state.data.folders, state.data.user?.id)
+                ? `<button
+                     type="button"
+                     class="figma-detail-title-edit-btn"
+                     data-action="open-edit-title"
+                     data-id="${escHtml(item.id)}"
+                     title="แก้ไขชื่อ"
+                     aria-label="แก้ไขชื่อ"
+                   >
+                     ${icons.pencil(15)}
+                   </button>`
+                : ""
+            }
           </div>
           <p class="figma-detail-post-meta">
             ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(item.savedAgo || "เมื่อสักครู่")} · ${escHtml(folder?.name || "ทั่วไป")}${item.isPinned ? " · ปักหมุดแล้ว" : ""}

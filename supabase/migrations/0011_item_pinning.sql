@@ -88,9 +88,9 @@ AS $$
            i.saved_at,
            i.id
          ) < (
-           coalesce((SELECT c.is_pinned FROM public.items c WHERE c.id = p_cursor_id), false),
-           coalesce((SELECT c.pinned_at FROM public.items c WHERE c.id = p_cursor_id), '-infinity'::timestamptz),
-           coalesce((SELECT c.saved_at FROM public.items c WHERE c.id = p_cursor_id), p_cursor_saved_at),
+           coalesce((SELECT c.is_pinned FROM public.items c WHERE c.id = p_cursor_id AND c.folder_id = p_folder_id), false),
+           coalesce((SELECT c.pinned_at FROM public.items c WHERE c.id = p_cursor_id AND c.folder_id = p_folder_id), '-infinity'::timestamptz),
+           coalesce((SELECT c.saved_at FROM public.items c WHERE c.id = p_cursor_id AND c.folder_id = p_folder_id), p_cursor_saved_at),
            p_cursor_id
          )
        )

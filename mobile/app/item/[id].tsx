@@ -43,6 +43,7 @@ import { useAppColors } from "../../src/useAppColors";
 import {
   buildCustomReminderDate,
   buildMobileMonthCalendar,
+  canEditMobileItemTitle,
   canPinMobileItem,
   deriveVideoEmbedInfo,
   formatMobilePlatformLabel,
@@ -65,7 +66,9 @@ import {
   getAuthGeneration,
   getMemoryCachedWorkspace,
   loadCachedWorkspace,
+  loadSession,
   loadVideoPreviewMode,
+  resolveSessionUserId,
   saveVideoPreviewMode,
   subscribeVideoPreviewMode,
   upsertCachedLinkItem,
@@ -182,6 +185,7 @@ export default function ItemDetailScreen() {
   const [failedCoverUri, setFailedCoverUri] = useState("");
   const [imageRatios, setImageRatios] = useState<Record<string, number>>({});
   const [diskWs, setDiskWs] = useState<CachedWorkspace | null>(null);
+  const [sessionUserId, setSessionUserId] = useState<string>("");
   const [pullEdgeState, setPullEdgeState] = useState<PullEdgeState>("none");
   const [androidCanScroll, setAndroidCanScroll] = useState(true);
   const actionSeqRef = useRef(0);
@@ -332,6 +336,11 @@ export default function ItemDetailScreen() {
   }, []);
 
   useEffect(() => {
+    void loadSession()
+      .then((sess) => {
+        if (mountedRef.current) setSessionUserId(resolveSessionUserId(sess));
+      })
+      .catch(() => {});
     void loadVideoPreviewMode().then(setVideoPreviewMode).catch(() => {});
     const unsubPreview = subscribeVideoPreviewMode((next) => setVideoPreviewMode(next));
     return () => {
@@ -1694,17 +1703,19 @@ export default function ItemDetailScreen() {
               </Text>
               <Ionicons name="open-outline" size={19} color={ink.inkStrong} style={{ marginTop: 3 }} />
             </Pressable>
-            <Pressable
-              style={styles.titleEditIconBtn}
-              hitSlop={8}
-              accessibilityLabel="แก้ไขชื่อลิงก์"
-              onPress={() => {
-                setTitleDraft(displayTitle || item.title || "");
-                setTitleModalOpen(true);
-              }}
-            >
-              <Ionicons name="pencil-outline" size={16} color={ink.inkSecondary} />
-            </Pressable>
+            {canEditMobileItemTitle(item, allFolders, memWs?.user_id || sessionUserId || null) ? (
+              <Pressable
+                style={styles.titleEditIconBtn}
+                hitSlop={8}
+                accessibilityLabel="แก้ไขชื่อลิงก์"
+                onPress={() => {
+                  setTitleDraft(displayTitle || item.title || "");
+                  setTitleModalOpen(true);
+                }}
+              >
+                <Ionicons name="pencil-outline" size={16} color={ink.inkSecondary} />
+              </Pressable>
+            ) : null}
           </View>
           <Text style={styles.postMeta}>
             {platBadge} · {matchedFolderName || "ทั่วไป"}{item.is_pinned ? " · ปักหมุดแล้ว" : ""}

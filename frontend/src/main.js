@@ -49,6 +49,7 @@ import {
   resolveFolderDetailTarget,
 } from "./screens/folders.js";
 import {
+  canEditItemTitle,
   canPinItemInFolder,
   formatPostDetailTitleAndDesc,
   renderLinkDetailScreen,
@@ -1153,6 +1154,10 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "open-edit-title") {
       const item = getLinkById(d.id || ui.activeLinkId);
+      if (!item || !canEditItemTitle(item, data.folders, data.user?.id)) {
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
       ui.titleEditing = true;
       ui.titleDraft = (item ? formatPostDetailTitleAndDesc(item).displayTitle : "") || item?.title || "";
       store.emit();

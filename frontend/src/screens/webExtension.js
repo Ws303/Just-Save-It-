@@ -24,6 +24,7 @@ import {
 } from "./folders.js";
 import { renderProfileBody, renderDisplayBody, renderSecurityBody, renderHelpBody } from "./profile.js";
 import {
+  canEditItemTitle,
   canPinItemInFolder,
   formatPostDetailTitleAndDesc,
   renderLinkDetailModals,
@@ -208,16 +209,20 @@ function renderDesktopLinkDetail(state) {
                 <span>${escHtml(displayTitle)}</span>
                 <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
               </a>
-              <button
-                type="button"
-                class="figma-detail-title-edit-btn"
-                data-action="open-edit-title"
-                data-id="${escHtml(item.id)}"
-                title="แก้ไขชื่อ"
-                aria-label="แก้ไขชื่อ"
-              >
-                ${icons.pencil(15)}
-              </button>
+              ${
+                canEditItemTitle(item, state.data.folders, state.data.user?.id)
+                  ? `<button
+                       type="button"
+                       class="figma-detail-title-edit-btn"
+                       data-action="open-edit-title"
+                       data-id="${escHtml(item.id)}"
+                       title="แก้ไขชื่อ"
+                       aria-label="แก้ไขชื่อ"
+                     >
+                       ${icons.pencil(15)}
+                     </button>`
+                  : ""
+              }
             </div>
             <p class="figma-detail-post-meta">
               ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(folderLabel)} · ${escHtml(item.savedAgo || "เมื่อสักครู่")}${item.isPinned ? " · ปักหมุดแล้ว" : ""}

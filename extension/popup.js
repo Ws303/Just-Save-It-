@@ -201,6 +201,7 @@
     selectedFolderId: "",
     selectedTags: [],
     allRecentItems: [],
+    duplicateCheckItems: [],
     cachedFolders: [],
     cachedTags: [],
     cachedUser: null,
@@ -261,6 +262,8 @@
     socialFeedWarningCard: document.getElementById("socialFeedWarningCard"),
     socialFeedWarningTitle: document.getElementById("socialFeedWarningTitle"),
     socialFeedWarningText: document.getElementById("socialFeedWarningText"),
+    dupLinkWarningCard: document.getElementById("dupLinkWarningCard"),
+    dupLinkWarningText: document.getElementById("dupLinkWarningText"),
     urlEditRow: document.getElementById("urlEditRow"),
     previewImage: document.getElementById("previewImage"),
     previewPlaceholder: document.getElementById("previewPlaceholder"),
@@ -595,9 +598,99 @@
     return order[(idx + 1) % order.length];
   }
 
-  function renderRecentItems(items) {
+  const DUP_TRACKING_QUERY_PARAMS = new Set([
+    "fbclid",
+    "gclid",
+    "dclid",
+    "msclkid",
+    "mc_cid",
+    "mc_eid",
+    "igshid",
+    "igsh",
+    "si",
+    "ref",
+    "ref_src",
+    "ref_url",
+    "yclid",
+    "_ga",
+    "_gl",
+    "spm",
+    "is_from_webapp",
+    "sender_device",
+  ]);
+
+  function normalizeUrlForDuplicateCheck(rawUrl) {
+    const cleaned = String(rawUrl || "").trim().split("#")[0];
+    if (!cleaned) return "";
+    const match = cleaned.match(/^(https?):\/\/([^/?]+)(\/[^?]*)?(?:\?(.*))?$/i);
+    if (!match) return cleaned.toLowerCase();
+    const scheme = match[1].toLowerCase();
+    let authority = match[2].toLowerCase();
+    if (scheme === "http" && authority.endsWith(":80")) authority = authority.slice(0, -3);
+    else if (scheme === "https" && authority.endsWith(":443")) authority = authority.slice(0, -4);
+    const path = (match[3] || "").replace(/\/+$/, "");
+    const query = match[4] || "";
+    if (!query) return `${scheme}://${authority}${path}`;
+    const kept = [];
+    for (const kv of query.split("&")) {
+      if (!kv) continue;
+      const rawKey = kv.split("=", 1)[0];
+      let keyLower = rawKey;
+      try {
+        keyLower = decodeURIComponent(rawKey).trim().toLowerCase();
+      } catch (_err) {
+        keyLower = rawKey.trim().toLowerCase();
+      }
+      if (!keyLower || keyLower.startsWith("utm_") || DUP_TRACKING_QUERY_PARAMS.has(keyLower)) continue;
+      kept.push(kv);
+    }
+    if (!kept.length) return `${scheme}://${authority}${path}`;
+    kept.sort((a, b) => {
+      const ka = a.split("=", 1)[0].toLowerCase();
+      const kb = b.split("=", 1)[0].toLowerCase();
+      return ka < kb ? -1 : ka > kb ? 1 : a < b ? -1 : a > b ? 1 : 0;
+    });
+    return `${scheme}://${authority}${path}?${kept.join("&")}`;
+  }
+
+  function findDuplicateRecentItem(rawUrl, recentItems = state.duplicateCheckItems) {
+    const target = normalizeUrlForDuplicateCheck(rawUrl);
+    if (!target || !/^https?:\/\//i.test(target)) return null;
+    for (const item of recentItems || []) {
+      if (!item) continue;
+      const itemNorm = normalizeUrlForDuplicateCheck(item.url || "");
+      const canonNorm = item.canonical_url ? normalizeUrlForDuplicateCheck(item.canonical_url) : "";
+      if (itemNorm === target || (canonNorm && canonNorm === target)) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  function refreshDuplicateWarningUi(rawUrl) {
+    if (!els.dupLinkWarningCard || !els.dupLinkWarningText) return;
+    const dup = findDuplicateRecentItem(rawUrl, state.duplicateCheckItems);
+    if (!dup) {
+      els.dupLinkWarningCard.classList.add("hidden");
+      els.dupLinkWarningText.textContent = "";
+      return;
+    }
+    const matchedFolder = (state.cachedFolders || []).find((f) => f && f.id === dup.folder_id);
+    const folderLabel = matchedFolder?.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : matchedFolder?.name || "รวมไว้ดูทีหลัง";
+    const titleLabel = String(dup.title || dup.url || "").trim();
+    els.dupLinkWarningText.textContent = `พบในคลัง: ${titleLabel} · ${folderLabel} (หากกดบันทึกจะอัปเดตขึ้นมาอยู่ด้านบน)`;
+    els.dupLinkWarningCard.classList.remove("hidden");
+  }
+
+  function renderRecentItems(items, { updateDupIndex = true } = {}) {
     state.allRecentItems = Array.isArray(items) ? items : [];
+    if (updateDupIndex) {
+      state.duplicateCheckItems = state.allRecentItems;
+    }
     els.recentCount.textContent = String(state.allRecentItems.length);
+    if (els.urlInput && (!els.savedResultCard || els.savedResultCard.classList.contains("hidden"))) {
+      refreshDuplicateWarningUi(els.urlInput.value);
+    }
     els.recentList.innerHTML = "";
     if (!state.allRecentItems.length) {
       const empty = document.createElement("p");
@@ -878,7 +971,7 @@
         return;
       }
       const items = itemsRes.items || [];
-      renderRecentItems(items);
+      renderRecentItems(items, { updateDupIndex: !search });
       if (!search) {
         api.setWorkspaceCache({
           folders: state.cachedFolders,
@@ -1065,6 +1158,7 @@
       els.siteNameLabel.textContent = tab.title || "แท็บระบบเบราว์เซอร์";
       if (els.urlEditRow) els.urlEditRow.classList.remove("hidden");
       renderPreviewThumbnail("", "L");
+      refreshDuplicateWarningUi("");
       return null;
     }
 
@@ -1076,12 +1170,14 @@
       els.titleInput.value = "";
       els.siteNameLabel.textContent = `${socialWarn.platform} · รอวางลิงก์แชร์ของโพสต์`;
       renderPreviewThumbnail(tab.favIconUrl || "", socialWarn.platform);
+      refreshDuplicateWarningUi("");
       return null;
     }
 
     applySocialLinkWarningUi(null);
     state.activeTabId = tab.id || null;
     els.urlInput.value = rawUrl;
+    refreshDuplicateWarningUi(rawUrl);
     const rawTabTitle = (tab.title || "").trim();
     const isTabGeneric =
       typeof api.isGenericPlatformTitle === "function" && api.isGenericPlatformTitle(rawTabTitle, rawUrl);
@@ -1213,6 +1309,7 @@
     state.cachedFolders = [];
     state.cachedTags = [];
     state.allRecentItems = [];
+    state.duplicateCheckItems = [];
     state.cachedUser = null;
     state.userTimezone = DEFAULT_USER_TIMEZONE;
     state.lastSavedItemId = null;
@@ -1245,6 +1342,8 @@
     if (els.offlineQueueBar) els.offlineQueueBar.classList.add("hidden");
     if (els.reminderPickerCard) els.reminderPickerCard.classList.add("hidden");
     if (els.socialFeedWarningCard) els.socialFeedWarningCard.classList.add("hidden");
+    if (els.dupLinkWarningCard) els.dupLinkWarningCard.classList.add("hidden");
+    if (els.dupLinkWarningText) els.dupLinkWarningText.textContent = "";
     if (els.feedbackBanner) els.feedbackBanner.classList.add("hidden");
   }
 
@@ -1550,13 +1649,17 @@
       state.lastSavedItemId = saved.id;
       els.aiResultBox.classList.add("hidden");
       els.aiResultBox.textContent = "";
-      els.savedTitleLabel.textContent = saved.deduplicated ? "อัปเดตลิงก์เดิมในคลังแล้ว" : "บันทึกลิงก์แล้ว";
+      els.savedTitleLabel.textContent = saved.deduplicated
+        ? "ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)"
+        : "บันทึกลิงก์แล้ว";
       els.savedMetaText.textContent = `${saved.platform || "web"} · ${formatDomainDisplay(saved.url || url)}`;
       els.savedResultCard.classList.remove("hidden");
       els.blockedTabCard.classList.add("hidden");
+      if (els.dupLinkWarningCard) els.dupLinkWarningCard.classList.add("hidden");
 
       // Optimistically update in-memory & cached recent items without blocking on a repeat GET
-      const mergedRecent = [saved, ...state.allRecentItems.filter((item) => item && item.id !== saved.id)].slice(0, 50);
+      const baseDupItems = state.duplicateCheckItems.length ? state.duplicateCheckItems : state.allRecentItems;
+      const mergedRecent = [saved, ...baseDupItems.filter((item) => item && item.id !== saved.id)].slice(0, 50);
       renderRecentItems(mergedRecent);
       if (tags.length) {
         for (const tagName of tags) {
@@ -1785,6 +1888,7 @@
     els.urlInput.addEventListener("input", () => {
       clearTimeout(urlPreviewTimer);
       const nextUrl = els.urlInput.value.trim();
+      refreshDuplicateWarningUi(nextUrl);
       if (els.savedResultCard) {
         els.savedResultCard.classList.add("hidden");
       }

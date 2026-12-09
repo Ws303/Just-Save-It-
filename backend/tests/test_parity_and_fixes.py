@@ -1751,8 +1751,8 @@ def test_wave3_feat01_edit_title_and_feat03_folder_pinning(isolated_db):
     items_out = listed.json()["items"]
     assert [it["id"] for it in items_out] == [first["id"], third["id"], second["id"]]
 
-    # Moving out of folder clears stale is_pinned, and pinning an uncategorized item is rejected (422)
-    moved_out = client.patch(f"/api/items/{first['id']}", json={"folder_id": None}, headers=owner_hdr)
+    # Moving out of folder clears stale is_pinned (even if explicit is_pinned: null), and pinning uncategorized item is rejected (422)
+    moved_out = client.patch(f"/api/items/{first['id']}", json={"folder_id": None, "is_pinned": None}, headers=owner_hdr)
     assert moved_out.status_code == 200
     assert moved_out.json()["is_pinned"] is False
     assert moved_out.json()["pinned_at"] is None
@@ -1774,4 +1774,78 @@ def test_wave3_feat01_edit_title_and_feat03_folder_pinning(isolated_db):
 
     listed_after = client.get(f"/api/items?folder_id={fid}", headers=owner_hdr)
     assert [it["id"] for it in listed_after.json()["items"]] == [third["id"], second["id"], first["id"]]
+
+
+def test_folder_cursor_lookup_isolated_from_foreign_pinned_items(isolated_db):
+    """Passing another tenant's pinned item ID as cursor must not skip pinned items in target folder."""
+    from Database.repository import create_folder_for_user, create_or_bump_item
+    from Database.schemas import FolderCreateRequest, ItemCreateRequest
+    from main import app
+
+    owner_a = "usr-cursor-owner-a"
+    owner_b = "usr-cursor-owner-b"
+    for uid in (owner_a, owner_b):
+        isolated_db.tables["profiles"].append(
+            {"id": uid, "email": f"{uid}@example.com", "display_name": uid, "tier": "free"}
+        )
+
+    folder_a = create_folder_for_user(isolated_db, owner_a, FolderCreateRequest(name="Folder A"))
+    folder_b = create_folder_for_user(isolated_db, owner_b, FolderCreateRequest(name="Folder B"))
+
+    item_a = create_or_bump_item(
+        isolated_db,
+        owner_a,
+        ItemCreateRequest(url="https://example.com/a-pinned", title="A Pinned", folder_id=folder_a["id"], is_pinned=True),
+    )
+    item_a_unpinned = create_or_bump_item(
+        isolated_db,
+        owner_a,
+        ItemCreateRequest(url="https://example.com/a-unpinned", title="A Unpinned", folder_id=folder_a["id"]),
+    )
+    victim_b = create_or_bump_item(
+        isolated_db,
+        owner_b,
+        ItemCreateRequest(url="https://example.com/b-pinned", title="B Pinned", folder_id=folder_b["id"], is_pinned=True),
+    )
+    isolated_db.table("items").update(
+        {"saved_at": "2026-12-09T10:00:00+00:00", "pinned_at": "2026-12-09T10:00:00+00:00"}
+    ).eq("id", item_a["id"]).execute()
+    isolated_db.table("items").update(
+        {"saved_at": "2026-12-09T09:00:00+00:00"}
+    ).eq("id", item_a_unpinned["id"]).execute()
+    isolated_db.table("items").update(
+        {"saved_at": "2026-12-09T12:00:00+00:00", "pinned_at": "2026-12-09T12:00:00+00:00"}
+    ).eq("id", victim_b["id"]).execute()
+
+    client = TestClient(app)
+    res_foreign = client.get(
+        f"/api/items?folder_id={folder_a['id']}&cursor=2026-12-09T11:30:00+00:00|{victim_b['id']}",
+        headers={"X-User-Id": owner_a},
+    )
+    res_unknown = client.get(
+        f"/api/items?folder_id={folder_a['id']}&cursor=2026-12-09T11:30:00+00:00|nonexistent-id",
+        headers={"X-User-Id": owner_a},
+    )
+    assert res_foreign.status_code == 200
+    assert res_unknown.status_code == 200
+    # Foreign pinned item must behave identically to an unknown cursor ID (never expose victim_b.is_pinned/pinned_at)
+    assert [it["id"] for it in res_foreign.json()["items"]] == [item_a_unpinned["id"]]
+    assert [it["id"] for it in res_unknown.json()["items"]] == [item_a_unpinned["id"]]
+
+
+def test_schema_sql_parity_with_migrations_0010_and_0011():
+    """Verify backend/Database/schema.sql stays synced with migrations 0010 and 0011."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    schema_sql = (root / "backend" / "Database" / "schema.sql").read_text(encoding="utf-8")
+    mig_0011 = (root / "supabase" / "migrations" / "0011_item_pinning.sql").read_text(encoding="utf-8")
+
+    for token in ("is_pinned", "pinned_at", "idx_items_folder_pinned", "c.folder_id = p_folder_id"):
+        assert token in schema_sql
+        assert token in mig_0011
+
+    assert "alter column expires_at drop not null" in schema_sql
+    assert "v_invite.expires_at is not null and v_invite.expires_at <= now()" in schema_sql
+
 

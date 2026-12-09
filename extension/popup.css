@@ -303,6 +303,29 @@ body {
   color: #7c4d00;
 }
 
+.dup-link-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.dup-link-warning-title {
+  font-weight: 700;
+}
+
+.dup-link-warning-text {
+  margin: 0;
+  font-size: 11.5px;
+  word-break: break-word;
+}
+
 /* Figma ShareSheet 319:541 1:1 Surface */
 .figma-white-sheet {
   background: var(--sheet-bg);
