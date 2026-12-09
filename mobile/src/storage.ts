@@ -40,6 +40,8 @@ export interface MobileLinkItem {
   enrich_error?: string | null;
   status?: WorkflowStatus | string;
   is_favorite?: boolean;
+  is_pinned?: boolean;
+  pinned_at?: string | null;
   tags?: string[];
   tag_names?: string[];
   note?: string | null;

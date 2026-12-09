@@ -6646,3 +6646,110 @@ button.figma-detail-edge-hint:disabled {
 [data-sharely-theme="dark"] select {
   color: var(--ink-primary);
 }
+
+/* Wave 3: FEAT-01 Edit Title, FEAT-03 Folder Pinning, FEAT-04 Duplicate Warning */
+.figma-detail-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.figma-detail-title-row .figma-detail-post-title-link {
+  flex: 1;
+  min-width: 0;
+}
+
+.figma-detail-title-edit-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border-card);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  margin-top: 2px;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.figma-detail-title-edit-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+  border-color: var(--border-input);
+}
+
+.pin-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted-icon);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.pin-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.pin-btn.active {
+  color: var(--theme-accent);
+  background: var(--theme-soft);
+}
+
+.pinned-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--theme-soft);
+  border: 1px solid var(--theme-soft-border);
+  color: var(--theme-accent-text);
+  font-size: 10.5px;
+  font-weight: 700;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.link-card.is-pinned,
+.pc-link-row.is-pinned {
+  border-color: var(--theme-soft-border);
+}
+
+.dup-warning-box {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg-warn-soft);
+  border: 1px solid var(--border-warn-soft);
+  color: var(--ink-warn);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dup-warning-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.dup-warning-body {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+

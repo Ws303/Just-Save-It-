@@ -6,7 +6,29 @@
  * - Spec 2B Reminder Bottom Sheet: 319:5142 + compact recurrence row (once / every_n_days)
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { getFolderById, getLinkById, buildMonthCalendarDays, formatPlatformDisplayName } from "../state/store.js";
+import {
+  getFolderById,
+  getLinkById,
+  buildMonthCalendarDays,
+  formatPlatformDisplayName,
+  findDuplicateLinkInCollection,
+} from "../state/store.js";
+
+export function renderDuplicateUrlWarningBanner(rawUrl, links = [], folders = []) {
+  const dup = findDuplicateLinkInCollection(rawUrl, links);
+  if (!dup) return "";
+  const folderName = (folders || []).find((f) => f.id === dup.folderId)?.name || "รวมไว้ดูทีหลัง";
+  const dupTitle = formatCardDisplayTitle(dup);
+  return `
+    <div class="dup-warning-box" role="status">
+      <div class="dup-warning-head">
+        ${icons.alertTriangle(15)}
+        <span>ลิงก์นี้เคยบันทึกไว้แล้ว</span>
+      </div>
+      <p class="dup-warning-body">พบในคลัง: ${escHtml(dupTitle)} · ${escHtml(folderName)} (หากกดบันทึกจะอัปเดตขึ้นมาอยู่ด้านบน)</p>
+    </div>
+  `;
+}
 
 const EMBED_ALLOWLIST_RULES = [
   { hosts: ["youtube.com", "www.youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"], exact: false, check: (p) => p.startsWith("/embed/") },
@@ -442,6 +464,16 @@ function combineAuthorDisplay(displayAuthor, handleAuthor) {
   return disp || hnd || "";
 }
 
+export function canPinItemInFolder(item, folders = []) {
+  const folderId = item?.folderId ?? item?.folder_id ?? null;
+  if (!folderId) return false;
+  const folder = (folders || []).find((f) => f && f.id === folderId);
+  if (folder?.role && String(folder.role).trim().toLowerCase() === "viewer") {
+    return false;
+  }
+  return true;
+}
+
 export function formatCardDisplayTitle(item) {
   return formatPostDetailTitleAndDesc(item).displayTitle || String(item?.title || item?.url || "").trim();
 }
@@ -651,7 +683,7 @@ export function formatPostDetailTitleAndDesc(item) {
   const shouldUseOpeningSentence =
     Boolean(dCore) &&
     !isSyntheticDesc &&
-    (isDup || tIsAuthorOrGeneric || tIsMultilineOrLong || (dCore.length >= 24 && dCore.length > tCore.length));
+    (isDup || tIsAuthorOrGeneric || tIsMultilineOrLong);
 
   if (shouldUseOpeningSentence) {
     const bestCaption = !isDup || dCore.length >= tCore.length ? dCore : tCore || dCore;
@@ -1146,6 +1178,28 @@ export function renderLinkDetailModals(state, item) {
     `;
   }
 
+  if (ui.titleEditing) {
+    const { displayTitle } = formatPostDetailTitleAndDesc(item);
+    return `
+      <div class="modal-backdrop center figma-dialog-backdrop" data-action="cancel-title-edit">
+        <div class="figma-dialog-card" data-node-id="319:5120-title">
+          <h3 class="figma-dialog-title">แก้ไขชื่อลิงก์</h3>
+          <input
+            type="text"
+            class="figma-modal-input"
+            placeholder="กรอกชื่อลิงก์..."
+            value="${escHtml(ui.titleDraft ?? displayTitle ?? item.title ?? "")}"
+            data-bind-title-draft="1"
+          />
+          <div class="figma-dialog-actions">
+            <button type="button" class="figma-btn-outline-44" data-action="cancel-title-edit">ยกเลิก</button>
+            <button type="button" class="figma-btn-red-44" data-action="save-title-inline" data-id="${escHtml(item.id)}">บันทึก</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   if (ui.noteEditing) {
     return `
       <div class="modal-backdrop center figma-dialog-backdrop" data-action="cancel-note-edit">
@@ -1270,9 +1324,18 @@ export function renderLinkDetailScreen(state) {
           <h1 class="figma-detail-top-heading">รายละเอียด</h1>
           <p class="figma-detail-top-sub">${idx + 1}/${Math.max(1, navIds.length)} · ${escHtml(sourceLabel)}</p>
         </div>
-        <button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
-          ${icons.cherry(20)}
-        </button>
+        <div style="display:flex;align-items:center;gap:4px;">
+          ${
+            canPinItemInFolder(item, state.data.folders)
+              ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${item.isPinned ? "ถอนหมุด" : "ปักหมุด"}">
+                   ${icons.pin(16)}
+                 </button>`
+              : ""
+          }
+          <button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
+            ${icons.cherry(20)}
+          </button>
+        </div>
       </div>
 
       <div class="figma-detail-scroll" data-detail-swipe-host="1">
@@ -1284,17 +1347,29 @@ export function renderLinkDetailScreen(state) {
         ${renderRichPreviewBox(item, state.ui)}
 
         <div class="figma-detail-post-info">
-          <a
-            class="figma-detail-post-title-link"
-            href="${escHtml(safeHrefUrl(item.url))}"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <span>${escHtml(displayTitle)}</span>
-            <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
-          </a>
+          <div class="figma-detail-title-row">
+            <a
+              class="figma-detail-post-title-link"
+              href="${escHtml(safeHrefUrl(item.url))}"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>${escHtml(displayTitle)}</span>
+              <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
+            </a>
+            <button
+              type="button"
+              class="figma-detail-title-edit-btn"
+              data-action="open-edit-title"
+              data-id="${escHtml(item.id)}"
+              title="แก้ไขชื่อ"
+              aria-label="แก้ไขชื่อ"
+            >
+              ${icons.pencil(15)}
+            </button>
+          </div>
           <p class="figma-detail-post-meta">
-            ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(item.savedAgo || "เมื่อสักครู่")} · ${escHtml(folder?.name || "ทั่วไป")}
+            ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(item.savedAgo || "เมื่อสักครู่")} · ${escHtml(folder?.name || "ทั่วไป")}${item.isPinned ? " · ปักหมุดแล้ว" : ""}
           </p>
         </div>
 
@@ -1505,6 +1580,8 @@ function renderExternalShareSheet(state, sheet) {
           </div>
         </div>
 
+        <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders)}</div>
+
         <div class="figma-sheet-field">
           <span class="figma-sheet-label">โฟลเดอร์</span>
           <div class="figma-chip-wrap">
@@ -1666,6 +1743,7 @@ export function renderSaveAndReminderSheets(state) {
                   วางลิงก์
                 </button>
               </div>
+              <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders)}</div>
             </div>
 
             <div class="figma-sheet-field">

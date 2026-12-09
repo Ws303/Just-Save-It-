@@ -94,6 +94,8 @@ export function resolveItemThumbnail(item) {
 function renderCardActions({
   safeId,
   favorite,
+  isPinned = false,
+  showPin = false,
   actionsClass,
   favClass,
   kebabClass,
@@ -104,6 +106,13 @@ function renderCardActions({
 }) {
   return `
     <div class="${actionsClass}">
+      ${
+        showPin
+          ? `<button type="button" class="pin-btn ${isPinned ? "active" : ""}" data-toggle-pin="${safeId}" title="${isPinned ? "ถอนหมุด" : "ปักหมุด"}">
+               ${icons.pin(15)}
+             </button>`
+          : ""
+      }
       <button type="button" class="${favClass} ${favorite ? "active" : ""}" data-toggle-fav="${safeId}" title="ชื่นชอบ">
         ${icons.cherry(18)}
       </button>
@@ -120,6 +129,16 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
   const safeId = escHtml(item.id);
   const thumbImg = resolveItemThumbnail(item);
   const cardTitle = formatCardDisplayTitle(item);
+  const showPin = Boolean(
+    folderContextId &&
+      item?.folderId &&
+      String(folder?.role || "").trim().toLowerCase() !== "viewer"
+  );
+  const isPinned = Boolean(item.isPinned ?? item.is_pinned);
+  const pinnedBadgeHtml =
+    showPin && isPinned
+      ? `<span class="pinned-badge">${icons.pin(11)}<span>ปักหมุด</span></span>`
+      : "";
 
   if (variant === "figma-home") {
     return `
@@ -147,20 +166,30 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
 
   if (variant === "pc-row") {
     const code = (item?.platform || "WEB").slice(0, 3).toUpperCase();
+    const pcRowCls = [
+      "pc-link-row",
+      isRead ? "is-read" : "",
+      selected ? "selected" : "",
+      showPin && isPinned ? "is-pinned" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
     return `
       <div
-        class="pc-link-row ${isRead ? "is-read" : ""} ${selected ? "selected" : ""}"
+        class="${pcRowCls}"
         data-select-web-link="${safeId}"
       >
         <div class="pc-link-thumb">${thumbImg ? `<img src="${escHtml(thumbImg)}" alt="" />` : `<span>${escHtml(code)}</span>`}</div>
         <div class="pc-link-info">
-          <span class="pc-link-platform">${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")}</span>
+          <span class="pc-link-platform">${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")}${pinnedBadgeHtml}</span>
           <strong class="pc-link-title">${escHtml(cardTitle)}</strong>
           <span class="pc-link-meta">${escHtml(folder?.name || "ทั่วไป")} · ${statusLabel}</span>
         </div>
         ${renderCardActions({
           safeId,
           favorite: item.favorite,
+          isPinned,
+          showPin,
           actionsClass: "pc-link-row-actions",
           favClass: "figma-fav-icon",
           kebabClass: "link-more-btn",
@@ -174,7 +203,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
   const thumbCode = (item.platform || "WEB").slice(0, 3).toUpperCase();
 
   return `
-    <div class="link-card${selected ? " selected" : ""}" data-link-card="${safeId}">
+    <div class="link-card${selected ? " selected" : ""}${showPin && isPinned ? " is-pinned" : ""}" data-link-card="${safeId}">
       <div class="link-thumb" data-open-link="${safeId}">
         ${
           thumbImg
@@ -185,7 +214,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
         }
       </div>
       <div class="link-body" data-open-link="${safeId}">
-        <p class="link-platform" style="margin:0;">${escHtml(formatPlatformDisplayName(item.platform, item.url))}</p>
+        <p class="link-platform" style="margin:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span>${escHtml(formatPlatformDisplayName(item.platform, item.url))}</span>${pinnedBadgeHtml}</p>
         <p class="link-title">${escHtml(cardTitle)}</p>
         <p class="link-sub">
           <span>${escHtml(folderLabel)} · ${statusLabel}</span>
@@ -194,6 +223,8 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
       ${renderCardActions({
         safeId,
         favorite: item.favorite,
+        isPinned,
+        showPin,
         actionsClass: "link-actions",
         favClass: "cherry-btn",
         kebabClass: "icon-btn",

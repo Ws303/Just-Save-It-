@@ -469,6 +469,8 @@ export const store = {
       tagPopoverOpen: false,
       noteEditing: false,
       noteDraft: "",
+      titleEditing: false,
+      titleDraft: "",
       calendarMonth: getCurrentBangkokMonthKey(),
       reminderScheduleType: "once", // "once" | "every_n_days"
       reminderRepeatDays: 3,
@@ -688,6 +690,7 @@ export const store = {
       imageLightboxOpen: false,
       carouselIndex: 0,
       noteEditing: false,
+      titleEditing: false,
       tagPopoverOpen: false,
       aiConfirmModalOpen: false,
       aiSummaryStatus: "idle",
@@ -1065,6 +1068,94 @@ export function filterLinks(links, search, filterMode, { platform = "all", conte
       .toLowerCase();
     return haystack.includes(q);
   });
+}
+
+const TRACKING_QUERY_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "dclid",
+  "msclkid",
+  "mc_cid",
+  "mc_eid",
+  "igshid",
+  "igsh",
+  "si",
+  "ref",
+  "ref_src",
+  "ref_url",
+  "yclid",
+  "_ga",
+  "_gl",
+  "spm",
+  "is_from_webapp",
+  "sender_device",
+]);
+
+export function normalizeUrlForDuplicateCheck(rawUrl) {
+  const cleaned = String(rawUrl || "").trim().split("#")[0];
+  if (!cleaned) return "";
+  const match = cleaned.match(/^(https?):\/\/([^/?]+)(\/[^?]*)?(?:\?(.*))?$/i);
+  if (!match) return cleaned.toLowerCase();
+  const scheme = match[1].toLowerCase();
+  let authority = match[2].toLowerCase();
+  if (scheme === "http" && authority.endsWith(":80")) authority = authority.slice(0, -3);
+  else if (scheme === "https" && authority.endsWith(":443")) authority = authority.slice(0, -4);
+  const path = (match[3] || "").replace(/\/+$/, "");
+  const query = match[4] || "";
+  if (!query) return `${scheme}://${authority}${path}`;
+  const kept = [];
+  for (const kv of query.split("&")) {
+    if (!kv) continue;
+    const rawKey = kv.split("=", 1)[0];
+    let keyLower = rawKey;
+    try {
+      keyLower = decodeURIComponent(rawKey).trim().toLowerCase();
+    } catch {
+      keyLower = rawKey.trim().toLowerCase();
+    }
+    if (!keyLower || keyLower.startsWith("utm_") || TRACKING_QUERY_PARAMS.has(keyLower)) continue;
+    kept.push(kv);
+  }
+  if (!kept.length) return `${scheme}://${authority}${path}`;
+  kept.sort((a, b) => {
+    const ka = a.split("=", 1)[0].toLowerCase();
+    const kb = b.split("=", 1)[0].toLowerCase();
+    return ka < kb ? -1 : ka > kb ? 1 : a < b ? -1 : a > b ? 1 : 0;
+  });
+  return `${scheme}://${authority}${path}?${kept.join("&")}`;
+}
+
+export function findDuplicateLinkInCollection(rawUrl, links = []) {
+  const target = normalizeUrlForDuplicateCheck(rawUrl);
+  if (!target || !/^https?:\/\//i.test(target)) return null;
+  for (const item of links || []) {
+    if (!item) continue;
+    const itemNorm = normalizeUrlForDuplicateCheck(item.url || "");
+    const canonNorm = item.canonicalUrl ? normalizeUrlForDuplicateCheck(item.canonicalUrl) : "";
+    if (itemNorm === target || (canonNorm && canonNorm === target)) {
+      return item;
+    }
+  }
+  return null;
+}
+
+export function sortFolderLinksPinnedFirst(links = []) {
+  const list = Array.isArray(links) ? links : [];
+  if (list.length <= 1) return [...list];
+  return list
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const aPinned = Boolean(a.item?.isPinned ?? a.item?.is_pinned);
+      const bPinned = Boolean(b.item?.isPinned ?? b.item?.is_pinned);
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      if (aPinned && bPinned) {
+        const aTs = Date.parse(String(a.item?.pinnedAt || a.item?.pinned_at || "")) || 0;
+        const bTs = Date.parse(String(b.item?.pinnedAt || b.item?.pinned_at || "")) || 0;
+        if (aTs !== bTs) return bTs - aTs;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.item);
 }
 
 export function buildFolderInviteUrl(folder, role = "viewer", overrideUrl = "") {

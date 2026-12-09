@@ -39,6 +39,7 @@ import {
   inferMobilePlatform,
   matchesItemSearch,
   resolveMobileThumbUrl,
+  sortFolderItemsPinnedFirst,
 } from "../../src/itemHelpers";
 import {
   getAuthGeneration,
@@ -157,6 +158,7 @@ export default function FolderDetailScreen() {
   const activeFolderIdRef = useRef(id);
   activeFolderIdRef.current = id;
   const favInFlightRef = useRef<Set<string>>(new Set());
+  const pinInFlightRef = useRef<Set<string>>(new Set());
   const seenInFlightRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -265,13 +267,14 @@ export default function FolderDetailScreen() {
   );
 
   const visibleItems = useMemo(() => {
-    return items.filter((it) => {
+    const filtered = items.filter((it) => {
       const seen = isReadStatus(it.status);
       if (statusFilter === "unread" && seen) return false;
       if (statusFilter === "read" && !seen) return false;
       if (statusFilter === "favorite" && !it.is_favorite) return false;
       return matchesItemSearch(it, query, folder?.name || "");
     });
+    return sortFolderItemsPinnedFirst(filtered);
   }, [items, query, folder?.name, statusFilter]);
 
   function openInviteModal() {
@@ -279,6 +282,52 @@ export default function FolderDetailScreen() {
     setGeneratedInviteUrl("");
     setInviteModalOpen(true);
     void loadInvites();
+  }
+
+  async function togglePin(item: MobileLinkItem) {
+    if (isVirtualInbox || !item.folder_id || !canEditFolderItems) {
+      Alert.alert("ไม่สามารถปักหมุดได้", "ปักหมุดได้เฉพาะโพสต์ในโฟลเดอร์ที่มีสิทธิ์แก้ไข");
+      return;
+    }
+    const startGen = getAuthGeneration();
+    const targetFolderId = id;
+    if (!item.id || pinInFlightRef.current.has(item.id)) return;
+    pinInFlightRef.current.add(item.id);
+    const prevPinned = Boolean(item.is_pinned);
+    const prevPinnedAt = item.pinned_at ?? null;
+    const nextPinned = !prevPinned;
+    const nextPinnedAt = nextPinned ? new Date().toISOString() : null;
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === item.id ? { ...it, is_pinned: nextPinned, pinned_at: nextPinnedAt } : it,
+      ),
+    );
+    try {
+      const res = await patchLinkItem(item.id, { is_pinned: nextPinned });
+      if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
+      if (!res.ok) {
+        setItems((prev) =>
+          prev.map((it) =>
+            it.id === item.id ? { ...it, is_pinned: prevPinned, pinned_at: prevPinnedAt } : it,
+          ),
+        );
+        Alert.alert("ปักหมุดไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+      } else if (res.data) {
+        setItems((prev) =>
+          prev.map((it) =>
+            it.id === item.id
+              ? {
+                  ...it,
+                  is_pinned: Boolean(res.data?.is_pinned ?? nextPinned),
+                  pinned_at: res.data?.pinned_at ?? nextPinnedAt,
+                }
+              : it,
+          ),
+        );
+      }
+    } finally {
+      pinInFlightRef.current.delete(item.id);
+    }
   }
 
   async function toggleFavorite(item: MobileLinkItem) {
@@ -709,9 +758,22 @@ export default function FolderDetailScreen() {
                 </View>
 
                 <View style={styles.figmaLinkMain}>
-                  <Text style={styles.figmaLinkPlatform} numberOfLines={1}>
-                    {platLabel}
-                  </Text>
+                  <View style={styles.figmaPlatformRow}>
+                    <Text style={styles.figmaLinkPlatform} numberOfLines={1}>
+                      {platLabel}
+                    </Text>
+                    {item.is_pinned ? (
+                      <View
+                        style={[
+                          styles.pinnedPill,
+                          { backgroundColor: theme.soft, borderColor: theme.softBorder },
+                        ]}
+                      >
+                        <Ionicons name="pin" size={10} color={theme.accentText} />
+                        <Text style={[styles.pinnedPillText, { color: theme.accentText }]}>ปักหมุด</Text>
+                      </View>
+                    ) : null}
+                  </View>
                   <Text style={styles.figmaLinkTitle} numberOfLines={2}>
                     {formatCardDisplayTitle(item) || item.url}
                   </Text>
@@ -721,6 +783,23 @@ export default function FolderDetailScreen() {
                 </View>
 
                 <View style={styles.cardActionsRow}>
+                  {canEditFolderItems && !isVirtualInbox && Boolean(item.folder_id) ? (
+                    <Pressable
+                      style={styles.cardActionIconBtn}
+                      hitSlop={8}
+                      accessibilityLabel={item.is_pinned ? "ถอนหมุด" : "ปักหมุด"}
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        void togglePin(item);
+                      }}
+                    >
+                      <Ionicons
+                        name={item.is_pinned ? "pin" : "pin-outline"}
+                        size={16}
+                        color={item.is_pinned ? theme.accent : ink.inkSecondary}
+                      />
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     style={styles.cardActionIconBtn}
                     hitSlop={8}
@@ -1304,6 +1383,25 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
       fontSize: 11,
       fontWeight: "500",
       color: ink.inkSubtle,
+    },
+    figmaPlatformRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      flexWrap: "wrap",
+    },
+    pinnedPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    pinnedPillText: {
+      fontSize: 10,
+      fontWeight: "700",
     },
     figmaLinkTitle: {
       fontSize: 14,

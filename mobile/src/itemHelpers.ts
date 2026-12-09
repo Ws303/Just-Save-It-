@@ -1026,7 +1026,7 @@ export function formatPostDetailTitleAndDesc(item: ThumbSourceLike | null | unde
   const shouldUseOpeningSentence =
     Boolean(dCore) &&
     !isSyntheticDesc &&
-    (isDup || tIsAuthorOrGeneric || tIsMultilineOrLong || (dCore.length >= 24 && dCore.length > tCore.length));
+    (isDup || tIsAuthorOrGeneric || tIsMultilineOrLong);
 
   if (shouldUseOpeningSentence) {
     const bestCaption = !isDup || dCore.length >= tCore.length ? dCore : tCore || dCore;
@@ -1466,3 +1466,109 @@ export function buildCustomReminderDate(
   }
   return dt;
 }
+
+const DUP_TRACKING_QUERY_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "dclid",
+  "msclkid",
+  "mc_cid",
+  "mc_eid",
+  "igshid",
+  "igsh",
+  "si",
+  "ref",
+  "ref_src",
+  "ref_url",
+  "yclid",
+  "_ga",
+  "_gl",
+  "spm",
+  "is_from_webapp",
+  "sender_device",
+]);
+
+export function normalizeUrlForDuplicateCheck(rawUrl: string): string {
+  const cleaned = String(rawUrl || "").trim().split("#")[0];
+  if (!cleaned) return "";
+  const match = cleaned.match(/^(https?):\/\/([^/?]+)(\/[^?]*)?(?:\?(.*))?$/i);
+  if (!match) return cleaned.toLowerCase();
+  const scheme = match[1].toLowerCase();
+  let authority = match[2].toLowerCase();
+  if (scheme === "http" && authority.endsWith(":80")) authority = authority.slice(0, -3);
+  else if (scheme === "https" && authority.endsWith(":443")) authority = authority.slice(0, -4);
+  const path = (match[3] || "").replace(/\/+$/, "");
+  const query = match[4] || "";
+  if (!query) return `${scheme}://${authority}${path}`;
+  const kept: string[] = [];
+  for (const kv of query.split("&")) {
+    if (!kv) continue;
+    const rawKey = kv.split("=", 1)[0];
+    let keyLower = rawKey;
+    try {
+      keyLower = decodeURIComponent(rawKey).trim().toLowerCase();
+    } catch {
+      keyLower = rawKey.trim().toLowerCase();
+    }
+    if (!keyLower || keyLower.startsWith("utm_") || DUP_TRACKING_QUERY_PARAMS.has(keyLower)) continue;
+    kept.push(kv);
+  }
+  if (!kept.length) return `${scheme}://${authority}${path}`;
+  kept.sort((a, b) => {
+    const ka = a.split("=", 1)[0].toLowerCase();
+    const kb = b.split("=", 1)[0].toLowerCase();
+    return ka < kb ? -1 : ka > kb ? 1 : a < b ? -1 : a > b ? 1 : 0;
+  });
+  return `${scheme}://${authority}${path}?${kept.join("&")}`;
+}
+
+export function findDuplicateLinkItem(
+  rawUrl: string,
+  items: ReadonlyArray<{ id: string; url: string; canonical_url?: string | null; title?: string; folder_id?: string | null }>,
+): (typeof items)[number] | null {
+  const target = normalizeUrlForDuplicateCheck(rawUrl);
+  if (!target || !/^https?:\/\//i.test(target)) return null;
+  for (const item of items || []) {
+    if (!item) continue;
+    const itemNorm = normalizeUrlForDuplicateCheck(item.url || "");
+    const canonNorm = item.canonical_url ? normalizeUrlForDuplicateCheck(item.canonical_url) : "";
+    if (itemNorm === target || (canonNorm && canonNorm === target)) {
+      return item;
+    }
+  }
+  return null;
+}
+
+export function canPinMobileItem(
+  item: { folder_id?: string | null } | null | undefined,
+  folders: ReadonlyArray<{ id: string; role?: string | null }> = [],
+): boolean {
+  const folderId = item?.folder_id ?? null;
+  if (!folderId) return false;
+  const matched = (folders || []).find((f) => f && f.id === folderId);
+  if (matched?.role && String(matched.role).trim().toLowerCase() === "viewer") {
+    return false;
+  }
+  return true;
+}
+
+export function sortFolderItemsPinnedFirst<
+  T extends { is_pinned?: boolean | null; pinned_at?: string | null },
+>(items: ReadonlyArray<T>): T[] {
+  if (!Array.isArray(items) || items.length <= 1) return [...(items || [])];
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const aPinned = Boolean(a.item?.is_pinned);
+      const bPinned = Boolean(b.item?.is_pinned);
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      if (aPinned && bPinned) {
+        const aTs = Date.parse(String(a.item?.pinned_at || "")) || 0;
+        const bTs = Date.parse(String(b.item?.pinned_at || "")) || 0;
+        if (aTs !== bTs) return bTs - aTs;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.item);
+}
+

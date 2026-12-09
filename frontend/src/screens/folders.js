@@ -6,7 +6,7 @@
  */
 import { icons, escHtml, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
 import { COVER_CHOICES } from "../data/seed.js";
-import { filterLinks, getFolderById, getFolderCount, buildFolderInviteUrl } from "../state/store.js";
+import { filterLinks, getFolderById, getFolderCount, buildFolderInviteUrl, sortFolderLinksPinnedFirst } from "../state/store.js";
 import { renderBottomNav, renderFilterChips, renderLinkCard } from "./common.js";
 
 function renderMobileFolderCover(folder, links = [], isWatchLater = false) {
@@ -147,7 +147,9 @@ export function renderFolderDetailLinksInner(state, folderOverride = null) {
   const folder = resolveFolderDetailTarget(state, folderOverride);
   if (!folder) return "";
   const folderLinks = getLinksForFolderDetail(state, folder);
-  const filtered = filterLinks(folderLinks, state.ui.folderDetailSearch, state.ui.folderDetailFilter);
+  const filtered = sortFolderLinksPinnedFirst(
+    filterLinks(folderLinks, state.ui.folderDetailSearch, state.ui.folderDetailFilter)
+  );
   return filtered.length === 0
     ? `<div class="ai-summary-card" style="text-align:center;color:var(--ink-secondary);">
          ยังไม่มีลิงก์ที่ตรงกับตัวกรองในโฟลเดอร์นี้

@@ -154,6 +154,7 @@ class ItemCreateRequest(BaseModel):
         Literal["none", "youtube", "tiktok", "instagram", "facebook", "x", "reddit", "vimeo", "spotify"]
     ] = None
     is_favorite: Optional[bool] = None
+    is_pinned: Optional[bool] = None
     reminder: Optional[ReminderConfig] = None
 
     @field_validator("url")
@@ -206,6 +207,14 @@ class ItemUpdateRequest(BaseModel):
         Literal["none", "youtube", "tiktok", "instagram", "facebook", "x", "reddit", "vimeo", "spotify"]
     ] = None
     is_favorite: Optional[bool] = None
+    is_pinned: Optional[bool] = None
+
+    @field_validator("title")
+    @classmethod
+    def check_title_non_empty(cls, value: Optional[str]) -> str:
+        if value is None or not str(value).strip():
+            raise ValueError("title cannot be empty.")
+        return str(value)
 
     @field_validator("image_url", "thumbnail_url", "embed_url")
     @classmethod

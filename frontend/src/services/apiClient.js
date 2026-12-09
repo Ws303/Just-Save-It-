@@ -390,6 +390,8 @@ export function mapBackendItemToUi(item, reminderMap = {}) {
     workflowStatus: normalizeWorkflowStatus(item.status),
     contentType: inferContentType({ ...item, platform: item.platform || inferredPlat, media_items: mediaItems }),
     favorite: Boolean(item.is_favorite ?? item.favorite),
+    isPinned: Boolean(item.is_pinned ?? item.isPinned),
+    pinnedAt: item.pinned_at ?? item.pinnedAt ?? null,
     tags,
     note: item.note ?? item.user_note ?? "",
     aiSummary: item.ai_summary || item.aiSummary || "",
@@ -993,6 +995,7 @@ export const apiClient = {
 
     const newItem = res.ok && res.data?.id ? { ...localFallback, ...mapBackendItemToUi(res.data) } : localFallback;
     const wasDeduplicated = Boolean(res.data?.deduplicated);
+    newItem.deduplicated = wasDeduplicated;
     const existingIdx = store.state.data.links.findIndex((item) => item !== optimisticItem && item.id === newItem.id);
     const optIdx = optimisticItem ? store.state.data.links.indexOf(optimisticItem) : -1;
 
@@ -1066,12 +1069,51 @@ export const apiClient = {
     const startKey = getAuthContextKey();
     const item = getLinkById(itemId);
     if (!item) return null;
-    const prevSnapshot = { ...item, tags: Array.isArray(item.tags) ? [...item.tags] : [] };
+    const rollbackFields = {};
+    const snapshotField = (key) => {
+      if (!(key in rollbackFields)) {
+        rollbackFields[key] = Array.isArray(item[key]) ? [...item[key]] : item[key];
+      }
+    };
+    for (const key of Object.keys(updates || {})) {
+      snapshotField(key);
+    }
+    if ("status" in updates) {
+      snapshotField("status");
+      snapshotField("workflowStatus");
+    }
+    if ("isPinned" in updates || "is_pinned" in updates) {
+      snapshotField("isPinned");
+      snapshotField("pinnedAt");
+    }
+    if ("folderId" in updates || "folder_id" in updates) {
+      snapshotField("folderId");
+      if (!("isPinned" in updates || "is_pinned" in updates)) {
+        snapshotField("isPinned");
+        snapshotField("pinnedAt");
+      }
+    }
+    if ("favorite" in updates || "is_favorite" in updates) snapshotField("favorite");
+    if ("note" in updates || "user_note" in updates) snapshotField("note");
+    if ("tags" in updates || "tag_names" in updates) snapshotField("tags");
+
     Object.assign(item, updates);
     if ("status" in updates) {
       const nextWorkflow = normalizeWorkflowStatus(updates.status);
       item.status = mapBackendStatusToUi(nextWorkflow);
       item.workflowStatus = nextWorkflow;
+    }
+    if ("isPinned" in updates || "is_pinned" in updates) {
+      const nextPin = Boolean(updates.is_pinned ?? updates.isPinned);
+      item.isPinned = nextPin;
+      item.pinnedAt = nextPin ? new Date().toISOString() : null;
+    }
+    if (("folderId" in updates || "folder_id" in updates) && !("isPinned" in updates || "is_pinned" in updates)) {
+      const nextFid = updates.folder_id !== undefined ? updates.folder_id : updates.folderId;
+      if (nextFid !== rollbackFields.folderId) {
+        item.isPinned = false;
+        item.pinnedAt = null;
+      }
     }
     store.emit();
 
@@ -1092,6 +1134,9 @@ export const apiClient = {
     if ("favorite" in updates || "is_favorite" in updates) {
       body.is_favorite = Boolean(updates.is_favorite ?? updates.favorite);
     }
+    if ("isPinned" in updates || "is_pinned" in updates) {
+      body.is_pinned = Boolean(updates.is_pinned ?? updates.isPinned);
+    }
     if ("tags" in updates || "tag_names" in updates) {
       const cleanTags = (updates.tag_names ?? updates.tags ?? [])
         .map((t) => String(t).replace(/^#/, "").trim())
@@ -1111,10 +1156,15 @@ export const apiClient = {
       return null;
     }
     if (store.state.api.mode === "live" && !res.ok) {
-      Object.assign(item, prevSnapshot);
+      Object.assign(item, rollbackFields);
       store.showToast(res.error || "อัปเดตรายการไม่สำเร็จ");
       store.emit();
       return null;
+    }
+    if (res.ok && res.data && typeof res.data === "object") {
+      if ("is_pinned" in res.data) item.isPinned = Boolean(res.data.is_pinned);
+      if ("pinned_at" in res.data) item.pinnedAt = res.data.pinned_at ?? null;
+      if ("title" in res.data && res.data.title) item.title = res.data.title;
     }
     store.rebuildNotificationsFromWorkspace();
     saveWorkspaceCache();
@@ -1876,6 +1926,8 @@ export const apiClient = {
               status: mapped.status,
               workflowStatus: mapped.workflowStatus,
               favorite: mapped.favorite,
+              isPinned: mapped.isPinned,
+              pinnedAt: mapped.pinnedAt,
               note: mapped.note,
               aiSummary: mapped.aiSummary,
               aiCached: mapped.aiCached,

@@ -176,6 +176,8 @@ create table if not exists public.items (
                         check (ai_summary_language is null or ai_summary_language in ('th','en','auto')),
   ai_tags             text[],
   is_favorite         boolean not null default false,
+  is_pinned           boolean not null default false,
+  pinned_at           timestamptz,
   status              public.item_status not null default 'inbox',
   enrich_status       public.enrich_status not null default 'pending',
   enrich_attempts     int not null default 0 check (enrich_attempts >= 0),
@@ -302,6 +304,10 @@ create index if not exists items_owner_status_idx
 
 create index if not exists items_folder_idx
   on public.items (folder_id, saved_at desc, id desc);
+
+create index if not exists idx_items_folder_pinned
+  on public.items (folder_id, is_pinned desc, pinned_at desc, saved_at desc)
+  where is_pinned = true;
 
 create index if not exists items_owner_platform_idx
   on public.items (owner_id, platform, content_type, saved_at desc);
@@ -1208,9 +1214,30 @@ as $$
      and (
        p_cursor_saved_at is null
        or p_cursor_id is null
-       or (i.saved_at, i.id) < (p_cursor_saved_at, p_cursor_id)
+       or (
+         p_folder_id is null
+         and (i.saved_at, i.id) < (p_cursor_saved_at, p_cursor_id)
+       )
+       or (
+         p_folder_id is not null
+         and (
+           i.is_pinned,
+           coalesce(i.pinned_at, '-infinity'::timestamptz),
+           i.saved_at,
+           i.id
+         ) < (
+           coalesce((select c.is_pinned from public.items c where c.id = p_cursor_id), false),
+           coalesce((select c.pinned_at from public.items c where c.id = p_cursor_id), '-infinity'::timestamptz),
+           coalesce((select c.saved_at from public.items c where c.id = p_cursor_id), p_cursor_saved_at),
+           p_cursor_id
+         )
+       )
      )
-   order by i.saved_at desc, i.id desc
+   order by
+     (case when p_folder_id is not null and i.is_pinned then 0 else 1 end) asc,
+     (case when p_folder_id is not null then i.pinned_at end) desc nulls last,
+     i.saved_at desc,
+     i.id desc
    limit greatest(1, least(coalesce(p_limit, 20), 100))
    offset case
      when p_cursor_saved_at is not null and p_cursor_id is not null then 0

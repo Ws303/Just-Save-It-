@@ -36,6 +36,7 @@ final class ShareSheetViewModel: ObservableObject {
 
     @Published var isSaving: Bool = false
     @Published var didSaveSuccess: Bool = false
+    @Published var didSaveDeduplicated: Bool = false
     @Published var errorMessage: String? = nil
 
     // Login state (shared with main Sherlink app via shared Keychain)
@@ -268,7 +269,8 @@ final class ShareSheetViewModel: ObservableObject {
             reminder: nil
         )
         do {
-            _ = try await ShareApiClient.shared.saveItem(payload)
+            let resp = try await ShareApiClient.shared.saveItem(payload)
+            self.didSaveDeduplicated = (resp.deduplicated == true)
             self.loginStep = .loginSuccess
         } catch {
             self.loginErrorTitle = "บันทึกลิงก์ไม่สำเร็จ"
@@ -382,7 +384,8 @@ final class ShareSheetViewModel: ObservableObject {
         )
 
         do {
-            _ = try await ShareApiClient.shared.saveItem(payload)
+            let resp = try await ShareApiClient.shared.saveItem(payload)
+            didSaveDeduplicated = (resp.deduplicated == true)
             didSaveSuccess = true
             isSaving = false
             try? await Task.sleep(nanoseconds: 650_000_000)
@@ -1160,11 +1163,11 @@ struct ShareSheetView: View {
             }
             .padding(.top, 6)
 
-            Text("บันทึกลิงก์สำเร็จ")
+            Text(vm.didSaveDeduplicated ? "ลิงก์นี้บันทึกไว้แล้ว" : "บันทึกลิงก์สำเร็จ")
                 .font(.system(size: 20, weight: .bold))
                 .foregroundColor(SherlinkTheme.inkStrong)
 
-            Text("คุณสามารถเปิดดูลิงก์ได้จากบัญชี Sherlink")
+            Text(vm.didSaveDeduplicated ? "อัปเดตรายการเดิมในคลัง Sherlink แล้ว" : "คุณสามารถเปิดดูลิงก์ได้จากบัญชี Sherlink")
                 .font(.system(size: 13.5))
                 .foregroundColor(SherlinkTheme.inkSecondary)
 
@@ -1209,10 +1212,14 @@ struct ShareSheetView: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 46))
                 .foregroundColor(SherlinkTheme.accent)
-            Text("บันทึกเข้า Sherlink แล้ว!")
+            Text(vm.didSaveDeduplicated ? "ลิงก์นี้บันทึกไว้แล้ว" : "บันทึกเข้า Sherlink แล้ว!")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundColor(SherlinkTheme.inkStrong)
-            if !vm.displayDomain.isEmpty {
+            if vm.didSaveDeduplicated {
+                Text("อัปเดตรายการเดิมในคลัง Sherlink แล้ว")
+                    .font(.system(size: 13))
+                    .foregroundColor(SherlinkTheme.inkSecondary)
+            } else if !vm.displayDomain.isEmpty {
                 Text(vm.displayDomain)
                     .font(.system(size: 13))
                     .foregroundColor(SherlinkTheme.inkSubtle)

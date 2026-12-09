@@ -3,7 +3,14 @@
  * + E1 Browser Extension Quick Save Popup (51:248).
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { filterLinks, formatPlatformDisplayName, getFolderById, getFolderCount, getLinkById } from "../state/store.js";
+import {
+  filterLinks,
+  formatPlatformDisplayName,
+  getFolderById,
+  getFolderCount,
+  getLinkById,
+  sortFolderLinksPinnedFirst,
+} from "../state/store.js";
 import { renderWebAuthView } from "./auth.js";
 import { renderNotificationsFullScreen } from "./home.js";
 import { renderLinkCard } from "./common.js";
@@ -17,6 +24,7 @@ import {
 } from "./folders.js";
 import { renderProfileBody, renderDisplayBody, renderSecurityBody, renderHelpBody } from "./profile.js";
 import {
+  canPinItemInFolder,
   formatPostDetailTitleAndDesc,
   renderLinkDetailModals,
   renderOriginalDescriptionBlock,
@@ -189,18 +197,30 @@ function renderDesktopLinkDetail(state) {
             const { displayTitle } = formatPostDetailTitleAndDesc(item);
             return `
           <div class="figma-detail-post-info">
-            <a
-              class="figma-detail-post-title-link"
-              style="font-size:20px;text-decoration:underline;text-underline-offset:4px;"
-              href="${escHtml(safeHrefUrl(item.url))}"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>${escHtml(displayTitle)}</span>
-              <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
-            </a>
+            <div class="figma-detail-title-row">
+              <a
+                class="figma-detail-post-title-link"
+                style="font-size:20px;text-decoration:underline;text-underline-offset:4px;"
+                href="${escHtml(safeHrefUrl(item.url))}"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>${escHtml(displayTitle)}</span>
+                <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
+              </a>
+              <button
+                type="button"
+                class="figma-detail-title-edit-btn"
+                data-action="open-edit-title"
+                data-id="${escHtml(item.id)}"
+                title="แก้ไขชื่อ"
+                aria-label="แก้ไขชื่อ"
+              >
+                ${icons.pencil(15)}
+              </button>
+            </div>
             <p class="figma-detail-post-meta">
-              ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(folderLabel)} · ${escHtml(item.savedAgo || "เมื่อสักครู่")}
+              ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(folderLabel)} · ${escHtml(item.savedAgo || "เมื่อสักครู่")}${item.isPinned ? " · ปักหมุดแล้ว" : ""}
             </p>
           </div>`;
           })()}
@@ -222,6 +242,13 @@ function renderDesktopLinkDetail(state) {
               <span>${escHtml(item.reminder || "ยังไม่ได้ตั้งเตือน")}</span>
             </button>
             <div style="display:flex;align-items:center;gap:6px;">
+              ${
+                canPinItemInFolder(item, state.data.folders)
+                  ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${item.isPinned ? "ถอนหมุด" : "ปักหมุด"}">
+                       ${icons.pin(16)}
+                     </button>`
+                  : ""
+              }
               <button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
                 ${icons.cherry(18)}
               </button>
@@ -397,7 +424,9 @@ export function renderPcFolderDetailLinksInner(state, folderOverride = null) {
   const activeFolder = resolveFolderDetailTarget(state, folderOverride);
   if (!activeFolder) return "";
   const folderLinks = getLinksForFolderDetail(state, activeFolder);
-  const filteredFolderLinks = filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter);
+  const filteredFolderLinks = sortFolderLinksPinnedFirst(
+    filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter)
+  );
   return filteredFolderLinks.length === 0
     ? `<div class="figma-empty-state">
          <div class="figma-empty-icon">${icons.bookmarkSolid(22)}</div>

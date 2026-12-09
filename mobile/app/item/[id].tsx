@@ -43,6 +43,7 @@ import { useAppColors } from "../../src/useAppColors";
 import {
   buildCustomReminderDate,
   buildMobileMonthCalendar,
+  canPinMobileItem,
   deriveVideoEmbedInfo,
   formatMobilePlatformLabel,
   formatPostDetailTitleAndDesc,
@@ -57,6 +58,7 @@ import {
   resolveMobileThumbUrl,
   resolveOriginalDescription,
   shiftYearMonth,
+  sortFolderItemsPinnedFirst,
   type InlinePlayerSource,
 } from "../../src/itemHelpers";
 import {
@@ -157,6 +159,8 @@ export default function ItemDetailScreen() {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
+  const [titleModalOpen, setTitleModalOpen] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
   const [tagModalOpen, setTagModalOpen] = useState(false);
   const [tagDraft, setTagDraft] = useState("");
   const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
@@ -183,6 +187,7 @@ export default function ItemDetailScreen() {
   const actionSeqRef = useRef(0);
   const activeIdRef = useRef<string | undefined>(id);
   const mountedRef = useRef(true);
+  const pinInFlightRef = useRef<Set<string>>(new Set());
   const scrollRef = useRef<ScrollView>(null);
   const isDraggingScrollRef = useRef(false);
   const pullEdgeStateRef = useRef<PullEdgeState>("none");
@@ -389,6 +394,8 @@ export default function ItemDetailScreen() {
     setReminderLabelOverride(null);
     setAiConfirmOpen(false);
     setNoteModalOpen(false);
+    setTitleModalOpen(false);
+    setTitleDraft("");
     setTagModalOpen(false);
     setReminderModalOpen(false);
     setLightboxOpen(false);
@@ -697,6 +704,82 @@ export default function ItemDetailScreen() {
       }
       return cur;
     });
+  }
+
+  async function handleTogglePin() {
+    const activeFolders = (getMemoryCachedWorkspace() || diskWs)?.folders || [];
+    if (!item || !canPinMobileItem(item, activeFolders)) return;
+    const targetId = item.id;
+    if (pinInFlightRef.current.has(targetId)) return;
+    pinInFlightRef.current.add(targetId);
+    const prevPinned = Boolean(item.is_pinned);
+    const prevPinnedAt = item.pinned_at ?? null;
+    const nextPinned = !prevPinned;
+    const nextPinnedAt = nextPinned ? new Date().toISOString() : null;
+    const startGen = getAuthGeneration();
+    setItem((cur) =>
+      cur && cur.id === targetId ? { ...cur, is_pinned: nextPinned, pinned_at: nextPinnedAt } : cur,
+    );
+    try {
+      const res = await patchLinkItem(targetId, { is_pinned: nextPinned });
+      if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
+      if (!res.ok) {
+        setItem((cur) =>
+          cur && cur.id === targetId ? { ...cur, is_pinned: prevPinned, pinned_at: prevPinnedAt } : cur,
+        );
+        Alert.alert("ปักหมุดไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        return;
+      }
+      setItem((cur) => {
+        if (cur && cur.id === targetId) {
+          const synced = res.data
+            ? {
+                ...cur,
+                is_pinned: Boolean(res.data.is_pinned ?? nextPinned),
+                pinned_at: res.data.pinned_at ?? nextPinnedAt,
+              }
+            : cur;
+          void upsertCachedLinkItem(synced).catch(() => {});
+          return synced;
+        }
+        return cur;
+      });
+    } finally {
+      pinInFlightRef.current.delete(targetId);
+    }
+  }
+
+  async function handleSaveTitle() {
+    if (!item) return;
+    const trimmed = titleDraft.trim();
+    if (!trimmed) {
+      Alert.alert("กรุณากรอกชื่อลิงก์");
+      return;
+    }
+    const targetId = item.id;
+    const prevTitle = item.title;
+    const startGen = getAuthGeneration();
+    await runGuardedBusyAction(
+      actionSeqRef,
+      (isBusy) => setBusy(isBusy ? "title" : ""),
+      async (isStale) => {
+        setItem((cur) => (cur && cur.id === targetId ? { ...cur, title: trimmed } : cur));
+        const res = await patchLinkItem(targetId, { title: trimmed });
+        if (isStale() || getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
+        if (res.ok) {
+          setTitleModalOpen(false);
+          setItem((cur) => {
+            if (!cur || cur.id !== targetId) return cur;
+            const nextItem: MobileLinkItem = { ...cur, title: res.data?.title || trimmed };
+            void upsertCachedLinkItem(nextItem).catch(() => {});
+            return nextItem;
+          });
+        } else {
+          setItem((cur) => (cur && cur.id === targetId ? { ...cur, title: prevTitle } : cur));
+          Alert.alert("อัปเดตชื่อลิงก์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        }
+      },
+    );
   }
 
   async function handleToggleFavorite() {
@@ -1029,7 +1112,7 @@ export default function ItemDetailScreen() {
   const scopedItems = folderId
     ? folderId === "virtual-inbox"
       ? allCachedItems.filter((it) => !it.folder_id)
-      : allCachedItems.filter((it) => it.folder_id === folderId)
+      : sortFolderItemsPinnedFirst(allCachedItems.filter((it) => it.folder_id === folderId))
     : allCachedItems;
   const navIds = scopedItems.map((it) => it.id).filter(Boolean);
   const navIdx = id ? navIds.indexOf(id) : -1;
@@ -1289,6 +1372,20 @@ export default function ItemDetailScreen() {
           </Text>
         </View>
         <View style={styles.topRightActions}>
+          {canPinMobileItem(item, allFolders) ? (
+            <Pressable
+              style={styles.topbarIconBtn}
+              hitSlop={6}
+              accessibilityLabel={item.is_pinned ? "ถอนหมุด" : "ปักหมุด"}
+              onPress={() => void handleTogglePin()}
+            >
+              <Ionicons
+                name={item.is_pinned ? "pin" : "pin-outline"}
+                size={19}
+                color={item.is_pinned ? theme.accent : ink.inkSecondary}
+              />
+            </Pressable>
+          ) : null}
           <Pressable style={styles.topbarIconBtn} hitSlop={6} onPress={() => void handleToggleFavorite()}>
             <Image
               source={item.is_favorite ? CHERRY_SELECTED_IMG : CHERRY_UNSELECTED_IMG}
@@ -1590,14 +1687,27 @@ export default function ItemDetailScreen() {
 
         {/* Underlined Title + Meta */}
         <View style={styles.postInfoBlock}>
-          <Pressable style={styles.postTitleRow} onPress={() => openExternalUrlSafe(item.url)}>
-            <Text style={styles.postTitleLink}>
-              {displayTitle || item.title || item.url}
-            </Text>
-            <Ionicons name="open-outline" size={19} color={ink.inkStrong} style={{ marginTop: 3 }} />
-          </Pressable>
+          <View style={styles.postTitleWrap}>
+            <Pressable style={styles.postTitleRow} onPress={() => openExternalUrlSafe(item.url)}>
+              <Text style={styles.postTitleLink}>
+                {displayTitle || item.title || item.url}
+              </Text>
+              <Ionicons name="open-outline" size={19} color={ink.inkStrong} style={{ marginTop: 3 }} />
+            </Pressable>
+            <Pressable
+              style={styles.titleEditIconBtn}
+              hitSlop={8}
+              accessibilityLabel="แก้ไขชื่อลิงก์"
+              onPress={() => {
+                setTitleDraft(displayTitle || item.title || "");
+                setTitleModalOpen(true);
+              }}
+            >
+              <Ionicons name="pencil-outline" size={16} color={ink.inkSecondary} />
+            </Pressable>
+          </View>
           <Text style={styles.postMeta}>
-            {platBadge} · {matchedFolderName || "ทั่วไป"}
+            {platBadge} · {matchedFolderName || "ทั่วไป"}{item.is_pinned ? " · ปักหมุดแล้ว" : ""}
           </Text>
         </View>
 
@@ -1760,6 +1870,46 @@ export default function ItemDetailScreen() {
         </Pressable>
       </View>
       </Animated.View>
+
+      {/* Edit Title Dialog (FEAT-01) */}
+      <Modal
+        visible={titleModalOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setTitleModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.dialogBackdrop}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View style={styles.dialogCard}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <Text style={styles.dialogTitle}>แก้ไขชื่อลิงก์</Text>
+              <TextInput
+                style={[styles.dialogInput, { marginTop: 12 }]}
+                placeholder="กรอกชื่อลิงก์..."
+                placeholderTextColor={ink.inkSecondary}
+                value={titleDraft}
+                onChangeText={setTitleDraft}
+              />
+              <View style={[styles.dialogActions, { marginTop: 12 }]}>
+                <Pressable style={styles.dialogOutlineBtn} onPress={() => setTitleModalOpen(false)}>
+                  <Text style={styles.dialogOutlineBtnText}>ยกเลิก</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.dialogRedBtn, { backgroundColor: theme.accent }]}
+                  disabled={busy === "title"}
+                  onPress={() => void handleSaveTitle()}
+                >
+                  <Text style={styles.dialogRedBtnText}>
+                    {busy === "title" ? "กำลังบันทึก..." : "บันทึก"}
+                  </Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Edit Note Dialog */}
       <Modal
@@ -2506,11 +2656,28 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
     postInfoBlock: {
       gap: 4,
     },
+    postTitleWrap: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 6,
+    },
     postTitleRow: {
+      flex: 1,
       flexDirection: "row",
       alignItems: "flex-start",
       justifyContent: "space-between",
       gap: 8,
+    },
+    titleEditIconBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: 1,
     },
     postTitleLink: {
       flex: 1,

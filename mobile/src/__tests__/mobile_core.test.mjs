@@ -3365,3 +3365,102 @@ test("31) VideoPreviewMode storage defaults to inline, persists & notifies subsc
     "Lemon8",
   );
 });
+
+test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post warnings, iOS Share Extension deduplicated, and folder pinning", async () => {
+  const {
+    canPinMobileItem,
+    formatCardDisplayTitle,
+    formatPostDetailTitleAndDesc,
+    normalizeUrlForDuplicateCheck,
+    findDuplicateLinkItem,
+    sortFolderItemsPinnedFirst,
+  } = await import("../itemHelpers.ts");
+
+  // HIGH #1: Short user-edited title on long IG/FB/TikTok caption post is NOT overwritten
+  const editedMobItem = {
+    id: "m-edited",
+    url: "https://www.instagram.com/reel/CafeAri99/",
+    platform: "instagram",
+    title: "ร้านชาเขียวอารีย์",
+    description:
+      "พาไปนั่งชิลล์คาเฟ่เปิดใหม่ย่านอารีย์ แสงธรรมชาติสวยมาก มีทั้งเมนู Dirty Coffee สูตรเฉพาะของร้านและเค้กโฮมเมด เปิดทุกวัน 08:30-18:00 น.",
+  };
+  assert.equal(formatCardDisplayTitle(editedMobItem), "ร้านชาเขียวอารีย์");
+  assert.equal(formatPostDetailTitleAndDesc(editedMobItem).displayTitle, "ร้านชาเขียวอารีย์");
+
+  // MEDIUM #3: canPinMobileItem guards uncategorized & viewer roles
+  assert.equal(canPinMobileItem({ folder_id: null }, []), false);
+  assert.equal(canPinMobileItem({ folder_id: "f-v" }, [{ id: "f-v", role: "viewer" }]), false);
+  assert.equal(canPinMobileItem({ folder_id: "f-e" }, [{ id: "f-e", role: "editor" }]), true);
+
+  // FEAT-04: URL normalization & duplicate matching
+  assert.equal(
+    normalizeUrlForDuplicateCheck("https://www.instagram.com/p/Cafe123/?utm_source=ig_web&fbclid=xyz#top"),
+    "https://www.instagram.com/p/Cafe123",
+  );
+  const sampleItems = [
+    {
+      id: "m-1",
+      url: "https://www.instagram.com/p/Cafe123/",
+      canonical_url: "https://www.instagram.com/p/Cafe123",
+      title: "คาเฟ่เดิม",
+      folder_id: "fld-1",
+      is_pinned: false,
+      pinned_at: null,
+    },
+    {
+      id: "m-2",
+      url: "https://www.tiktok.com/@demo/video/888",
+      title: "คลิปปักหมุดเก่ากว่า",
+      folder_id: "fld-1",
+      is_pinned: true,
+      pinned_at: "2026-12-09T09:00:00.000Z",
+    },
+    {
+      id: "m-3",
+      url: "https://www.tiktok.com/@demo/video/999",
+      title: "คลิปปักหมุดใหม่กว่า",
+      folder_id: "fld-1",
+      is_pinned: true,
+      pinned_at: "2026-12-09T11:00:00.000Z",
+    },
+  ];
+  const dup = findDuplicateLinkItem("https://www.instagram.com/p/Cafe123/?igsh=abc", sampleItems);
+  assert.equal(dup?.id, "m-1");
+  assert.equal(findDuplicateLinkItem("https://example.com/new-post", sampleItems), null);
+
+  // FEAT-03: Pinned sorting puts newest pinned first, then unpinned in original order
+  const sorted = sortFolderItemsPinnedFirst(sampleItems);
+  assert.deepEqual(sorted.map((x) => x.id), ["m-3", "m-2", "m-1"]);
+
+  // Screen & iOS Share Extension contract checks
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /handleSaveTitle/);
+  assert.match(detailSrc, /titleModalOpen/);
+  assert.match(detailSrc, /patchLinkItem\(targetId, \{ title: trimmed \}\)/);
+  assert.match(detailSrc, /handleTogglePin/);
+  assert.match(detailSrc, /pinInFlightRef/);
+  assert.match(detailSrc, /canPinMobileItem/);
+  assert.match(detailSrc, /patchLinkItem\(targetId, \{ is_pinned: nextPinned \}\)/);
+
+  const folderSrc = readFileSync(resolve(testDir, "../../app/folder/[id].tsx"), "utf8");
+  assert.match(folderSrc, /sortFolderItemsPinnedFirst/);
+  assert.match(folderSrc, /togglePin/);
+  assert.match(folderSrc, /pinnedPill/);
+  assert.match(folderSrc, /ย้ายไปโฟลเดอร์อื่น/);
+  assert.match(folderSrc, /ลบโพสต์/);
+
+  const homeSrc = readFileSync(resolve(testDir, "../../app/(tabs)/index.tsx"), "utf8");
+  assert.match(homeSrc, /findDuplicateLinkItem/);
+  assert.match(homeSrc, /ลิงก์นี้เคยบันทึกไว้แล้ว/);
+  assert.match(homeSrc, /wasDeduplicated/);
+  assert.match(homeSrc, /ลิงก์นี้บันทึกไว้แล้ว/);
+
+  const iosModelsSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareModels.swift"), "utf8");
+  const iosViewSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareSheetView.swift"), "utf8");
+  assert.match(iosModelsSrc, /let deduplicated: Bool\?/);
+  assert.match(iosViewSrc, /didSaveDeduplicated/);
+  assert.match(iosViewSrc, /ลิงก์นี้บันทึกไว้แล้ว/);
+});
+

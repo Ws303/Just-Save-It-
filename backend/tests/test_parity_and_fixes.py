@@ -1662,3 +1662,116 @@ async def test_sherlink_discord_invites_folder_cover_upload_and_ai_preserves_des
     row_after = isolated_db.table("items").select("*").eq("id", item["id"]).execute().data[0]
     assert row_after["ai_summary"] == "• สรุปสั้นๆ จาก AI"
     assert row_after["description"] == orig_desc
+
+
+def test_wave3_feat01_edit_title_and_feat03_folder_pinning(isolated_db):
+    """FEAT-01 updates title cleanly; FEAT-03 pins/unpins items, sorts pinned first in folder, and enforces editor role."""
+    from Database.repository import create_folder_for_user, create_or_bump_item
+    from Database.schemas import FolderCreateRequest, ItemCreateRequest
+    from main import app
+
+    owner_id = "usr-pin-owner"
+    editor_id = "usr-pin-editor"
+    viewer_id = "usr-pin-viewer"
+    for uid, name in (
+        (owner_id, "Owner"),
+        (editor_id, "Editor"),
+        (viewer_id, "Viewer"),
+    ):
+        isolated_db.tables["profiles"].append(
+            {"id": uid, "email": f"{uid}@example.com", "display_name": name, "tier": "free"}
+        )
+
+    folder = create_folder_for_user(isolated_db, owner_id, FolderCreateRequest(name="ปักหมุดคาเฟ่"))
+    fid = folder["id"]
+    isolated_db.tables["folder_members"].extend(
+        [
+            {"folder_id": fid, "user_id": editor_id, "role": "editor"},
+            {"folder_id": fid, "user_id": viewer_id, "role": "viewer"},
+        ]
+    )
+
+    first = create_or_bump_item(
+        isolated_db,
+        owner_id,
+        ItemCreateRequest(url="https://example.com/cafe-1", title="Cafe 1", folder_id=fid),
+    )
+    second = create_or_bump_item(
+        isolated_db,
+        owner_id,
+        ItemCreateRequest(url="https://example.com/cafe-2", title="Cafe 2", folder_id=fid),
+    )
+    isolated_db.table("items").update({"saved_at": "2026-12-09T10:00:00+00:00"}).eq("id", first["id"]).execute()
+    isolated_db.table("items").update({"saved_at": "2026-12-09T11:00:00+00:00"}).eq("id", second["id"]).execute()
+
+    client = TestClient(app)
+    owner_hdr = {"X-User-Id": owner_id}
+    editor_hdr = {"X-User-Id": editor_id}
+    viewer_hdr = {"X-User-Id": viewer_id}
+
+    # FEAT-01: Edit title via PATCH /api/items/{id} + reject blank/null title (422)
+    title_res = client.patch(f"/api/items/{first['id']}", json={"title": "ร้านกาแฟลับอารีย์"}, headers=owner_hdr)
+    assert title_res.status_code == 200
+    assert title_res.json()["title"] == "ร้านกาแฟลับอารีย์"
+    blank_title = client.patch(f"/api/items/{first['id']}", json={"title": "   "}, headers=owner_hdr)
+    assert blank_title.status_code == 422
+    null_title = client.patch(f"/api/items/{first['id']}", json={"title": None}, headers=owner_hdr)
+    assert null_title.status_code == 422
+
+    # FEAT-03: Viewer cannot pin item in shared folder
+    viewer_pin = client.patch(f"/api/items/{first['id']}", json={"is_pinned": True}, headers=viewer_hdr)
+    assert viewer_pin.status_code == 403
+
+    # FEAT-03: Editor can pin older item so it moves to the top of folder listing
+    pin_res = client.patch(f"/api/items/{first['id']}", json={"is_pinned": True}, headers=editor_hdr)
+    assert pin_res.status_code == 200
+    pin_body = pin_res.json()
+    assert pin_body["is_pinned"] is True
+    assert pin_body["pinned_at"] is not None
+
+    # Keyset cursor pagination across page 1 & page 2 with mixed pinned/unpinned items (HIGH #2)
+    third = create_or_bump_item(
+        isolated_db,
+        owner_id,
+        ItemCreateRequest(url="https://example.com/cafe-3", title="Cafe 3", folder_id=fid),
+    )
+    isolated_db.table("items").update({"saved_at": "2026-12-09T12:00:00+00:00"}).eq("id", third["id"]).execute()
+
+    page1 = client.get(f"/api/items?folder_id={fid}&limit=1", headers=owner_hdr).json()
+    assert [it["id"] for it in page1["items"]] == [first["id"]]
+    assert page1["next_cursor"]
+    page2 = client.get(
+        f"/api/items?folder_id={fid}&limit=2&cursor={page1['next_cursor']}",
+        headers=owner_hdr,
+    ).json()
+    assert [it["id"] for it in page2["items"]] == [third["id"], second["id"]]
+
+    listed = client.get(f"/api/items?folder_id={fid}", headers=owner_hdr)
+    assert listed.status_code == 200
+    items_out = listed.json()["items"]
+    assert [it["id"] for it in items_out] == [first["id"], third["id"], second["id"]]
+
+    # Moving out of folder clears stale is_pinned, and pinning an uncategorized item is rejected (422)
+    moved_out = client.patch(f"/api/items/{first['id']}", json={"folder_id": None}, headers=owner_hdr)
+    assert moved_out.status_code == 200
+    assert moved_out.json()["is_pinned"] is False
+    assert moved_out.json()["pinned_at"] is None
+    uncat_pin = client.patch(f"/api/items/{first['id']}", json={"is_pinned": True}, headers=owner_hdr)
+    assert uncat_pin.status_code == 422
+    combo_pin = client.patch(
+        f"/api/items/{first['id']}",
+        json={"folder_id": None, "is_pinned": True},
+        headers=owner_hdr,
+    )
+    assert combo_pin.status_code == 422
+    client.patch(f"/api/items/{first['id']}", json={"folder_id": fid, "is_pinned": True}, headers=owner_hdr)
+
+    # Unpinning clears pinned_at and restores saved_at order
+    unpin_res = client.patch(f"/api/items/{first['id']}", json={"is_pinned": False}, headers=owner_hdr)
+    assert unpin_res.status_code == 200
+    assert unpin_res.json()["is_pinned"] is False
+    assert unpin_res.json()["pinned_at"] is None
+
+    listed_after = client.get(f"/api/items?folder_id={fid}", headers=owner_hdr)
+    assert [it["id"] for it in listed_after.json()["items"]] == [third["id"], second["id"], first["id"]]
+

@@ -895,7 +895,7 @@ test("Sherlink Web cleanup: off-Figma folder card badges removed, description mo
   assert.doesNotMatch(cardHtml, /recently-shared/);
   assert.doesNotMatch(cardHtml, /new-incoming-pill/);
   assert.doesNotMatch(cardHtml, /เพิ่งแชร์เข้ามา/);
-  assert.doesNotMatch(cardHtml, /ปักหมุด/);
+  assert.doesNotMatch(cardHtml, /pinned-badge/);
   assert.doesNotMatch(cardHtml, /ai-badge-pill/);
   const thumbBlock = cardHtml.slice(cardHtml.indexOf('class="link-thumb"'), cardHtml.indexOf('class="link-body"'));
   assert.doesNotMatch(thumbBlock, />Facebook</);
@@ -1146,3 +1146,262 @@ test("Sherlink Round 6 fixes: Desktop non-owner folder gates, CWE-1236 CSV neutr
     store.state.api.bearerToken = prevBearer;
   }
 });
+
+test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warnings, and folder item pinning (2-item postMenu preserved)", async () => {
+  const {
+    store,
+    normalizeUrlForDuplicateCheck,
+    findDuplicateLinkInCollection,
+    sortFolderLinksPinnedFirst,
+  } = await import("../src/state/store.js");
+  const { apiClient } = await import("../src/services/apiClient.js");
+  const {
+    canPinItemInFolder,
+    formatCardDisplayTitle,
+    formatPostDetailTitleAndDesc,
+    renderDuplicateUrlWarningBanner,
+    renderLinkDetailScreen,
+    renderSaveAndReminderSheets,
+  } = await import("../src/screens/links.js");
+  const { renderFolderDetailLinksInner } = await import("../src/screens/folders.js");
+  const { renderWebView } = await import("../src/screens/webExtension.js");
+  const { renderLinkCard, renderPostMenuAndDialog } = await import("../src/screens/common.js");
+  const mainSrc = fs.readFileSync(path.join(frontendRoot, "src/main.js"), "utf8");
+
+  // HIGH #1: Short user-edited title on long IG/FB/TikTok caption post is NOT overwritten by description opening line
+  const editedSocialItem = {
+    id: "lnk-edited-short",
+    url: "https://www.instagram.com/reel/CafeAri99/",
+    platform: "Instagram",
+    title: "ร้านชาเขียวอารีย์",
+    description:
+      "พาไปนั่งชิลล์คาเฟ่เปิดใหม่ย่านอารีย์ แสงธรรมชาติสวยมาก มีทั้งเมนู Dirty Coffee สูตรเฉพาะของร้านและเค้กโฮมเมด เปิดทุกวัน 08:30-18:00 น. #คาเฟ่อารีย์ #รีวิวคาเฟ่",
+  };
+  assert.equal(formatCardDisplayTitle(editedSocialItem), "ร้านชาเขียวอารีย์");
+  assert.equal(formatPostDetailTitleAndDesc(editedSocialItem).displayTitle, "ร้านชาเขียวอารีย์");
+
+  // MEDIUM #3: canPinItemInFolder hides Pin for uncategorized & viewer roles
+  const viewerFolder = { id: "fld-viewer", name: "ViewerOnly", role: "viewer" };
+  const ownerFolder = { id: "fld-w3", name: "คาเฟ่", role: "owner", ownerId: "u-w3", sharedCount: 0, sharedUsers: [] };
+  assert.equal(canPinItemInFolder({ id: "x", folderId: null }, [ownerFolder]), false);
+  assert.equal(canPinItemInFolder({ id: "x", folderId: "fld-viewer" }, [viewerFolder]), false);
+  assert.equal(canPinItemInFolder({ id: "x", folderId: "fld-w3" }, [ownerFolder]), true);
+  store.state.data.folders = [ownerFolder, viewerFolder];
+  const viewerCardHtml = renderLinkCard(
+    { id: "v-1", folderId: "fld-viewer", platform: "Web", title: "Viewer Card", status: "unread", favorite: false },
+    { variant: "folder", folderContextId: "fld-viewer" }
+  );
+  assert.doesNotMatch(viewerCardHtml, /data-toggle-pin=/);
+
+  // MEDIUM #5: XSS escaping in renderDuplicateUrlWarningBanner
+  const xssDupHtml = renderDuplicateUrlWarningBanner(
+    "https://example.com/xss-post?utm_source=test",
+    [{ id: "x1", url: "https://example.com/xss-post", title: '<script>alert("xss")</script>', folderId: "fld-w3" }],
+    [ownerFolder]
+  );
+  assert.doesNotMatch(xssDupHtml, /<script>/);
+  assert.match(xssDupHtml, /&lt;script&gt;alert/);
+
+  store.state.data.folders = [
+    { id: "fld-w3", name: "คาเฟ่", role: "owner", ownerId: "u-w3", sharedCount: 0, sharedUsers: [] },
+  ];
+  store.state.data.links = [
+    {
+      id: "lnk-1",
+      folderId: "fld-w3",
+      platform: "Instagram",
+      url: "https://www.instagram.com/p/CafeAbc123/?utm_source=ig_web_copy_link",
+      canonicalUrl: "https://www.instagram.com/p/CafeAbc123",
+      domain: "instagram.com",
+      title: "คาเฟ่อารีย์เดิม",
+      description: "",
+      status: "unread",
+      favorite: false,
+      isPinned: false,
+      pinnedAt: null,
+      tags: [],
+      note: "",
+    },
+    {
+      id: "lnk-2",
+      folderId: "fld-w3",
+      platform: "TikTok",
+      url: "https://www.tiktok.com/@demo/video/999",
+      domain: "tiktok.com",
+      title: "คาเฟ่ปักหมุด",
+      description: "",
+      status: "unread",
+      favorite: false,
+      isPinned: true,
+      pinnedAt: "2026-12-09T10:00:00.000Z",
+      tags: [],
+      note: "",
+    },
+  ];
+  store.state.ui.activeFolderId = "fld-w3";
+  store.state.ui.activeLinkId = "lnk-1";
+  store.state.ui.folderDetailSearch = "";
+  store.state.ui.folderDetailFilter = "all";
+
+  // FEAT-01: Mobile Link Detail & PC Link Detail render pencil edit button + modal
+  store.state.ui.titleEditing = false;
+  const mobileDetailHtml = renderLinkDetailScreen(store.state);
+  assert.match(mobileDetailHtml, /data-action="open-edit-title"/);
+  assert.match(mobileDetailHtml, /data-toggle-pin="lnk-1"/);
+
+  store.state.ui.screen = "linkDetail";
+  store.state.ui.pcSection = "linkDetail";
+  store.state.ui.viewportMode = "web";
+  store.state.ui.titleEditing = true;
+  store.state.ui.titleDraft = "ชื่อใหม่ที่แก้แล้ว";
+  const pcDetailHtml = renderWebView(store.state);
+  assert.match(pcDetailHtml, /data-action="open-edit-title"/);
+  assert.match(pcDetailHtml, /แก้ไขชื่อลิงก์/);
+  assert.match(pcDetailHtml, /data-bind-title-draft="1"/);
+  assert.match(pcDetailHtml, /data-action="save-title-inline"/);
+
+  // FEAT-03: Pinned sorting puts lnk-2 before lnk-1 in both Mobile & PC folder detail
+  const sorted = sortFolderLinksPinnedFirst(store.state.data.links);
+  assert.deepEqual(sorted.map((x) => x.id), ["lnk-2", "lnk-1"]);
+  const folderHtml = renderFolderDetailLinksInner(store.state);
+  assert.ok(folderHtml.indexOf("lnk-2") < folderHtml.indexOf("lnk-1"));
+  assert.match(folderHtml, /data-toggle-pin="lnk-2"/);
+  assert.match(folderHtml, /pinned-badge/);
+
+  store.state.ui.pcSection = "folderDetail";
+  const pcFolderHtml = renderWebView(store.state);
+  assert.match(pcFolderHtml, /data-toggle-pin="lnk-2"/);
+
+  // 3-dot Post Menu strictly stays at 2 items (Move + Delete)
+  store.state.ui.activeSheet = { type: "postMenu", linkId: "lnk-1", folderContextId: "fld-w3" };
+  const menuHtml = renderPostMenuAndDialog(store.state.ui, store.state.data.links, store.state.data.folders);
+  assert.match(menuHtml, /ย้ายไปโฟลเดอร์อื่น/);
+  assert.match(menuHtml, /ลบโพสต์/);
+  assert.doesNotMatch(menuHtml, /แก้ไขชื่อ|ปักหมุด/);
+
+  // FEAT-04: Pre-save duplicate URL normalization + warning banner
+  assert.equal(
+    normalizeUrlForDuplicateCheck("https://www.instagram.com/p/CafeAbc123/?fbclid=xyz#frag"),
+    "https://www.instagram.com/p/CafeAbc123"
+  );
+  const dupMatch = findDuplicateLinkInCollection(
+    "https://www.instagram.com/p/CafeAbc123/?igshid=abc123",
+    store.state.data.links
+  );
+  assert.equal(dupMatch?.id, "lnk-1");
+  store.state.ui.simulatedSourceApp = null;
+  store.state.ui.activeSheet = {
+    type: "saveLink",
+    draft: { url: "https://www.instagram.com/p/CafeAbc123/?fbclid=123", title: "", tags: [], note: "" },
+  };
+  const saveSheetHtml = renderSaveAndReminderSheets(store.state);
+  assert.match(saveSheetHtml, /dup-warning-box/);
+  assert.match(saveSheetHtml, /ลิงก์นี้เคยบันทึกไว้แล้ว/);
+
+  // main.js handles open-edit-title, save-title-inline, togglePin, and deduplicated toast
+  assert.match(mainSrc, /if \(act === "save-title-inline"\)/);
+  assert.match(mainSrc, /if \(d\.togglePin\)/);
+  assert.match(mainSrc, /created\.deduplicated[\s\S]{0,120}ลิงก์นี้บันทึกไว้แล้ว/);
+
+  // Live PATCH + rollback test for title & is_pinned + createLink deduplicated flag
+  const origFetch = globalThis.fetch;
+  const prevMode = store.state.api.mode;
+  const prevBearer = store.state.api.bearerToken;
+  try {
+    store.state.api.mode = "live";
+    store.state.api.bearerToken = "tok-w3";
+    store.state.data.user.id = "u-w3";
+
+    const sentBodies = [];
+    const makeJsonResp = (statusCode, payload) => ({
+      ok: statusCode >= 200 && statusCode < 300,
+      status: statusCode,
+      headers: { get: () => "application/json" },
+      text: async () => JSON.stringify(payload),
+      json: async () => payload,
+    });
+    globalThis.fetch = async (url, opts) => {
+      const body = opts?.body ? JSON.parse(opts.body) : null;
+      sentBodies.push({ url: String(url), method: opts?.method, body });
+      if (String(url).endsWith("/api/items") && opts?.method === "POST") {
+        return makeJsonResp(200, {
+          id: "lnk-1",
+          url: body.url,
+          title: "คาเฟ่อารีย์เดิม",
+          deduplicated: true,
+        });
+      }
+      if (String(url).includes("/api/items/lnk-1") && opts?.method === "PATCH") {
+        if (body.title === "FAIL_ROLLBACK") {
+          return makeJsonResp(500, { detail: "Server error" });
+        }
+        return makeJsonResp(200, {
+          id: "lnk-1",
+          title: body.title ?? "คาเฟ่อารีย์เดิม",
+          is_pinned: body.is_pinned ?? false,
+          pinned_at: body.is_pinned ? "2026-12-09T12:00:00.000Z" : null,
+        });
+      }
+      return makeJsonResp(200, {});
+    };
+
+    const dedupCreated = await apiClient.createLink({ url: "https://www.instagram.com/p/CafeAbc123/" });
+    assert.equal(dedupCreated?.deduplicated, true);
+
+    const renamed = await apiClient.patchLink("lnk-1", { title: "ชื่อใหม่สุดปัง" });
+    assert.equal(renamed?.title, "ชื่อใหม่สุดปัง");
+
+    const failedRename = await apiClient.patchLink("lnk-1", { title: "FAIL_ROLLBACK" });
+    assert.equal(failedRename, null);
+    assert.equal(store.state.data.links[0].title, "ชื่อใหม่สุดปัง", "Rollback must restore previous title");
+
+    const pinned = await apiClient.patchLink("lnk-1", { isPinned: true });
+    assert.equal(pinned?.isPinned, true);
+    assert.equal(sentBodies.some((s) => s.body?.is_pinned === true), true);
+
+    // MEDIUM #1: Realtime UPDATE delta syncs isPinned & pinnedAt
+    await apiClient.applyRealtimeDelta({
+      deltas: [
+        {
+          table: "items",
+          type: "UPDATE",
+          record: {
+            id: "lnk-1",
+            url: store.state.data.links[0].url,
+            folder_id: "fld-w3",
+            title: "ชื่อใหม่สุดปัง",
+            is_pinned: false,
+            pinned_at: null,
+          },
+        },
+      ],
+    });
+    assert.equal(store.state.data.links[0].isPinned, false);
+    assert.equal(store.state.data.links[0].pinnedAt, null);
+
+    // MEDIUM #2: Field-scoped rollback on failed PATCH does not clobber concurrent favorite update
+    store.state.data.links[0].favorite = false;
+    let releasePinFail = null;
+    globalThis.fetch = async (url, opts) => {
+      const body = opts?.body ? JSON.parse(opts.body) : null;
+      if (body?.is_pinned === true) {
+        return new Promise((resolve) => {
+          releasePinFail = () => resolve(makeJsonResp(403, { detail: "Editor permission required." }));
+        });
+      }
+      return makeJsonResp(200, { id: "lnk-1", is_favorite: true });
+    };
+    const pendingPin = apiClient.patchLink("lnk-1", { isPinned: true });
+    await apiClient.patchLink("lnk-1", { favorite: true });
+    releasePinFail();
+    const pinFailRes = await pendingPin;
+    assert.equal(pinFailRes, null);
+    assert.equal(store.state.data.links[0].isPinned, false);
+    assert.equal(store.state.data.links[0].favorite, true, "Failed pin rollback must not clobber concurrent favorite");
+  } finally {
+    globalThis.fetch = origFetch;
+    store.state.api.mode = prevMode;
+    store.state.api.bearerToken = prevBearer;
+  }
+});
+

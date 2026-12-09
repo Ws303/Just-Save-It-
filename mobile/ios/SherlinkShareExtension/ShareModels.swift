@@ -189,6 +189,7 @@ struct ShareItemCreateResponse: Codable {
     let id: String?
     let url: String?
     let title: String?
+    let deduplicated: Bool?
 }
 
 enum ShareReminderPreset: String, CaseIterable, Identifiable {

@@ -6,6 +6,7 @@ import {
   store,
   inferPlatform,
   filterLinks,
+  sortFolderLinksPinnedFirst,
   getFolderById,
   getLinkById,
   isQaModeEnabled,
@@ -48,9 +49,12 @@ import {
   resolveFolderDetailTarget,
 } from "./screens/folders.js";
 import {
+  canPinItemInFolder,
+  formatPostDetailTitleAndDesc,
   renderLinkDetailScreen,
   renderSavedPreviewScreen,
   renderSaveAndReminderSheets,
+  renderDuplicateUrlWarningBanner,
   isGenericOrNoisyTitle,
   resolveDetailNavIds,
 } from "./screens/links.js";
@@ -577,6 +581,8 @@ appEl.addEventListener("input", (e) => {
     }
   } else if (el.dataset.bindNoteDraft !== undefined) {
     ui.noteDraft = el.value;
+  } else if (el.dataset.bindTitleDraft !== undefined) {
+    ui.titleDraft = el.value;
   } else if (el.dataset.bindTagDraft !== undefined) {
     ui.tagDraft = el.value;
   } else if (el.dataset.bindInlineFolderName !== undefined) {
@@ -590,6 +596,10 @@ appEl.addEventListener("input", (e) => {
     const { platform, domain } = inferPlatform(el.value);
     ui.activeSheet.draft.platform = platform;
     ui.activeSheet.draft.domain = domain;
+    const dupHost = document.querySelector("[data-dup-warning-host]");
+    if (dupHost) {
+      dupHost.innerHTML = renderDuplicateUrlWarningBanner(el.value, data.links || [], data.folders || []);
+    }
   } else if (el.dataset.bindSaveTitle && ui.activeSheet?.type === "saveLink") {
     ui.activeSheet.draft.title = el.value;
   } else if (el.dataset.bindSaveNote && ui.activeSheet?.type === "saveLink") {
@@ -775,6 +785,9 @@ const PASSIVE_DATASET_KEYS = new Set([
   "scheduleType",
   "delta",
 ]);
+
+const _pinInFlightIds = new Set();
+const _titleSaveInFlightIds = new Set();
 
 function findInteractiveTarget(startEl) {
   let cur = startEl;
@@ -1138,6 +1151,40 @@ appEl.addEventListener("click", async (e) => {
       store.showToast(res.ok ? "สรุปเนื้อหาด้วย AI สำเร็จ" : `สรุปไม่สำเร็จ: ${res.error || "ลองใหม่"}`);
       return;
     }
+    if (act === "open-edit-title") {
+      const item = getLinkById(d.id || ui.activeLinkId);
+      ui.titleEditing = true;
+      ui.titleDraft = (item ? formatPostDetailTitleAndDesc(item).displayTitle : "") || item?.title || "";
+      store.emit();
+      return;
+    }
+    if (act === "save-title-inline") {
+      const targetId = d.id || ui.activeLinkId;
+      if (!targetId || _titleSaveInFlightIds.has(targetId)) return;
+      const nextTitle = String(ui.titleDraft || "").trim();
+      if (!nextTitle) {
+        store.showToast("กรุณากรอกชื่อลิงก์");
+        return;
+      }
+      _titleSaveInFlightIds.add(targetId);
+      try {
+        const updated = await apiClient.patchLink(targetId, { title: nextTitle });
+        if (!updated) {
+          if (!store.state.ui.toast) store.showToast("อัปเดตชื่อลิงก์ไม่สำเร็จ กรุณาลองอีกครั้ง");
+          return;
+        }
+        ui.titleEditing = false;
+        store.showToast("อัปเดตชื่อลิงก์แล้ว");
+      } finally {
+        _titleSaveInFlightIds.delete(targetId);
+      }
+      return;
+    }
+    if (act === "cancel-title-edit") {
+      ui.titleEditing = false;
+      store.emit();
+      return;
+    }
     if (act === "toggle-note-edit") {
       const item = getLinkById(d.id || ui.activeLinkId);
       ui.noteEditing = !ui.noteEditing;
@@ -1428,7 +1475,7 @@ appEl.addEventListener("click", async (e) => {
     if (inFolderView) {
       const f = resolveFolderDetailTarget(store.state);
       const folderLinks = getLinksForFolderDetail(store.state, f);
-      list = filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter);
+      list = sortFolderLinksPinnedFirst(filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter));
       ctxLabel = f?.name || "";
     } else if (inFavView) {
       list = filterLinks(list.filter((l) => Boolean(l.favorite)), ui.homeSearch, "all");
@@ -1667,6 +1714,28 @@ appEl.addEventListener("click", async (e) => {
     store.emit();
     return;
   }
+  if (d.togglePin) {
+    const item = getLinkById(d.togglePin);
+    if (item && !_pinInFlightIds.has(item.id)) {
+      if (!canPinItemInFolder(item, data.folders)) {
+        store.showToast("สามารถปักหมุดได้เฉพาะโพสต์ในโฟลเดอร์ที่มีสิทธิ์แก้ไข");
+        return;
+      }
+      _pinInFlightIds.add(item.id);
+      try {
+        const nextPinned = !Boolean(item.isPinned);
+        const updated = await apiClient.patchLink(item.id, { isPinned: nextPinned });
+        if (!updated) {
+          if (!store.state.ui.toast) store.showToast("ปักหมุดโพสต์ไม่สำเร็จ");
+          return;
+        }
+        store.showToast(updated.isPinned ? "ปักหมุดโพสต์ในโฟลเดอร์แล้ว" : "ถอนหมุดโพสต์แล้ว");
+      } finally {
+        _pinInFlightIds.delete(item.id);
+      }
+    }
+    return;
+  }
   if (d.toggleFav) {
     const item = getLinkById(d.toggleFav);
     if (item) {
@@ -1859,7 +1928,11 @@ appEl.addEventListener("click", async (e) => {
     ui.addLinkExpanded = false;
     store.closeSheet();
     store.navigate("home", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
-    store.showToast(`บันทึกลิงก์เข้าคอลเลกชันสำเร็จ! (${created.platform})`);
+    store.showToast(
+      created.deduplicated
+        ? "ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)"
+        : `บันทึกลิงก์เข้าคอลเลกชันสำเร็จ! (${created.platform})`
+    );
     return;
   }
 
@@ -2461,7 +2534,11 @@ appEl.addEventListener("click", async (e) => {
     ui.activeLinkId = created.id;
     ui.viewportMode = ui.qaViewportLocked ? ui.viewportMode : resolveDefaultViewportMode();
     store.navigate("home", { viewportMode: ui.viewportMode });
-    store.showToast("บันทึกจาก Extension เรียบร้อย");
+    store.showToast(
+      created.deduplicated
+        ? "ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)"
+        : "บันทึกจาก Extension เรียบร้อย"
+    );
     return;
   }
 
@@ -2769,6 +2846,11 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
     }
     if (ui.createFolderSheetOpen) {
       ui.createFolderSheetOpen = false;
+      store.emit();
+      return;
+    }
+    if (ui.titleEditing) {
+      ui.titleEditing = false;
       store.emit();
       return;
     }

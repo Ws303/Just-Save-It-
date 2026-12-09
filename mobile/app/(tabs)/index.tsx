@@ -37,6 +37,7 @@ import {
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import {
+  findDuplicateLinkItem,
   formatCardDisplayTitle,
   formatRemindTimeAndZone,
   getSocialPostLinkWarning,
@@ -133,6 +134,7 @@ export default function HomeFeedScreen() {
   const mountedRef = useRef(true);
   const postModalAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const socialWarning = useMemo(() => getSocialPostLinkWarning(saveUrl), [saveUrl]);
+  const duplicateMatch = useMemo(() => findDuplicateLinkItem(saveUrl, items), [saveUrl, items]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -406,6 +408,9 @@ export default function HomeFeedScreen() {
         return;
       }
       const createdId = typeof res.data?.id === "string" ? res.data.id : "";
+      const wasDeduplicated = Boolean(
+        res.data && typeof res.data === "object" && (res.data as Record<string, unknown>).deduplicated,
+      );
       let reminderWarning = "";
       if (!res.queued && createdId && chosenPreset !== "none" && chosenStatus !== "done") {
         const now = new Date();
@@ -432,7 +437,14 @@ export default function HomeFeedScreen() {
         }
       }
       closeQuickSaveModal();
-      if (reminderWarning) {
+      if (wasDeduplicated) {
+        showPostModalAlert(
+          "ลิงก์นี้บันทึกไว้แล้ว",
+          reminderWarning
+            ? `อัปเดตรายการเดิมขึ้นมาด้านบนแล้ว แต่ตั้งเตือนไม่สำเร็จ: ${reminderWarning}`
+            : "ระบบอัปเดตรายการเดิมในคลังขึ้นมาด้านบนให้แล้ว",
+        );
+      } else if (reminderWarning) {
         showPostModalAlert("บันทึกลิงก์แล้ว แต่ตั้งเตือนไม่สำเร็จ", reminderWarning);
       } else if (res.queued) {
         showPostModalAlert("บันทึกเข้า Offline Queue แล้ว", "ระบบจะอัปโหลดขึ้น Cloud อัตโนมัติเมื่อออนไลน์");
@@ -490,13 +502,31 @@ export default function HomeFeedScreen() {
     const startGen = getAuthGeneration();
     setMoveFolderItem(null);
     const prevFolderId = item.folder_id ?? null;
+    const prevPinned = item.is_pinned;
+    const prevPinnedAt = item.pinned_at ?? null;
     if (prevFolderId === nextFolderId) return;
-    setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, folder_id: nextFolderId } : it)));
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === item.id
+          ? { ...it, folder_id: nextFolderId, is_pinned: false, pinned_at: null }
+          : it,
+      ),
+    );
     const res = await patchLinkItem(item.id, { folder_id: nextFolderId });
     if (getAuthGeneration() !== startGen) return;
     if (!res.ok) {
-      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, folder_id: prevFolderId } : it)));
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === item.id
+            ? { ...it, folder_id: prevFolderId, is_pinned: prevPinned, pinned_at: prevPinnedAt }
+            : it,
+        ),
+      );
       Alert.alert("ย้ายโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+      return;
+    }
+    if (res.data) {
+      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, ...res.data } : it)));
     }
   }
 
@@ -1040,6 +1070,19 @@ export default function HomeFeedScreen() {
                   }
                 }}
               />
+              {duplicateMatch ? (
+                <View style={styles.warningBox}>
+                  <View style={styles.warningHeadRow}>
+                    <Ionicons name="alert-circle-outline" size={15} color={isDark ? "#FCD34D" : "#92400E"} />
+                    <Text style={styles.warningTitle}>ลิงก์นี้เคยบันทึกไว้แล้ว</Text>
+                  </View>
+                  <Text style={styles.warningText}>
+                    พบในคลัง: {formatCardDisplayTitle(duplicateMatch) || duplicateMatch.url} ·{" "}
+                    {folders.find((f) => f.id === duplicateMatch.folder_id)?.name || "รวมไว้ดูทีหลัง"}
+                  </Text>
+                  <Text style={styles.warningHint}>หากกดบันทึก ระบบจะอัปเดตรายการเดิมขึ้นมาอยู่ด้านบน</Text>
+                </View>
+              ) : null}
               {socialWarning ? (
                 <View style={styles.warningBox}>
                   <View style={styles.warningHeadRow}>

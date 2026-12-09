@@ -339,6 +339,8 @@ def _with_item_compat_fields(item: Dict[str, Any]) -> Dict[str, Any]:
     if "tags" in item:
         item.setdefault("tag_names", item["tags"])
     item.setdefault("is_favorite", bool(item.get("is_favorite", False)))
+    item.setdefault("is_pinned", bool(item.get("is_pinned", False)))
+    item.setdefault("pinned_at", item.get("pinned_at") or None)
     return item
 
 
@@ -400,6 +402,18 @@ def create_or_bump_item(db: Any, user_id: str, req: ItemCreateRequest) -> Dict[s
             bump_updates["content_type"] = req.content_type
         if req.is_favorite is not None:
             bump_updates["is_favorite"] = bool(req.is_favorite)
+        if req.is_pinned is not None:
+            eff_folder_id = req.folder_id if req.folder_id is not None else existing_item.get("folder_id")
+            if req.is_pinned and not eff_folder_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Cannot pin an uncategorized item.",
+                )
+            bump_updates["is_pinned"] = bool(req.is_pinned)
+            bump_updates["pinned_at"] = now_iso if req.is_pinned else None
+        elif req.folder_id is not None and req.folder_id != existing_item.get("folder_id"):
+            bump_updates["is_pinned"] = False
+            bump_updates["pinned_at"] = None
         if existing_item.get("status") in ("done", "archived") and (
             req.reminder is not None or "status" in req.model_fields_set
         ):
@@ -506,6 +520,14 @@ def create_or_bump_item(db: Any, user_id: str, req: ItemCreateRequest) -> Dict[s
         }
         if req.is_favorite is not None:
             payload["is_favorite"] = bool(req.is_favorite)
+        if req.is_pinned is not None:
+            if req.is_pinned and not req.folder_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Cannot pin an uncategorized item.",
+                )
+            payload["is_pinned"] = bool(req.is_pinned)
+            payload["pinned_at"] = now_iso if req.is_pinned else None
         try:
             ins_res = db.table("items").insert(payload).execute()
         except Exception as exc:
@@ -648,6 +670,16 @@ def list_and_search_items(
             rpc_rows = getattr(rpc_res, "data", None)
             if isinstance(rpc_rows, list):
                 results: List[Dict[str, Any]] = [dict(row) for row in rpc_rows]
+                if folder_id:
+                    results.sort(
+                        key=lambda row: (
+                            1 if row.get("is_pinned") else 0,
+                            _safe_sort_ts(row.get("pinned_at")),
+                            _safe_sort_ts(row.get("saved_at")),
+                            str(row.get("id") or ""),
+                        ),
+                        reverse=True,
+                    )
                 _attach_tags_batch(db, results)
                 for item_dict in results:
                     _with_item_compat_fields(item_dict)
@@ -711,19 +743,49 @@ def list_and_search_items(
                 filtered.append(item)
         candidates = filtered
 
-    candidates.sort(
-        key=lambda row: (_safe_sort_ts(row.get("saved_at")), str(row.get("id") or "")),
-        reverse=True,
-    )
-    if cursor_tuple is not None:
-        candidates = [
-            item
-            for item in candidates
-            if (_safe_sort_ts(item.get("saved_at")), str(item.get("id") or "")) < cursor_tuple
-        ]
-        sliced = candidates[:limit]
+    if folder_id:
+        def _folder_sort_key(row: Dict[str, Any]) -> Tuple[int, str, str, str]:
+            return (
+                1 if row.get("is_pinned") else 0,
+                _safe_sort_ts(row.get("pinned_at")),
+                _safe_sort_ts(row.get("saved_at")),
+                str(row.get("id") or ""),
+            )
+
+        candidates.sort(key=_folder_sort_key, reverse=True)
+        if cursor_tuple is not None:
+            cursor_row = next((row for row in candidates if str(row.get("id") or "") == cursor_tuple[1]), None)
+            if cursor_row is None:
+                c_res = (
+                    db.table("items")
+                    .select("id, is_pinned, pinned_at, saved_at")
+                    .eq("id", cursor_tuple[1])
+                    .execute()
+                )
+                cursor_row = c_res.data[0] if getattr(c_res, "data", None) else None
+            cursor_key = (
+                _folder_sort_key(cursor_row)
+                if cursor_row is not None
+                else (0, "", cursor_tuple[0], cursor_tuple[1])
+            )
+            candidates = [item for item in candidates if _folder_sort_key(item) < cursor_key]
+            sliced = candidates[:limit]
+        else:
+            sliced = candidates[offset : offset + limit]
     else:
-        sliced = candidates[offset : offset + limit]
+        candidates.sort(
+            key=lambda row: (_safe_sort_ts(row.get("saved_at")), str(row.get("id") or "")),
+            reverse=True,
+        )
+        if cursor_tuple is not None:
+            candidates = [
+                item
+                for item in candidates
+                if (_safe_sort_ts(item.get("saved_at")), str(item.get("id") or "")) < cursor_tuple
+            ]
+            sliced = candidates[:limit]
+        else:
+            sliced = candidates[offset : offset + limit]
 
     _attach_tags_batch(db, sliced)
     for row in sliced:
@@ -772,6 +834,9 @@ def update_item_for_user(db: Any, user_id: str, item_id: str, req: ItemUpdateReq
                 if role not in ("owner", "editor"):
                     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Target folder access denied.")
         updates["folder_id"] = req.folder_id
+        if req.folder_id != item.get("folder_id") and "is_pinned" not in fields_set:
+            updates["is_pinned"] = False
+            updates["pinned_at"] = None
     if "platform" in fields_set:
         updates["platform"] = req.platform
     if "content_type" in fields_set:
@@ -786,6 +851,16 @@ def update_item_for_user(db: Any, user_id: str, item_id: str, req: ItemUpdateReq
         updates["media_items"] = req.media_items or []
     if "is_favorite" in fields_set and req.is_favorite is not None:
         updates["is_favorite"] = bool(req.is_favorite)
+    if "is_pinned" in fields_set and req.is_pinned is not None:
+        next_pinned = bool(req.is_pinned)
+        eff_folder_id = updates["folder_id"] if "folder_id" in updates else item.get("folder_id")
+        if next_pinned and not eff_folder_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Cannot pin an uncategorized item.",
+            )
+        updates["is_pinned"] = next_pinned
+        updates["pinned_at"] = _now_iso() if next_pinned else None
     if "status" in fields_set and req.status is not None:
         updates["status"] = req.status
         if req.status == "done":
