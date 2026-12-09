@@ -46,12 +46,29 @@ export function inferPlatform(urlStr) {
   if (low.includes("x.com") || low.includes("twitter.com")) {
     return { platform: "X", domain: "x.com" };
   }
+  if (low.includes("lemon8-app.com")) {
+    return { platform: "Lemon8", domain: "lemon8-app.com" };
+  }
   try {
     const u = new URL(urlStr.startsWith("http") ? urlStr : `https://${urlStr}`);
     return { platform: "Web", domain: u.hostname.replace(/^www\./, "") };
   } catch {
     return { platform: "Web", domain: "sharely.link" };
   }
+}
+
+export function formatPlatformDisplayName(rawPlatform, url = "") {
+  const clean = String(rawPlatform || "").trim();
+  const low = clean.toLowerCase();
+  if (low === "lemon8") return "Lemon8";
+  if (low === "youtube") return "YouTube";
+  if (low === "tiktok") return "TikTok";
+  if (low === "instagram") return "Instagram";
+  if (low === "facebook") return "Facebook";
+  if (low === "x" || low === "twitter") return "X";
+  if (low === "reddit") return "Reddit";
+  if (clean) return clean;
+  return inferPlatform(url).platform;
 }
 
 const seed = loadPersistedData();
@@ -109,7 +126,7 @@ if (!seed.folders.some((f) => f.name === "ยังไม่จัดหมว�
   seed.folders.unshift({
     id: "f1a10000-0000-4000-8000-000000000000",
     name: "ยังไม่จัดหมวด",
-    emoji: "🗂️",
+    emoji: "",
     cover: "./assets/covers/project.png",
     sharedCount: 0,
     sharedUsers: [],
@@ -156,6 +173,15 @@ export function resolveDefaultViewportMode(runtimeWindow = typeof window !== "un
     : "mobile";
 }
 
+function normalizeWebThemePref(raw) {
+  if (raw === "dark") return "dark";
+  return "light";
+}
+
+export function resolveEffectiveWebTheme(pref, _runtimeWindow = typeof window !== "undefined" ? window : undefined) {
+  return normalizeWebThemePref(pref);
+}
+
 function loadAppearancePrefs() {
   try {
     const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
@@ -163,14 +189,14 @@ function loadAppearancePrefs() {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
         return {
-          theme: parsed.theme || "sharely",
+          theme: normalizeWebThemePref(parsed.theme),
           textSize: parsed.textSize || "normal",
           notificationsEnabled: parsed.notificationsEnabled !== false,
         };
       }
     }
   } catch {}
-  return { theme: "sharely", textSize: "normal", notificationsEnabled: true };
+  return { theme: "light", textSize: "normal", notificationsEnabled: true };
 }
 
 export function createEmptyWorkspace(userPatch = {}) {
@@ -301,7 +327,9 @@ export function resolveRuntimeApiConfig(runtimeWindow = typeof window !== "undef
   const isHttpsPage = String(runtimeWindow?.location?.protocol || "").trim().toLowerCase() === "https:";
   const isOnRenderHost = hostname.endsWith(".onrender.com");
 
-  const rawOverride = String(runtimeWindow?.SHARELY_CONFIG?.apiBaseUrl || "").trim();
+  const rawOverride = String(
+    runtimeWindow?.SHERLINK_CONFIG?.apiBaseUrl || runtimeWindow?.SHARELY_CONFIG?.apiBaseUrl || ""
+  ).trim();
   let validatedOverride = "";
   if (rawOverride) {
     try {
@@ -329,7 +357,9 @@ export function resolveRuntimeApiConfig(runtimeWindow = typeof window !== "undef
   }
 
   let supabaseUrl = DEFAULT_SUPABASE_URL;
-  const rawSupabaseOverride = String(runtimeWindow?.SHARELY_CONFIG?.supabaseUrl || "").trim();
+  const rawSupabaseOverride = String(
+    runtimeWindow?.SHERLINK_CONFIG?.supabaseUrl || runtimeWindow?.SHARELY_CONFIG?.supabaseUrl || ""
+  ).trim();
   if (rawSupabaseOverride) {
     try {
       const parsedSb = new URL(rawSupabaseOverride);
@@ -341,7 +371,9 @@ export function resolveRuntimeApiConfig(runtimeWindow = typeof window !== "undef
     }
   }
   const supabaseAnonKey =
-    String(runtimeWindow?.SHARELY_CONFIG?.supabaseAnonKey || "").trim() || DEFAULT_SUPABASE_KEY;
+    String(
+      runtimeWindow?.SHERLINK_CONFIG?.supabaseAnonKey || runtimeWindow?.SHARELY_CONFIG?.supabaseAnonKey || ""
+    ).trim() || DEFAULT_SUPABASE_KEY;
 
   return {
     baseUrl: baseUrl.replace(/\/+$/, ""),
@@ -377,7 +409,7 @@ if (!explicitLoggedOut && initialWorkspace.user && runtimeApiConfig.isLocalHost)
     ...initialWorkspace.user,
     id: savedSession.user.id || "",
     email: savedSession.user.email || "",
-    displayName: savedSession.user.displayName || savedSession.user.display_name || "สมาชิก Sharely",
+    displayName: savedSession.user.displayName || savedSession.user.display_name || "สมาชิก Sherlink",
     avatarInitial: (savedSession.user.displayName || savedSession.user.email || "S").charAt(0).toUpperCase(),
     isAuthenticated: true,
   };
@@ -407,6 +439,9 @@ export const store = {
       prevScreen: "home",
       activeFolderId: initialWorkspace.folders[0]?.id || null,
       activeLinkId: initialWorkspace.links[1]?.id || initialWorkspace.links[0]?.id || null,
+      detailNavIds: [],
+      detailContextLabel: "",
+      descExpanded: false,
       highlightLinkId: null,
       simulatedSourceApp: null, // null | "tiktok" | "instagram" | "youtube"
       previewIndex: 0,
@@ -423,13 +458,19 @@ export const store = {
       addLinkExpanded: false,
       folderPickerSheetOpen: false,
       createFolderSheetOpen: false,
+      folderCoverUploading: false,
+      folderCoverError: "",
       aiConfirmModalOpen: false,
       aiSummaryStatus: "idle", // "idle" | "confirm" | "loading" | "success" | "error"
       shareSheetState: "idle", // "idle" | "loading" | "error"
       sharePermission: "viewer", // "viewer" | "editor"
+      inviteExpiry: "7d", // "30m" | "1h" | "6h" | "12h" | "1d" | "7d" | "never"
+      inviteMaxUses: "",
       tagPopoverOpen: false,
       noteEditing: false,
       noteDraft: "",
+      titleEditing: false,
+      titleDraft: "",
       calendarMonth: getCurrentBangkokMonthKey(),
       reminderScheduleType: "once", // "once" | "every_n_days"
       reminderRepeatDays: 3,
@@ -450,6 +491,8 @@ export const store = {
       authError: null,
       toast: null,
       videoPlaying: false,
+      playingVideoDirectUrl: "",
+      playingVideoLoading: false,
       homePlatformFilter: "all",
       homeContentTypeFilter: "all",
       folderPlatformFilter: "all",
@@ -492,11 +535,11 @@ export const store = {
 
   save() {
     try {
-      const app = this.state.data.appearance || { theme: "sharely", textSize: "normal" };
+      const app = this.state.data.appearance || { theme: "light", textSize: "normal" };
       localStorage.setItem(
         APPEARANCE_STORAGE_KEY,
         JSON.stringify({
-          theme: app.theme || "sharely",
+          theme: normalizeWebThemePref(app.theme),
           textSize: app.textSize || "normal",
           notificationsEnabled: this.state.data.user?.notificationsEnabled !== false,
         })
@@ -531,7 +574,10 @@ export const store = {
   applyAppearanceToDom() {
     if (typeof document === "undefined" || !document?.documentElement) return;
     const { theme, textSize } = this.state.data.appearance;
-    document.documentElement.setAttribute("data-sharely-theme", theme || "sharely");
+    const pref = normalizeWebThemePref(theme);
+    const resolved = resolveEffectiveWebTheme(pref);
+    document.documentElement.setAttribute("data-sharely-theme", resolved);
+    document.documentElement.setAttribute("data-sharely-theme-pref", pref);
     document.documentElement.setAttribute("data-text-size", textSize || "normal");
   },
 
@@ -602,7 +648,7 @@ export const store = {
       this.state.ui.activeDialog = null;
       this.state.ui.aiDropdown = null;
       this.state.ui.showNotifications = false;
-      this.showToast("🔒 กรุณาเข้าสู่ระบบก่อนเข้าถึงหน้านี้ (Protected Route)");
+      this.showToast("กรุณาเข้าสู่ระบบก่อนเข้าถึงหน้านี้ (Protected Route)");
       return false;
     }
 
@@ -621,6 +667,9 @@ export const store = {
       help: "help",
     };
     const nextPcSection = restExtras.pcSection || pcSectionMap[finalScreen];
+    if ("activeLinkId" in restExtras && restExtras.activeLinkId !== this.state.ui.activeLinkId && !("descExpanded" in restExtras)) {
+      this.state.ui.descExpanded = false;
+    }
     Object.assign(this.state.ui, {
       prevScreen: prev !== finalScreen ? prev : this.state.ui.prevScreen,
       screen: finalScreen,
@@ -628,12 +677,20 @@ export const store = {
       ...(nextPcSection ? { pcSection: nextPcSection } : {}),
       activeSheet: null,
       activeDialog: null,
+      folderCoverUploading: false,
+      aiTesting: false,
       aiDropdown: null,
       showNotifications: false,
       notificationScreenOpen: false,
       videoPlaying: false,
+      playingVideoIsVertical: false,
+      playingVideoAspect: "",
+      playingVideoDirectUrl: "",
+      playingVideoLoading: false,
+      imageLightboxOpen: false,
       carouselIndex: 0,
       noteEditing: false,
+      titleEditing: false,
       tagPopoverOpen: false,
       aiConfirmModalOpen: false,
       aiSummaryStatus: "idle",
@@ -667,7 +724,14 @@ export const store = {
       this.state.api.isSummarizing = false;
       this.state.ui.aiConfirmModalOpen = false;
       this.state.ui.aiSummaryStatus = "idle";
+      this.state.ui.aiTesting = false;
       this.state.ui.aiRequestId = (this.state.ui.aiRequestId || 0) + 1;
+    }
+    if (isAccountSwitch) {
+      this.state.ui.activeSheet = null;
+      this.state.ui.activeDialog = null;
+      this.state.ui.folderCoverUploading = false;
+      this.state.ui.folderMembers = {};
     }
     if (isAccountSwitch && typeof window !== "undefined") {
       this.state.data.folders = [];
@@ -714,6 +778,11 @@ export const store = {
     this.state.ui.aiConfirmModalOpen = false;
     this.state.ui.aiSummaryStatus = "idle";
     this.state.ui.aiRequestId = (this.state.ui.aiRequestId || 0) + 1;
+    this.state.ui.activeSheet = null;
+    this.state.ui.activeDialog = null;
+    this.state.ui.folderCoverUploading = false;
+    this.state.ui.folderMembers = {};
+    this.state.ui.aiTesting = false;
     this.state.api.bearerToken = "";
     this.state.api.refreshToken = "";
     this.state.api.jwtClaims = null;
@@ -762,12 +831,15 @@ export const store = {
 
   openSheet(sheet) {
     this.state.ui.activeSheet = sheet;
+    this.state.ui.folderCoverUploading = false;
     this.state.ui.aiDropdown = null;
+    this.state.ui.aiTesting = false;
     this.emit();
   },
 
   closeSheet() {
     this.state.ui.activeSheet = null;
+    this.state.ui.folderCoverUploading = false;
     this.emit();
   },
 
@@ -906,6 +978,9 @@ export const store = {
     this.state.ui.authError = null;
     this.state.ui.activeSheet = null;
     this.state.ui.activeDialog = null;
+    this.state.ui.folderCoverUploading = false;
+    this.state.ui.folderMembers = {};
+    this.state.ui.aiTesting = false;
     this.state.ui.notificationScreenOpen = false;
     this.state.ui.showNotifications = false;
     this.showToast("รีเซ็ตข้อมูลทดสอบทั้งหมดกลับเป็นค่าเริ่มต้นแล้ว");
@@ -925,6 +1000,7 @@ export const store = {
       lastTestError: null,
     });
     this.state.ui.aiDropdown = null;
+    this.state.ui.aiTesting = false;
     this.emit();
   },
 
@@ -992,6 +1068,94 @@ export function filterLinks(links, search, filterMode, { platform = "all", conte
       .toLowerCase();
     return haystack.includes(q);
   });
+}
+
+const TRACKING_QUERY_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "dclid",
+  "msclkid",
+  "mc_cid",
+  "mc_eid",
+  "igshid",
+  "igsh",
+  "si",
+  "ref",
+  "ref_src",
+  "ref_url",
+  "yclid",
+  "_ga",
+  "_gl",
+  "spm",
+  "is_from_webapp",
+  "sender_device",
+]);
+
+export function normalizeUrlForDuplicateCheck(rawUrl) {
+  const cleaned = String(rawUrl || "").trim().split("#")[0];
+  if (!cleaned) return "";
+  const match = cleaned.match(/^(https?):\/\/([^/?]+)(\/[^?]*)?(?:\?(.*))?$/i);
+  if (!match) return cleaned.toLowerCase();
+  const scheme = match[1].toLowerCase();
+  let authority = match[2].toLowerCase();
+  if (scheme === "http" && authority.endsWith(":80")) authority = authority.slice(0, -3);
+  else if (scheme === "https" && authority.endsWith(":443")) authority = authority.slice(0, -4);
+  const path = (match[3] || "").replace(/\/+$/, "");
+  const query = match[4] || "";
+  if (!query) return `${scheme}://${authority}${path}`;
+  const kept = [];
+  for (const kv of query.split("&")) {
+    if (!kv) continue;
+    const rawKey = kv.split("=", 1)[0];
+    let keyLower = rawKey;
+    try {
+      keyLower = decodeURIComponent(rawKey).trim().toLowerCase();
+    } catch {
+      keyLower = rawKey.trim().toLowerCase();
+    }
+    if (!keyLower || keyLower.startsWith("utm_") || TRACKING_QUERY_PARAMS.has(keyLower)) continue;
+    kept.push(kv);
+  }
+  if (!kept.length) return `${scheme}://${authority}${path}`;
+  kept.sort((a, b) => {
+    const ka = a.split("=", 1)[0].toLowerCase();
+    const kb = b.split("=", 1)[0].toLowerCase();
+    return ka < kb ? -1 : ka > kb ? 1 : a < b ? -1 : a > b ? 1 : 0;
+  });
+  return `${scheme}://${authority}${path}?${kept.join("&")}`;
+}
+
+export function findDuplicateLinkInCollection(rawUrl, links = []) {
+  const target = normalizeUrlForDuplicateCheck(rawUrl);
+  if (!target || !/^https?:\/\//i.test(target)) return null;
+  for (const item of links || []) {
+    if (!item) continue;
+    const itemNorm = normalizeUrlForDuplicateCheck(item.url || "");
+    const canonNorm = item.canonicalUrl ? normalizeUrlForDuplicateCheck(item.canonicalUrl) : "";
+    if (itemNorm === target || (canonNorm && canonNorm === target)) {
+      return item;
+    }
+  }
+  return null;
+}
+
+export function sortFolderLinksPinnedFirst(links = []) {
+  const list = Array.isArray(links) ? links : [];
+  if (list.length <= 1) return [...list];
+  return list
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const aPinned = Boolean(a.item?.isPinned ?? a.item?.is_pinned);
+      const bPinned = Boolean(b.item?.isPinned ?? b.item?.is_pinned);
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      if (aPinned && bPinned) {
+        const aTs = Date.parse(String(a.item?.pinnedAt || a.item?.pinned_at || "")) || 0;
+        const bTs = Date.parse(String(b.item?.pinnedAt || b.item?.pinned_at || "")) || 0;
+        if (aTs !== bTs) return bTs - aTs;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.item);
 }
 
 export function buildFolderInviteUrl(folder, role = "viewer", overrideUrl = "") {

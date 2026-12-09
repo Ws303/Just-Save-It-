@@ -1,15 +1,49 @@
 /**
- * Dual-mode API & MCP Client for Sharely Test Web App.
+ * Dual-mode API & MCP Client for Sherlink Web App.
  * - Live Mode: executes real fetch() requests against FastAPI backend (backend/main.py).
  * - Mock Mode: simulates exact contracts for backend/Ai, backend/Login, backend/Database & 13 MCP tools.
  */
 import { AI_PROVIDER_PRESETS, COVER_CHOICES } from "../data/seed.js";
 import { safeHrefUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { store, generateUuid, inferPlatform, getFolderById, getLinkById, filterLinks, buildFolderInviteUrl } from "../state/store.js";
+import { store, generateUuid, inferPlatform, formatPlatformDisplayName, getFolderById, getLinkById, filterLinks, buildFolderInviteUrl } from "../state/store.js";
 import { getAuthMode } from "./routeGuard.js";
 import { buildAuthRedirectUrl, extractClaimsSummary, supabaseAuth } from "./supabaseAuth.js";
 import { disableWebPush } from "./pushClient.js";
 import { broadcastLocalChange, noteLocalMutation, stopRealtimeSync } from "./realtimeClient.js";
+
+export function buildInviteCreatePayload(optionsOrRole = "viewer") {
+  const opts = typeof optionsOrRole === "string" ? { role: optionsOrRole } : (optionsOrRole || {});
+  const role = opts.role === "editor" ? "editor" : "viewer";
+  const body = { role };
+  const expiry = opts.expiry || (opts.neverExpires ? "never" : null);
+  if (opts.neverExpires || expiry === "never") {
+    body.never_expires = true;
+  } else if (typeof opts.expiresInMinutes === "number" && opts.expiresInMinutes > 0) {
+    body.expires_in_minutes = opts.expiresInMinutes;
+  } else if (typeof opts.expiresInDays === "number" && opts.expiresInDays > 0) {
+    body.expires_in_days = opts.expiresInDays;
+  } else if (expiry === "30m") {
+    body.expires_in_minutes = 30;
+  } else if (expiry === "1h") {
+    body.expires_in_minutes = 60;
+  } else if (expiry === "6h") {
+    body.expires_in_minutes = 360;
+  } else if (expiry === "12h") {
+    body.expires_in_minutes = 720;
+  } else if (expiry === "1d") {
+    body.expires_in_days = 1;
+  } else {
+    body.expires_in_days = 7;
+  }
+  const rawMax = opts.maxUses ?? opts.max_uses;
+  if (rawMax !== "" && rawMax !== null && typeof rawMax !== "undefined") {
+    const parsedMax = Number(rawMax);
+    if (Number.isInteger(parsedMax) && parsedMax > 0) {
+      body.max_uses = parsedMax;
+    }
+  }
+  return body;
+}
 
 const WORKSPACE_CACHE_PREFIX = "sharely_workspace_cache_v1:";
 const WORKSPACE_CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7;
@@ -110,7 +144,7 @@ function mapBackendFolder(f, idx) {
     inviteSlug: String(f.id || "").slice(0, 8),
     baseExternalCount: 0,
     ...f,
-    cover: f.cover_url || f.cover || COVER_CHOICES[idx % COVER_CHOICES.length]?.src || "./assets/covers/coffee.png",
+    cover: f.cover_url || f.cover || null,
     sharedCount: f.member_count ?? f.sharedCount ?? (f.is_shared ? 2 : 0),
   };
 }
@@ -256,15 +290,51 @@ export function inferContentType(item = {}) {
   const raw = String(item.content_type || item.contentType || "").trim().toLowerCase();
   const embedType = String(item.embed_type || "none").toLowerCase();
   const platform = String(item.platform || "").toLowerCase();
-  const url = String(item.url || "").toLowerCase();
+  const url = String(item.canonical_url || item.canonicalUrl || item.url || "").toLowerCase();
   const mediaItems = Array.isArray(item.media_items) ? item.media_items.filter(Boolean) : [];
-  if (raw === "video" || embedType === "youtube" || embedType === "tiktok" || embedType === "vimeo" || platform === "youtube" || platform === "tiktok" || /youtube\.com|youtu\.be|tiktok\.com|vimeo\.com|\.mp4\b/i.test(url)) {
+  const hasYtVideoTarget =
+    /[?&]v=[^&#]+/.test(url) ||
+    /youtu\.be\/[^/?#]+/.test(url) ||
+    /youtube\.com\/(?:watch(?:\/|\?|$)|embed\/[^/?#]+|shorts\/[^/?#]+|live\/[^/?#]+)/.test(url);
+  const explicitNonVideoPost = raw === "post" || raw === "social";
+  const isYtNonVideo =
+    /youtube\.com\/(?:post\/|@|channel\/|c\/|user\/)/.test(url) && !hasYtVideoTarget;
+  const isTtNonVideo =
+    /tiktok\.com/.test(url) &&
+    (/\/photo\//.test(url) || /tiktok\.com\/@[^/?#]+\/?(?:\?|$)/.test(url));
+  const isYtVideoUrl = hasYtVideoTarget;
+  const isTtVideoUrl = /tiktok\.com\/@[^/]+\/video\//.test(url) || /(?:vt|vm)\.tiktok\.com\//.test(url);
+  if (
+    raw === "video" ||
+    (!explicitNonVideoPost &&
+      !isYtNonVideo &&
+      !isTtNonVideo &&
+      (embedType === "youtube" ||
+        embedType === "tiktok" ||
+        embedType === "vimeo" ||
+        isYtVideoUrl ||
+        isTtVideoUrl ||
+        /vimeo\.com|\.mp4\b/i.test(url)))
+  ) {
     return "video";
   }
-  if (raw === "image" || (mediaItems.length > 0 && embedType === "none" && !["instagram", "facebook", "x", "reddit"].includes(platform)) || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(url)) {
+  if (
+    raw === "image" ||
+    (mediaItems.length > 0 &&
+      embedType === "none" &&
+      !["instagram", "facebook", "x", "reddit", "youtube", "tiktok"].includes(platform)) ||
+    /\.(png|jpe?g|webp|gif)(\?|$)/i.test(url)
+  ) {
     return "image";
   }
-  if (raw === "social" || raw === "post" || ["instagram", "facebook", "x", "twitter", "reddit", "threads", "lemon8"].includes(platform) || ["instagram", "facebook", "x", "reddit"].includes(embedType)) {
+  if (
+    raw === "social" ||
+    raw === "post" ||
+    isYtNonVideo ||
+    isTtNonVideo ||
+    ["instagram", "facebook", "x", "twitter", "reddit", "threads", "lemon8"].includes(platform) ||
+    ["instagram", "facebook", "x", "reddit"].includes(embedType)
+  ) {
     return "social";
   }
   return "article";
@@ -298,9 +368,11 @@ export function mapBackendItemToUi(item, reminderMap = {}) {
 
   return {
     id: item.id,
+    ownerId: item.owner_id ?? item.ownerId ?? null,
     folderId: item.folder_id ?? null,
-    platform: item.platform || inferredPlat,
+    platform: formatPlatformDisplayName(item.platform, item.url) || inferredPlat,
     url: item.url,
+    canonicalUrl: item.canonical_url || null,
     domain,
     title: item.title || item.url,
     description: item.description || "",
@@ -308,12 +380,19 @@ export function mapBackendItemToUi(item, reminderMap = {}) {
     media_items: mediaItems,
     embed_url: item.embed_url || null,
     embed_type: item.embed_type || "none",
+    enrichStatus: item.enrich_status || null,
+    previewStatus:
+      item.preview_status ||
+      item.previewStatus ||
+      (item.enrich_error === "private_or_restricted" ? "private_or_restricted" : "ok"),
     savedAgo: item.savedAgo || "เมื่อสักครู่",
     savedAt: item.saved_at || null,
     status: mapBackendStatusToUi(item.status),
     workflowStatus: normalizeWorkflowStatus(item.status),
     contentType: inferContentType({ ...item, platform: item.platform || inferredPlat, media_items: mediaItems }),
     favorite: Boolean(item.is_favorite ?? item.favorite),
+    isPinned: Boolean(item.is_pinned ?? item.isPinned),
+    pinnedAt: item.pinned_at ?? item.pinnedAt ?? null,
     tags,
     note: item.note ?? item.user_note ?? "",
     aiSummary: item.ai_summary || item.aiSummary || "",
@@ -507,6 +586,7 @@ async function dispatchRequest({
       return staleAuthResult();
     }
 
+    let refreshNetworkError = false;
     if (
       resp.status === 401 &&
       !skipAuthRefresh &&
@@ -525,6 +605,8 @@ async function dispatchRequest({
         if (!isAuthContextCurrent(startKey)) {
           return staleAuthResult();
         }
+      } else if (refreshed.status === 0) {
+        refreshNetworkError = true;
       }
     }
 
@@ -541,7 +623,7 @@ async function dispatchRequest({
       error: resp.ok ? null : parsed?.detail || `HTTP ${resp.status}`,
     });
 
-    if (isAuthContextCurrent(startKey) && resp.status === 401 && !skipUnauthRedirect && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/register")) {
+    if (isAuthContextCurrent(startKey) && resp.status === 401 && !refreshNetworkError && !skipUnauthRedirect && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/register")) {
       clearSessionAndSdk({
         redirectToLogin: store.state.ui.authGuardEnabled !== false,
         authError: parsed?.detail || "เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)",
@@ -608,7 +690,7 @@ export const apiClient = {
     if (!item) return { ok: false, error: "ไม่พบ item_id ที่ต้องการ" };
 
     const forceRefresh = opts.forceRefresh ?? store.state.api.summarizeOptions.forceRefresh;
-    const saveToNote = opts.saveToNote ?? store.state.api.summarizeOptions.saveToNote;
+    const saveToNote = Boolean(opts.saveToNote ?? false);
     const { headers, aiConfigBody, preset } = buildAiHeadersAndConfig();
 
     const body = {
@@ -850,6 +932,8 @@ export const apiClient = {
       coverUrl,
       media_items: mediaItems,
       embed_url: embedUrl,
+      embed_type: embedType,
+      previewStatus: payload.preview_status || previewData.preview_status || "ok",
       savedAgo: "เมื่อสักครู่",
       status: mapBackendStatusToUi(resolvedStatus),
       favorite: isFav,
@@ -912,6 +996,7 @@ export const apiClient = {
 
     const newItem = res.ok && res.data?.id ? { ...localFallback, ...mapBackendItemToUi(res.data) } : localFallback;
     const wasDeduplicated = Boolean(res.data?.deduplicated);
+    newItem.deduplicated = wasDeduplicated;
     const existingIdx = store.state.data.links.findIndex((item) => item !== optimisticItem && item.id === newItem.id);
     const optIdx = optimisticItem ? store.state.data.links.indexOf(optimisticItem) : -1;
 
@@ -985,12 +1070,51 @@ export const apiClient = {
     const startKey = getAuthContextKey();
     const item = getLinkById(itemId);
     if (!item) return null;
-    const prevSnapshot = { ...item, tags: Array.isArray(item.tags) ? [...item.tags] : [] };
+    const rollbackFields = {};
+    const snapshotField = (key) => {
+      if (!(key in rollbackFields)) {
+        rollbackFields[key] = Array.isArray(item[key]) ? [...item[key]] : item[key];
+      }
+    };
+    for (const key of Object.keys(updates || {})) {
+      snapshotField(key);
+    }
+    if ("status" in updates) {
+      snapshotField("status");
+      snapshotField("workflowStatus");
+    }
+    if ("isPinned" in updates || "is_pinned" in updates) {
+      snapshotField("isPinned");
+      snapshotField("pinnedAt");
+    }
+    if ("folderId" in updates || "folder_id" in updates) {
+      snapshotField("folderId");
+      if (!("isPinned" in updates || "is_pinned" in updates)) {
+        snapshotField("isPinned");
+        snapshotField("pinnedAt");
+      }
+    }
+    if ("favorite" in updates || "is_favorite" in updates) snapshotField("favorite");
+    if ("note" in updates || "user_note" in updates) snapshotField("note");
+    if ("tags" in updates || "tag_names" in updates) snapshotField("tags");
+
     Object.assign(item, updates);
     if ("status" in updates) {
       const nextWorkflow = normalizeWorkflowStatus(updates.status);
       item.status = mapBackendStatusToUi(nextWorkflow);
       item.workflowStatus = nextWorkflow;
+    }
+    if ("isPinned" in updates || "is_pinned" in updates) {
+      const nextPin = Boolean(updates.is_pinned ?? updates.isPinned);
+      item.isPinned = nextPin;
+      item.pinnedAt = nextPin ? new Date().toISOString() : null;
+    }
+    if (("folderId" in updates || "folder_id" in updates) && !("isPinned" in updates || "is_pinned" in updates)) {
+      const nextFid = updates.folder_id !== undefined ? updates.folder_id : updates.folderId;
+      if (nextFid !== rollbackFields.folderId) {
+        item.isPinned = false;
+        item.pinnedAt = null;
+      }
     }
     store.emit();
 
@@ -1011,6 +1135,9 @@ export const apiClient = {
     if ("favorite" in updates || "is_favorite" in updates) {
       body.is_favorite = Boolean(updates.is_favorite ?? updates.favorite);
     }
+    if ("isPinned" in updates || "is_pinned" in updates) {
+      body.is_pinned = Boolean(updates.is_pinned ?? updates.isPinned);
+    }
     if ("tags" in updates || "tag_names" in updates) {
       const cleanTags = (updates.tag_names ?? updates.tags ?? [])
         .map((t) => String(t).replace(/^#/, "").trim())
@@ -1030,10 +1157,15 @@ export const apiClient = {
       return null;
     }
     if (store.state.api.mode === "live" && !res.ok) {
-      Object.assign(item, prevSnapshot);
+      Object.assign(item, rollbackFields);
       store.showToast(res.error || "อัปเดตรายการไม่สำเร็จ");
       store.emit();
       return null;
+    }
+    if (res.ok && res.data && typeof res.data === "object") {
+      if ("is_pinned" in res.data) item.isPinned = Boolean(res.data.is_pinned);
+      if ("pinned_at" in res.data) item.pinnedAt = res.data.pinned_at ?? null;
+      if ("title" in res.data && res.data.title) item.title = res.data.title;
     }
     store.rebuildNotificationsFromWorkspace();
     saveWorkspaceCache();
@@ -1096,6 +1228,25 @@ export const apiClient = {
     return res;
   },
 
+  async resolveItemVideo(itemId) {
+    if (!itemId) return { ok: false, data: { video_url: null } };
+    const startKey = getAuthContextKey();
+    const res = await dispatchRequest({
+      method: "GET",
+      path: `/api/items/${encodeURIComponent(itemId)}/video`,
+      body: null,
+      skipUnauthRedirect: true,
+      mockHandler: () => ({
+        status: 200,
+        data: { item_id: itemId, video_url: null },
+      }),
+    });
+    if (!isAuthContextCurrent(startKey)) {
+      return staleAuthResult();
+    }
+    return res;
+  },
+
   async deleteLink(itemId) {
     const startKey = getAuthContextKey();
     const idx = store.state.data.links.findIndex((l) => l.id === itemId);
@@ -1129,25 +1280,68 @@ export const apiClient = {
     return true;
   },
 
-  async saveFolder({ folderId = null, name, emoji = "📁", cover }) {
+  async uploadFolderCover(fileOrDataUrl, filenameHint = "cover.png") {
+    let imageBase64 = "";
+    let filename = String(filenameHint || "cover.png");
+    if (typeof fileOrDataUrl === "string") {
+      imageBase64 = fileOrDataUrl.trim();
+    } else if (fileOrDataUrl && typeof fileOrDataUrl === "object") {
+      filename = String(fileOrDataUrl.name || filename);
+      if (typeof FileReader !== "undefined") {
+        imageBase64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("อ่านไฟล์รูปภาพไม่สำเร็จ"));
+          reader.readAsDataURL(fileOrDataUrl);
+        });
+      }
+    }
+    if (!imageBase64) {
+      return { ok: false, status: 400, error: "ไม่พบข้อมูลรูปภาพสำหรับอัปโหลด" };
+    }
+    return dispatchRequest({
+      method: "POST",
+      path: "/api/folders/cover-upload",
+      body: { image_base64: imageBase64, filename },
+      skipUnauthRedirect: true,
+      mockHandler: () => ({
+        status: 201,
+        data: { cover_url: imageBase64 },
+      }),
+    });
+  },
+
+  async saveFolder({ folderId = null, name, emoji = "", cover, resetCover = false }) {
     const startKey = getAuthContextKey();
     const cleanName = String(name || "").trim() || "โฟลเดอร์ใหม่";
-    const cleanEmoji = emoji || "📁";
+    const cleanEmoji = emoji || "";
+    const hasCoverPatch = resetCover || cover !== undefined;
+    const nextCoverValue = resetCover || cover === null ? null : cover || undefined;
     if (folderId) {
       const folder = getFolderById(folderId);
       if (!folder) return null;
       const prev = { name: folder.name, emoji: folder.emoji, cover: folder.cover };
       folder.name = cleanName;
       folder.emoji = cleanEmoji;
-      if (cover) folder.cover = cover;
+      if (hasCoverPatch) {
+        folder.cover = nextCoverValue ?? null;
+      }
       noteLocalMutation();
       store.emit();
+      const patchBody = {
+        name: cleanName,
+        emoji: cleanEmoji,
+        ...(hasCoverPatch ? { cover_url: nextCoverValue ?? null } : {}),
+      };
       const res = await dispatchRequest({
         method: "PATCH",
         path: `/api/folders/${folderId}`,
-        body: { name: cleanName, emoji: cleanEmoji, ...(cover ? { cover_url: cover } : {}) },
+        body: patchBody,
         skipUnauthRedirect: true,
-        mockHandler: () => ({ status: 200, data: folder }),
+        mockHandler: () => ({
+          status: 200,
+          data: { ...folder, cover_url: folder.cover },
+        }),
       });
       if (!isAuthContextCurrent(startKey)) {
         return null;
@@ -1161,7 +1355,11 @@ export const apiClient = {
       if (res.ok && res.data && typeof res.data === "object") {
         if (res.data.name) folder.name = res.data.name;
         if (res.data.emoji) folder.emoji = res.data.emoji;
-        if (res.data.cover_url || res.data.cover) folder.cover = res.data.cover_url || res.data.cover;
+        if ("cover_url" in res.data) {
+          folder.cover = res.data.cover_url || null;
+        } else if ("cover" in res.data) {
+          folder.cover = res.data.cover || null;
+        }
       }
       store.rebuildNotificationsFromWorkspace();
       saveWorkspaceCache();
@@ -1170,7 +1368,7 @@ export const apiClient = {
       return folder;
     }
 
-    const resolvedCover = cover || "./assets/covers/project.png";
+    const resolvedCover = resetCover || !cover ? null : cover;
     const fallbackFolder = {
       id: generateUuid(),
       name: cleanName,
@@ -1187,7 +1385,7 @@ export const apiClient = {
       path: "/api/folders",
       body: { name: cleanName, emoji: cleanEmoji, cover_url: resolvedCover },
       skipUnauthRedirect: true,
-      mockHandler: () => ({ status: 201, data: fallbackFolder }),
+      mockHandler: () => ({ status: 201, data: { ...fallbackFolder, cover_url: resolvedCover } }),
     });
     if (!isAuthContextCurrent(startKey)) {
       return null;
@@ -1196,7 +1394,10 @@ export const apiClient = {
       store.showToast(res.error || "สร้างโฟลเดอร์ไม่สำเร็จ");
       return null;
     }
-    const finalFolder = res.ok && res.data?.id ? { ...fallbackFolder, ...res.data, cover: res.data.cover_url || resolvedCover } : fallbackFolder;
+    const finalFolder =
+      res.ok && res.data?.id
+        ? { ...fallbackFolder, ...res.data, cover: res.data.cover_url ?? res.data.cover ?? resolvedCover }
+        : fallbackFolder;
     store.state.data.folders.push(finalFolder);
     store.rebuildNotificationsFromWorkspace();
     saveWorkspaceCache();
@@ -1447,28 +1648,45 @@ export const apiClient = {
     return res;
   },
 
-  async createFolderInvite(folderId, role = "viewer") {
-    const folder = getFolderById(folderId) || store.state.data.folders[0];
-    const slug = folder?.inviteSlug || `f-${Math.random().toString(36).slice(2, 8)}`;
+  async createFolderInvite(folderId, optionsOrRole = "viewer") {
+    const startKey = getAuthContextKey();
+    const folder = getFolderById(folderId);
+    const slug = (folder?.inviteSlug && !folder?.inviteUrl ? folder.inviteSlug : null) || `inv-${Math.random().toString(36).slice(2, 10)}`;
+    const payload = buildInviteCreatePayload(optionsOrRole);
     const res = await dispatchRequest({
       method: "POST",
       path: `/api/folders/${folderId}/invites`,
-      body: { role: role === "editor" ? "editor" : "viewer", expires_in_days: 7 },
+      body: payload,
       skipUnauthRedirect: true,
-      mockHandler: () => ({
-        status: 201,
-        data: {
-          token: slug,
-          folder_id: folderId,
-          role,
-          invite_url: buildFolderInviteUrl({ id: folderId, inviteSlug: slug }, role),
-        },
-      }),
+      mockHandler: () => {
+        let expiresAt = null;
+        if (!payload.never_expires) {
+          const mins = payload.expires_in_minutes || (payload.expires_in_days || 7) * 1440;
+          expiresAt = new Date(Date.now() + mins * 60000).toISOString();
+        }
+        return {
+          status: 201,
+          data: {
+            token: slug,
+            folder_id: folderId,
+            role: payload.role,
+            expires_at: expiresAt,
+            never_expires: Boolean(payload.never_expires),
+            max_uses: payload.max_uses ?? null,
+            use_count: 0,
+            invite_url: buildFolderInviteUrl({ id: folderId, inviteSlug: slug }, payload.role),
+          },
+        };
+      },
     });
-    if (res.ok && res.data?.invite_url && folder) {
-      folder.inviteUrl = res.data.invite_url;
-      folder.inviteSlug = res.data.token || slug;
-      folder.sharedCount = Math.max(folder.sharedCount || 0, 1);
+    if (!isAuthContextCurrent(startKey)) {
+      return staleAuthResult();
+    }
+    const latestFolder = getFolderById(folderId);
+    if (res.ok && res.data?.invite_url && latestFolder) {
+      latestFolder.inviteUrl = res.data.invite_url;
+      latestFolder.inviteSlug = res.data.token || slug;
+      latestFolder.sharedCount = Math.max(latestFolder.sharedCount || 0, 1);
       store.emit();
     }
     return res;
@@ -1709,6 +1927,8 @@ export const apiClient = {
               status: mapped.status,
               workflowStatus: mapped.workflowStatus,
               favorite: mapped.favorite,
+              isPinned: mapped.isPinned,
+              pinnedAt: mapped.pinnedAt,
               note: mapped.note,
               aiSummary: mapped.aiSummary,
               aiCached: mapped.aiCached,

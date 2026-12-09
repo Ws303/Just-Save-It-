@@ -1,10 +1,12 @@
 /**
- * Application Entrypoint, Event Dispatcher & Focus-Preserving Renderer for Sharely Test Web App.
+ * Application Entrypoint, Event Dispatcher & Focus-Preserving Renderer for Sherlink Web App.
  */
 import { COVER_CHOICES, FOLDER_NAME_SUGGESTIONS } from "./data/seed.js";
 import {
   store,
   inferPlatform,
+  filterLinks,
+  sortFolderLinksPinnedFirst,
   getFolderById,
   getLinkById,
   isQaModeEnabled,
@@ -18,6 +20,7 @@ import { apiClient } from "./services/apiClient.js";
 import {
   getAuthMode,
   hasValidSession,
+  hasRefreshableSession,
   isProtectedScreen,
   isProtectedViewport,
   handleSupabaseAuthChange,
@@ -36,13 +39,26 @@ import {
 } from "./screens/auth.js";
 import { renderHomeScreen, renderHomeLinksSectionInner } from "./screens/home.js";
 import {
+  WATCH_LATER_FOLDER_ID,
   renderFoldersScreen,
   renderFolderDetailScreen,
   renderFolderSheets,
   renderFoldersGridInner,
   renderFolderDetailLinksInner,
+  getLinksForFolderDetail,
+  resolveFolderDetailTarget,
 } from "./screens/folders.js";
-import { renderLinkDetailScreen, renderSavedPreviewScreen, renderSaveAndReminderSheets } from "./screens/links.js";
+import {
+  canEditItemTitle,
+  canPinItemInFolder,
+  formatPostDetailTitleAndDesc,
+  renderLinkDetailScreen,
+  renderSavedPreviewScreen,
+  renderSaveAndReminderSheets,
+  renderDuplicateUrlWarningBanner,
+  isGenericOrNoisyTitle,
+  resolveDetailNavIds,
+} from "./screens/links.js";
 import { renderAiScreen } from "./screens/ai.js";
 import {
   renderProfileScreen,
@@ -62,6 +78,32 @@ import {
 import { renderTestbedPanel } from "./screens/testbed.js";
 
 const appEl = document.getElementById("app");
+
+function captureAuthSnapshot() {
+  return {
+    gen: store.state.api?.authGeneration || 0,
+    uid: String(store.state.data.user?.id || ""),
+  };
+}
+
+function isSameAuthSnapshot(snap) {
+  return (
+    Boolean(snap) &&
+    (store.state.api?.authGeneration || 0) === snap.gen &&
+    String(store.state.data.user?.id || "") === snap.uid
+  );
+}
+
+function isFolderOwnerRole(folder, memberBundle = null) {
+  if (!folder) return false;
+  const role = String(memberBundle?.caller_role || folder.role || "")
+    .trim()
+    .toLowerCase();
+  return !role || role === "owner";
+}
+
+let _folderCoverUploadSeq = 0;
+let _aiTestSeq = 0;
 
 function renderActiveMobileScreen(state) {
   switch (state.ui.screen) {
@@ -108,9 +150,9 @@ function renderSimulatedHostApp(appName) {
     <div class="simulated-host-app">
       <div class="sim-host-topbar">
         <button style="background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:20px;padding:5px 12px;font-size:11.5px;cursor:pointer;" data-close-host-app="1">
-          ✕ ปิดโหมดจำลองแอป
+          ปิดโหมดจำลองแอป
         </button>
-        <span style="font-weight:700;">${isTikTok ? "🎵 TikTok (กำลังเล่นคลิป)" : isIG ? "📸 Instagram Reels" : isYT ? "▶️ YouTube" : "𝕏 X"}</span>
+        <span style="font-weight:700;">${isTikTok ? "TikTok (กำลังเล่นคลิป)" : isIG ? "Instagram Reels" : isYT ? "YouTube" : "𝕏 X"}</span>
         <span style="font-size:11px;opacity:0.85;">Host App</span>
       </div>
       <div class="sim-host-content" style="background-image:url('./assets/covers/coffee.png');">
@@ -131,7 +173,7 @@ function renderSimulatedHostApp(appName) {
         <div class="sim-host-meta">
           <strong style="font-size:15px;">${isTikTok ? "@minimal.lifestyle" : isIG ? "@cafe.hopping" : "@traveler.bkk"}</strong>
           <p style="margin:0;font-size:13px;line-height:1.4;opacity:0.95;">
-            ${isTikTok ? "TikTok - Make Your Day ✨ แนะนำคลิปไวรัลยอดนิยม" : "รีวิวคาเฟ่มินิมอลย่านอารีย์ 2026"}
+            ${isTikTok ? "TikTok - Make Your Day — แนะนำคลิปไวรัลยอดนิยม" : "รีวิวคาเฟ่มินิมอลย่านอารีย์ 2026"}
           </p>
         </div>
       </div>
@@ -144,7 +186,7 @@ function renderViewportContent(state) {
   if (state.ui.viewportMode === "web") {
     return `
       ${renderWebView(state)}
-      ${state.ui.activeSheet ? `<div class="pc-modal-portal">${[renderPostMenuAndDialog(state.ui, state.data.links), renderFolderSheets(state), renderSaveAndReminderSheets(state), renderProfileSheets(state)].join("")}</div>` : ""}
+      ${state.ui.activeSheet ? `<div class="pc-modal-portal">${[renderPostMenuAndDialog(state.ui, state.data.links, state.data.folders), renderFolderSheets(state), renderSaveAndReminderSheets(state), renderProfileSheets(state)].join("")}</div>` : ""}
       ${state.ui.toast ? `<div class="toast-banner pc-toast-banner">${escHtml(state.ui.toast)}</div>` : ""}
     `;
   }
@@ -153,7 +195,7 @@ function renderViewportContent(state) {
   }
 
   const sheetsHtml = [
-    renderPostMenuAndDialog(state.ui, state.data.links),
+    renderPostMenuAndDialog(state.ui, state.data.links, state.data.folders),
     renderFolderSheets(state),
     renderSaveAndReminderSheets(state),
     renderProfileSheets(state),
@@ -164,7 +206,7 @@ function renderViewportContent(state) {
 
   return `
     <div class="phone-bezel ${isQaModeEnabled() ? "qa-bezel" : "responsive-mobile"}">
-      <main class="phone-frame" aria-label="Just Save It">
+      <main class="phone-frame" aria-label="Sherlink">
         ${hostAppBackdrop}
         ${renderActiveMobileScreen(state)}
         ${sheetsHtml}
@@ -213,7 +255,7 @@ function renderApp() {
           ? "err"
           : "";
 
-  const isUnlocked = hasValidSession(state) || state.ui.authGuardEnabled === false;
+  const isUnlocked = hasRefreshableSession(state) || state.ui.authGuardEnabled === false;
   const quickButtons = [
     { id: "login", label: "10 Login", protected: false },
     { id: "home", label: "11 Home", protected: true },
@@ -239,8 +281,8 @@ function renderApp() {
         ${renderViewportContent(state)}
         ${
           showQaToggle
-            ? `<button class="qa-floating-toggle" data-action="toggle-qa-panel" title="เปิด QA & API Testbed Panel">
-          🛠️ QA &amp; API
+            ? `<button class="qa-floating-toggle" data-action="toggle-qa-panel" title="เปิด QA & API Testbed Panel" style="display:inline-flex;align-items:center;gap:6px;">
+          ${icons.shield(14)} <span>QA &amp; API</span>
         </button>`
             : ""
         }
@@ -251,7 +293,7 @@ function renderApp() {
         <header class="tb-topbar">
           <div class="tb-brand">
             <span style="color:var(--theme-swatch);display:inline-flex;">${icons.cherry(22)}</span>
-            <span class="tb-brand-logo">Sharely</span>
+            <span class="tb-brand-logo">Sherlink</span>
             <span class="tb-pill-badge">Interactive UI &amp; Backend Testbed</span>
           </div>
 
@@ -299,7 +341,7 @@ function renderApp() {
                     (b.id === "reminderSheet" && state.ui.activeSheet?.type === "reminder") ||
                     (b.id === "inviteSheet" && state.ui.activeSheet?.type === "invite") ||
                     (state.ui.viewportMode === "mobile" && !state.ui.activeSheet && state.ui.screen === b.id);
-                  return `<button class="tb-qbtn ${isActive ? "active" : ""}" data-quick-jump="${b.id}">${b.protected && !isUnlocked ? "🔒 " : ""}${b.label}</button>`;
+                  return `<button class="tb-qbtn ${isActive ? "active" : ""}" data-quick-jump="${b.id}" style="display:inline-flex;align-items:center;gap:4px;">${b.protected && !isUnlocked ? icons.lock(12) : ""}${b.label}</button>`;
                 })
                 .join("")}
             </div>
@@ -425,6 +467,7 @@ async function copyText(text) {
 }
 
 const _autoEnrichedItemIds = new Set();
+const _failedDirectVideoIds = new Set();
 const scheduleSearchEmit = createFrameCoalescer(() => store.emit());
 
 function patchSearchResultsInPlace(scope, prevValue, nextValue) {
@@ -486,10 +529,18 @@ function patchSearchResultsInPlace(scope, prevValue, nextValue) {
 function maybeAutoEnrichItem(itemId) {
   if (!itemId || store.state.api.mode !== "live" || _autoEnrichedItemIds.has(itemId)) return;
   const item = getLinkById(itemId);
-  if (!item) return;
+  if (!item || item.previewStatus === "private_or_restricted" || item.enrichStatus === "failed") return;
   const desc = String(item.description || "").trim();
-  const isYt = /youtube\.com|youtu\.be/i.test(String(item.url || "")) || String(item.platform || "").toLowerCase() === "youtube";
-  const needsEnrich = !item.coverUrl || !desc || (isYt && !item.embed_url);
+  const targetUrl = String(item.canonicalUrl || item.url || "");
+  const isYt = /youtube\.com|youtu\.be/i.test(targetUrl) || String(item.platform || "").toLowerCase() === "youtube";
+  const isYtPlaceholderDesc = isYt && (desc.startsWith("By ") || desc.startsWith("วิดีโอ YouTube"));
+  const hasGenericTitle = isGenericOrNoisyTitle(item.title, item.platform, targetUrl);
+  const needsEnrich =
+    !item.coverUrl ||
+    !desc ||
+    isYtPlaceholderDesc ||
+    hasGenericTitle ||
+    (isYt && !item.embed_url && !/youtube\.com\/(?:post\/|@|channel\/|c\/|user\/)/i.test(targetUrl));
   if (!needsEnrich) return;
   _autoEnrichedItemIds.add(itemId);
   apiClient.refreshItemPreview(itemId, { silent: true }).catch(() => {});
@@ -531,6 +582,8 @@ appEl.addEventListener("input", (e) => {
     }
   } else if (el.dataset.bindNoteDraft !== undefined) {
     ui.noteDraft = el.value;
+  } else if (el.dataset.bindTitleDraft !== undefined) {
+    ui.titleDraft = el.value;
   } else if (el.dataset.bindTagDraft !== undefined) {
     ui.tagDraft = el.value;
   } else if (el.dataset.bindInlineFolderName !== undefined) {
@@ -544,6 +597,10 @@ appEl.addEventListener("input", (e) => {
     const { platform, domain } = inferPlatform(el.value);
     ui.activeSheet.draft.platform = platform;
     ui.activeSheet.draft.domain = domain;
+    const dupHost = document.querySelector("[data-dup-warning-host]");
+    if (dupHost) {
+      dupHost.innerHTML = renderDuplicateUrlWarningBanner(el.value, data.links || [], data.folders || []);
+    }
   } else if (el.dataset.bindSaveTitle && ui.activeSheet?.type === "saveLink") {
     ui.activeSheet.draft.title = el.value;
   } else if (el.dataset.bindSaveNote && ui.activeSheet?.type === "saveLink") {
@@ -554,6 +611,9 @@ appEl.addEventListener("input", (e) => {
     ui.activeSheet.time = el.value;
   } else if (el.dataset.bindAiEndpoint) {
     data.aiConfig.endpointUrl = el.value;
+    store.save();
+  } else if (el.dataset.bindAiModel) {
+    data.aiConfig.model = el.value;
     store.save();
   } else if (el.dataset.bindAiKey) {
     data.aiConfig.apiKey = el.value;
@@ -580,10 +640,54 @@ appEl.addEventListener("input", (e) => {
   }
 });
 
-appEl.addEventListener("change", (e) => {
+appEl.addEventListener("change", async (e) => {
   const el = e.target;
+  const ui = store.state.ui;
   if (el.dataset.selectTestItem) {
-    store.state.ui.activeLinkId = el.value;
+    ui.activeLinkId = el.value;
+    ui.descExpanded = false;
+    store.emit();
+  } else if (el.dataset.folderCoverInput) {
+    const file = el.files?.[0];
+    const targetSheet = ui.activeSheet;
+    if (!file || !targetSheet) return;
+    if (file.size > 5 * 1024 * 1024) {
+      ui.folderCoverError = "ไฟล์รูปต้องมีขนาดไม่เกิน 5 MB";
+      store.emit();
+      return;
+    }
+    const startAuth = captureAuthSnapshot();
+    const uploadSeq = (_folderCoverUploadSeq += 1);
+    ui.folderCoverUploading = true;
+    ui.folderCoverError = "";
+    store.emit();
+    try {
+      const res = await apiClient.uploadFolderCover(file);
+      if (ui.activeSheet !== targetSheet || !isSameAuthSnapshot(startAuth)) {
+        return;
+      }
+      if (res?.ok && res.data?.cover_url) {
+        targetSheet.coverDraft = res.data.cover_url;
+        targetSheet.resetCover = false;
+        store.showToast("อัปโหลดรูปปกเรียบร้อย");
+      } else {
+        ui.folderCoverError = res?.error || "อัปโหลดรูปปกไม่สำเร็จ";
+      }
+    } catch (err) {
+      if (ui.activeSheet === targetSheet && isSameAuthSnapshot(startAuth)) {
+        ui.folderCoverError = err?.message || "อัปโหลดรูปปกไม่สำเร็จ";
+      }
+    } finally {
+      if (uploadSeq === _folderCoverUploadSeq && isSameAuthSnapshot(startAuth)) {
+        ui.folderCoverUploading = false;
+        store.emit();
+      }
+    }
+  } else if (el.dataset.inviteExpiry) {
+    ui.inviteExpiry = el.value || "7d";
+    store.emit();
+  } else if (el.dataset.inviteMaxUses !== undefined) {
+    ui.inviteMaxUses = el.value ?? "";
     store.emit();
   } else if (el.dataset.toggleForceRefresh) {
     store.state.api.summarizeOptions.forceRefresh = el.checked;
@@ -592,13 +696,13 @@ appEl.addEventListener("change", (e) => {
     store.state.api.summarizeOptions.saveToNote = el.checked;
     store.emit();
   } else if (el.dataset.toggleAuthGuard) {
-    store.state.ui.authGuardEnabled = el.checked;
+    ui.authGuardEnabled = el.checked;
     if (
       el.checked &&
       !hasValidSession(store.state) &&
-      (isProtectedScreen(store.state.ui.screen) || isProtectedViewport(store.state.ui.viewportMode))
+      (isProtectedScreen(ui.screen) || isProtectedViewport(ui.viewportMode))
     ) {
-      store.navigate(store.state.ui.screen, { viewportMode: store.state.ui.viewportMode });
+      store.navigate(ui.screen, { viewportMode: ui.viewportMode });
     } else {
       store.emit();
     }
@@ -608,10 +712,10 @@ appEl.addEventListener("change", (e) => {
   } else if (el.dataset.toggleSeen) {
     apiClient.patchLink(el.dataset.toggleSeen, { status: el.checked ? "read" : "unread" });
   } else if (el.dataset.csvFolder !== undefined) {
-    store.state.ui.csvExportFolderId = el.value || "all";
+    ui.csvExportFolderId = el.value || "all";
     store.emit();
   } else if (el.dataset.csvUnreadOnly !== undefined) {
-    store.state.ui.csvExportUnreadOnly = el.checked;
+    ui.csvExportUnreadOnly = el.checked;
     store.emit();
   }
 });
@@ -683,6 +787,9 @@ const PASSIVE_DATASET_KEYS = new Set([
   "delta",
 ]);
 
+const _pinInFlightIds = new Set();
+const _titleSaveInFlightIds = new Set();
+
 function findInteractiveTarget(startEl) {
   let cur = startEl;
   while (cur && cur !== appEl) {
@@ -707,6 +814,25 @@ function findInteractiveTarget(startEl) {
   return null;
 }
 
+// Fallback cleanly to official embed iframe if a resolved CDN <video> stream expires or fails to play.
+appEl.addEventListener(
+  "error",
+  (e) => {
+    const el = e.target;
+    if (!el || el.tagName !== "VIDEO" || !el.classList?.contains("figma-preview-video")) return;
+    const ui = store.state.ui;
+    if (ui.activeLinkId) {
+      _failedDirectVideoIds.add(ui.activeLinkId);
+    }
+    if (ui.playingVideoDirectUrl) {
+      ui.playingVideoDirectUrl = "";
+      ui.videoPlaying = true;
+      store.emit();
+    }
+  },
+  true
+);
+
 // =========================================================
 // DELEGATED CLICK HANDLERS
 // =========================================================
@@ -729,6 +855,28 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "toggle-home-all-links") {
       ui.showAllHomeLinks = !ui.showAllHomeLinks;
+      store.emit();
+      return;
+    }
+    if (act === "toggle-desc-expand") {
+      ui.descExpanded = !ui.descExpanded;
+      store.emit();
+      return;
+    }
+    if (act === "trigger-folder-cover-upload") {
+      appEl.querySelector('[data-folder-cover-input="1"]')?.click();
+      return;
+    }
+    if (act === "reset-folder-cover" && ui.activeSheet) {
+      ui.activeSheet.coverDraft = null;
+      ui.activeSheet.resetCover = true;
+      ui.folderCoverError = "";
+      store.emit();
+      return;
+    }
+    if (act === "set-invite-role") {
+      const nextRole = d.role === "editor" ? "editor" : "viewer";
+      ui.sharePermission = nextRole;
       store.emit();
       return;
     }
@@ -771,16 +919,19 @@ appEl.addEventListener("click", async (e) => {
         return;
       }
       if (typeof window !== "undefined") {
+        const extPayload = {
+          accessToken: token,
+          refreshToken: store.state.api.refreshToken || "",
+          apiBaseUrl: store.state.api.baseUrl || "",
+          supabaseUrl: store.state.api.supabaseUrl || "",
+          supabaseAnonKey: store.state.api.supabaseAnonKey || "",
+        };
         window.postMessage(
-          {
-            type: "SHARELY_EXTENSION_CONNECT",
-            source: "sharely-web",
-            accessToken: token,
-            refreshToken: store.state.api.refreshToken || "",
-            apiBaseUrl: store.state.api.baseUrl || "",
-            supabaseUrl: store.state.api.supabaseUrl || "",
-            supabaseAnonKey: store.state.api.supabaseAnonKey || "",
-          },
+          { type: "SHERLINK_EXTENSION_CONNECT", source: "sherlink-web", ...extPayload },
+          window.location.origin
+        );
+        window.postMessage(
+          { type: "SHARELY_EXTENSION_CONNECT", source: "sharely-web", ...extPayload },
           window.location.origin
         );
       }
@@ -949,7 +1100,7 @@ appEl.addEventListener("click", async (e) => {
     if (act === "open-create-folder-sheet") {
       ui.createFolderSheetOpen = true;
       ui.inlineFolderName = "";
-      ui.inlineFolderEmoji = "☕";
+      ui.inlineFolderEmoji = "";
       store.emit();
       return;
     }
@@ -959,13 +1110,13 @@ appEl.addEventListener("click", async (e) => {
       return;
     }
     if (act === "select-inline-emoji") {
-      ui.inlineFolderEmoji = d.emoji || "📁";
+      ui.inlineFolderEmoji = d.emoji || "";
       store.emit();
       return;
     }
     if (act === "create-folder-inline") {
       const name = (ui.inlineFolderName || "").trim() || "โฟลเดอร์ใหม่";
-    const created = await apiClient.saveFolder({ name, emoji: ui.inlineFolderEmoji || "📁" });
+    const created = await apiClient.saveFolder({ name, emoji: ui.inlineFolderEmoji || "" });
     if (!created) return;
     ui.createFolderSheetOpen = false;
     ui.folderPickerSheetOpen = false;
@@ -999,6 +1150,44 @@ appEl.addEventListener("click", async (e) => {
       if (!res || res.aborted || ui.aiRequestId !== reqId || ui.activeLinkId !== targetId) return;
       ui.aiSummaryStatus = res.ok ? "success" : "error";
       store.showToast(res.ok ? "สรุปเนื้อหาด้วย AI สำเร็จ" : `สรุปไม่สำเร็จ: ${res.error || "ลองใหม่"}`);
+      return;
+    }
+    if (act === "open-edit-title") {
+      const item = getLinkById(d.id || ui.activeLinkId);
+      if (!item || !canEditItemTitle(item, data.folders, data.user?.id)) {
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
+      ui.titleEditing = true;
+      ui.titleDraft = (item ? formatPostDetailTitleAndDesc(item).displayTitle : "") || item?.title || "";
+      store.emit();
+      return;
+    }
+    if (act === "save-title-inline") {
+      const targetId = d.id || ui.activeLinkId;
+      if (!targetId || _titleSaveInFlightIds.has(targetId)) return;
+      const nextTitle = String(ui.titleDraft || "").trim();
+      if (!nextTitle) {
+        store.showToast("กรุณากรอกชื่อลิงก์");
+        return;
+      }
+      _titleSaveInFlightIds.add(targetId);
+      try {
+        const updated = await apiClient.patchLink(targetId, { title: nextTitle });
+        if (!updated) {
+          if (!store.state.ui.toast) store.showToast("อัปเดตชื่อลิงก์ไม่สำเร็จ กรุณาลองอีกครั้ง");
+          return;
+        }
+        ui.titleEditing = false;
+        store.showToast("อัปเดตชื่อลิงก์แล้ว");
+      } finally {
+        _titleSaveInFlightIds.delete(targetId);
+      }
+      return;
+    }
+    if (act === "cancel-title-edit") {
+      ui.titleEditing = false;
+      store.emit();
       return;
     }
     if (act === "toggle-note-edit") {
@@ -1056,20 +1245,77 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "carousel-prev" || act === "carousel-next" || act === "carousel-dot") {
       const item = getLinkById(d.id || ui.activeLinkId);
-      const total = item?.media_items?.length || 1;
+      const list = Array.isArray(item?.mediaItems) && item.mediaItems.length
+        ? item.mediaItems
+        : Array.isArray(item?.media_items)
+          ? item.media_items
+          : [];
+      const total = Math.max(1, list.length);
       if (act === "carousel-dot") ui.carouselIndex = Number(d.index || 0) % total;
-      else if (act === "carousel-prev") ui.carouselIndex = (ui.carouselIndex - 1 + total) % total;
-      else ui.carouselIndex = (ui.carouselIndex + 1) % total;
+      else if (act === "carousel-prev") ui.carouselIndex = ((Number(ui.carouselIndex || 0) - 1) % total + total) % total;
+      else ui.carouselIndex = (Number(ui.carouselIndex || 0) + 1) % total;
+      store.emit();
+      return;
+    }
+    if (act === "open-image-lightbox") {
+      ui.imageLightboxOpen = true;
+      store.emit();
+      return;
+    }
+    if (act === "close-image-lightbox") {
+      if (target.classList.contains("figma-lightbox-img") || target.closest(".figma-lightbox-arrow") || target.closest(".figma-lightbox-more-link")) {
+        return;
+      }
+      ui.imageLightboxOpen = false;
       store.emit();
       return;
     }
     if (act === "play-embed-video") {
+      if (ui.playingVideoLoading) return;
+      const box = target.closest(".figma-rich-preview-box");
+      const img = box ? box.querySelector(".figma-preview-img") : null;
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        ui.playingVideoIsVertical = img.naturalHeight > img.naturalWidth;
+        ui.playingVideoAspect = `${img.naturalWidth} / ${img.naturalHeight}`;
+      }
+      const item = getLinkById(ui.activeLinkId);
+      const isIg =
+        String(item?.platform || "").toLowerCase() === "instagram" ||
+        /instagram\.com/i.test(String(item?.url || ""));
+      if (isIg && store.state.api.mode === "live" && item?.id && !_failedDirectVideoIds.has(item.id)) {
+        const targetLinkId = item.id;
+        ui.playingVideoLoading = true;
+        ui.playingVideoDirectUrl = "";
+        store.emit();
+        try {
+          const res = await apiClient.resolveItemVideo(targetLinkId);
+          if (store.state.ui.activeLinkId !== targetLinkId) return;
+          store.state.ui.playingVideoLoading = false;
+          store.state.ui.playingVideoDirectUrl =
+            res?.ok && res?.data?.video_url ? String(res.data.video_url) : "";
+          store.state.ui.videoPlaying = true;
+          store.emit();
+        } catch {
+          if (store.state.ui.activeLinkId !== targetLinkId) return;
+          store.state.ui.playingVideoLoading = false;
+          store.state.ui.playingVideoDirectUrl = "";
+          store.state.ui.videoPlaying = true;
+          store.emit();
+        }
+        return;
+      }
+      ui.playingVideoLoading = false;
+      ui.playingVideoDirectUrl = "";
       ui.videoPlaying = true;
       store.emit();
       return;
     }
     if (act === "stop-embed-video") {
       ui.videoPlaying = false;
+      ui.playingVideoLoading = false;
+      ui.playingVideoDirectUrl = "";
+      ui.playingVideoIsVertical = false;
+      ui.playingVideoAspect = "";
       store.emit();
       return;
     }
@@ -1091,20 +1337,37 @@ appEl.addEventListener("click", async (e) => {
       return;
     }
     if (act === "set-share-permission" && ui.activeSheet?.type === "invite") {
-      ui.sharePermission = d.role === "editor" ? "editor" : "viewer";
-      ui.shareSheetState = "loading";
-      store.emit();
-      const res = await apiClient.createFolderInvite(ui.activeSheet.folderId, ui.sharePermission);
-      ui.shareSheetState = res.ok ? "idle" : "error";
+      const nextRole = d.role === "editor" ? "editor" : "viewer";
+      ui.sharePermission = nextRole;
       store.emit();
       return;
     }
     if (act === "generate-share-link" && ui.activeSheet?.type === "invite") {
+      const folderId = ui.activeSheet.folderId;
+      if (!isFolderOwnerRole(getFolderById(folderId), ui.folderMembers?.[folderId])) return;
+      const startAuth = captureAuthSnapshot();
       ui.shareSheetState = "loading";
       store.emit();
-      const res = await apiClient.createFolderInvite(ui.activeSheet.folderId, ui.sharePermission || "viewer");
-      ui.shareSheetState = res.ok ? "idle" : "error";
-      store.emit();
+      const role = ui.sharePermission === "editor" ? "editor" : "viewer";
+      const res = await apiClient.createFolderInvite(folderId, {
+        role,
+        expiry: ui.inviteExpiry || "7d",
+        maxUses: ui.inviteMaxUses,
+      });
+      if (!isSameAuthSnapshot(startAuth)) return;
+      if (res.ok) {
+        const m = await apiClient.listFolderMembers(folderId).catch(() => null);
+        if (!isSameAuthSnapshot(startAuth)) return;
+        if (m?.ok && m.data) {
+          ui.folderMembers = ui.folderMembers || {};
+          ui.folderMembers[folderId] = m.data;
+        }
+        store.showToast("สร้างลิงก์คำเชิญใหม่แล้ว");
+      }
+      if (ui.activeSheet?.type === "invite" && ui.activeSheet?.folderId === folderId) {
+        ui.shareSheetState = res.ok ? "idle" : "error";
+        store.emit();
+      }
       return;
     }
   }
@@ -1140,8 +1403,10 @@ appEl.addEventListener("click", async (e) => {
     }
     if (d.quickJump === "inviteSheet") {
       if (store.navigate("folderDetail", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" })) {
+        const targetFolderId = ui.activeFolderId;
+        if (!isFolderOwnerRole(getFolderById(targetFolderId), ui.folderMembers?.[targetFolderId])) return;
         ui.shareSheetState = "idle";
-        store.openSheet({ type: "invite", folderId: ui.activeFolderId });
+        store.openSheet({ type: "invite", folderId: targetFolderId });
       }
       return;
     }
@@ -1165,9 +1430,6 @@ appEl.addEventListener("click", async (e) => {
     if (allowed) {
       ui.pcSection = d.pcSection;
       ui.notificationScreenOpen = d.pcSection === "notifications";
-      if (d.pcSection === "security") {
-        apiClient.listMcpTokens().catch(() => {});
-      }
       store.emit();
     }
     return;
@@ -1175,44 +1437,64 @@ appEl.addEventListener("click", async (e) => {
   if (d.goScreen) {
     if (d.authCtx) ui.authContext = d.authCtx;
     else ui.authContext = "app";
-    const ok = store.navigate(d.goScreen, {
+    store.navigate(d.goScreen, {
       viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
       allowGuestSwitch: ui.authContext === "invite" || ["login", "emailLogin", "checkEmail"].includes(d.goScreen),
     });
-    if (ok && d.goScreen === "security") {
-      apiClient.listMcpTokens().catch(() => {});
-    }
     return;
   }
   if (d.openEditFolder) {
     const folder = getFolderById(d.openEditFolder);
-    if (folder) {
+    if (isFolderOwnerRole(folder, ui.folderMembers?.[d.openEditFolder])) {
+      ui.folderCoverError = "";
       store.openSheet({
         type: "editFolder",
         folderId: folder.id,
         nameDraft: folder.name,
-        coverDraft: folder.cover,
+        coverDraft: folder.cover || null,
+        resetCover: false,
       });
     }
     return;
   }
   if (d.openFolder) {
-    store.navigate("folderDetail", {
-      activeFolderId: d.openFolder,
-      viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
-    });
-    apiClient.listFolderMembers(d.openFolder).then((membersRes) => {
+    const fid = d.openFolder;
+    const startAuth = captureAuthSnapshot();
+    store.navigate("folderDetail", { activeFolderId: fid, viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
+    if (fid === WATCH_LATER_FOLDER_ID) return;
+    apiClient.listFolderMembers(fid).then((membersRes) => {
+      if (!isSameAuthSnapshot(startAuth)) return;
       if (membersRes.ok && membersRes.data) {
         ui.folderMembers = ui.folderMembers || {};
-        ui.folderMembers[d.openFolder] = membersRes.data;
-        if (ui.activeFolderId === d.openFolder) store.emit();
+        ui.folderMembers[fid] = membersRes.data;
+        if (ui.activeFolderId === fid) store.emit();
       }
     }).catch(() => {});
     return;
   }
   if (d.openLink) {
+    const inFolderView = ui.screen === "folderDetail" || (ui.viewportMode === "web" && ui.pcSection === "folderDetail");
+    const inFavView = ui.viewportMode === "web" && ui.pcSection === "favorite";
+    let list = data.links || [];
+    let ctxLabel = "";
+    if (inFolderView) {
+      const f = resolveFolderDetailTarget(store.state);
+      const folderLinks = getLinksForFolderDetail(store.state, f);
+      list = sortFolderLinksPinnedFirst(filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter));
+      ctxLabel = f?.name || "";
+    } else if (inFavView) {
+      list = filterLinks(list.filter((l) => Boolean(l.favorite)), ui.homeSearch, "all");
+      ctxLabel = "ชื่นชอบ";
+    } else {
+      list = filterLinks(list, ui.homeSearch, ui.homeFilter);
+    }
+    const navIds = list.map((l) => l.id);
+    if (!navIds.includes(d.openLink)) navIds.unshift(d.openLink);
     store.navigate("linkDetail", {
       activeLinkId: d.openLink,
+      detailNavIds: navIds,
+      detailContextLabel: ctxLabel,
+      descExpanded: false,
       prevPcSection: ui.pcSection && ui.pcSection !== "linkDetail" ? ui.pcSection : ui.prevPcSection || "home",
       viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
     });
@@ -1220,14 +1502,17 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.linkNav) {
-    const curList = data.links || [];
-    const idx = curList.findIndex((l) => l.id === ui.activeLinkId);
-    if (curList.length > 0 && idx >= 0) {
-      const nextIdx = (idx + Number(d.linkNav) + curList.length) % curList.length;
+    const navIds = resolveDetailNavIds(store.state);
+    if (navIds.length > 1) {
+      const curIdx = Math.max(0, navIds.indexOf(ui.activeLinkId));
+      const nextIdx = (curIdx + Number(d.linkNav) + navIds.length) % navIds.length;
+      const nextId = navIds[nextIdx];
       store.navigate("linkDetail", {
-        activeLinkId: curList[nextIdx].id,
+        activeLinkId: nextId,
+        descExpanded: false,
         viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
       });
+      maybeAutoEnrichItem(nextId);
     }
     return;
   }
@@ -1434,6 +1719,28 @@ appEl.addEventListener("click", async (e) => {
     store.emit();
     return;
   }
+  if (d.togglePin) {
+    const item = getLinkById(d.togglePin);
+    if (item && !_pinInFlightIds.has(item.id)) {
+      if (!canPinItemInFolder(item, data.folders)) {
+        store.showToast("สามารถปักหมุดได้เฉพาะโพสต์ในโฟลเดอร์ที่มีสิทธิ์แก้ไข");
+        return;
+      }
+      _pinInFlightIds.add(item.id);
+      try {
+        const nextPinned = !Boolean(item.isPinned);
+        const updated = await apiClient.patchLink(item.id, { isPinned: nextPinned });
+        if (!updated) {
+          if (!store.state.ui.toast) store.showToast("ปักหมุดโพสต์ไม่สำเร็จ");
+          return;
+        }
+        store.showToast(updated.isPinned ? "ปักหมุดโพสต์ในโฟลเดอร์แล้ว" : "ถอนหมุดโพสต์แล้ว");
+      } finally {
+        _pinInFlightIds.delete(item.id);
+      }
+    }
+    return;
+  }
   if (d.toggleFav) {
     const item = getLinkById(d.toggleFav);
     if (item) {
@@ -1454,6 +1761,28 @@ appEl.addEventListener("click", async (e) => {
       linkId: d.openPostMenu,
       folderContextId: d.menuFolder || null,
     });
+    return;
+  }
+  if (d.openMoveFolder) {
+    store.openSheet({
+      type: "movePostFolder",
+      linkId: d.openMoveFolder,
+    });
+    return;
+  }
+  if (d.movePostFolder) {
+    const targetId = ui.activeSheet?.linkId;
+    const nextFolderId = d.movePostFolder === "__none__" ? null : d.movePostFolder;
+    if (targetId) {
+      const updated = await apiClient.patchLink(targetId, { folderId: nextFolderId });
+      if (!updated) {
+        store.showToast("ย้ายโฟลเดอร์ไม่สำเร็จ");
+        return;
+      }
+      store.closeSheet();
+      const targetFolder = nextFolderId ? getFolderById(nextFolderId) : null;
+      store.showToast(targetFolder ? `ย้ายไป "${targetFolder.name}" แล้ว` : "ย้ายไป รวมไว้ดูทีหลัง แล้ว");
+    }
     return;
   }
   if (d.closeSheet) {
@@ -1550,7 +1879,8 @@ appEl.addEventListener("click", async (e) => {
 
   // 6. Save Link Sheet & Unfurl
   if (d.openSaveSheet) {
-    const folderId = d.openSaveSheet === "1" ? ui.activeFolderId : d.openSaveSheet;
+    const rawFolderId = d.openSaveSheet === "1" ? ui.activeFolderId : d.openSaveSheet;
+    const folderId = rawFolderId === WATCH_LATER_FOLDER_ID ? null : rawFolderId;
     openSaveSheet({ folderId });
     return;
   }
@@ -1599,12 +1929,15 @@ appEl.addEventListener("click", async (e) => {
     const created = await apiClient.createLink(draft);
     if (!created) return;
     ui.activeLinkId = created.id;
-    window.__lastSharedHighlightId = created.id;
     ui.simulatedSourceApp = null;
     ui.addLinkExpanded = false;
     store.closeSheet();
     store.navigate("home", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
-    store.showToast(`บันทึกลิงก์เข้าคอลเลกชันสำเร็จ! (${created.platform})`);
+    store.showToast(
+      created.deduplicated
+        ? "ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)"
+        : `บันทึกลิงก์เข้าคอลเลกชันสำเร็จ! (${created.platform})`
+    );
     return;
   }
 
@@ -1686,17 +2019,21 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.previewStep) {
-    ui.previewIndex = Math.max(0, ui.previewIndex + Number(d.previewStep));
+    const unread = (data.links || []).filter((l) => l.status === "unread");
+    const pool = unread.length ? unread : (data.links || []);
+    ui.previewIndex = Math.max(0, Math.min(Math.max(0, pool.length - 1), (ui.previewIndex || 0) + Number(d.previewStep)));
     store.emit();
     return;
   }
 
   // 8. Folders Edit, Cover Picker, Invite
   if (d.openCreateFolder) {
+    ui.folderCoverError = "";
     store.openSheet({
       type: "createFolder",
       nameDraft: "",
-      coverDraft: COVER_CHOICES[3].src,
+      coverDraft: null,
+      resetCover: false,
     });
     return;
   }
@@ -1707,6 +2044,10 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.openPickCover && ui.activeSheet) {
+    if (ui.folderCoverUploading) {
+      store.showToast("กำลังอัปโหลดรูปปก กรุณารอสักครู่");
+      return;
+    }
     store.openSheet({
       type: "pickCover",
       folderId: ui.activeSheet.folderId || null,
@@ -1716,6 +2057,7 @@ appEl.addEventListener("click", async (e) => {
   }
   if (d.selectCover && ui.activeSheet?.type === "pickCover") {
     ui.activeSheet.returnSheet.coverDraft = d.selectCover;
+    ui.activeSheet.returnSheet.resetCover = false;
     store.openSheet(ui.activeSheet.returnSheet);
     return;
   }
@@ -1724,11 +2066,16 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.saveFolderSheet && ui.activeSheet) {
+    if (ui.folderCoverUploading) {
+      store.showToast("กำลังอัปโหลดรูปปก กรุณารอสักครู่");
+      return;
+    }
     const cleanName = (ui.activeSheet.nameDraft || "").trim() || "โฟลเดอร์ใหม่";
     const saved = await apiClient.saveFolder({
       folderId: ui.activeSheet.folderId || null,
       name: cleanName,
       cover: ui.activeSheet.coverDraft,
+      resetCover: Boolean(ui.activeSheet.resetCover),
     });
     if (!saved) return;
     ui.activeFolderId = saved.id;
@@ -1737,6 +2084,8 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.confirmDeleteFolder) {
+    const folder = getFolderById(d.confirmDeleteFolder);
+    if (!isFolderOwnerRole(folder, ui.folderMembers?.[d.confirmDeleteFolder])) return;
     store.openSheet({
       type: "deleteFolderDialog",
       folderId: d.confirmDeleteFolder,
@@ -1744,7 +2093,11 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.executeDeleteFolder) {
+    const folder = getFolderById(d.executeDeleteFolder);
+    if (!isFolderOwnerRole(folder, ui.folderMembers?.[d.executeDeleteFolder])) return;
+    const startAuth = captureAuthSnapshot();
     const res = await apiClient.deleteFolder(d.executeDeleteFolder);
+    if (!isSameAuthSnapshot(startAuth)) return;
     if (!res?.ok && store.state.api.mode === "live") return;
     store.closeSheet();
     store.navigate("folders", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
@@ -1753,29 +2106,58 @@ appEl.addEventListener("click", async (e) => {
   }
   if (d.openInviteSheet) {
     const folderId = d.openInviteSheet;
+    const folder = getFolderById(folderId);
+    if (!isFolderOwnerRole(folder, ui.folderMembers?.[folderId])) return;
+    const startAuth = captureAuthSnapshot();
     ui.shareSheetState = "loading";
     store.openSheet({ type: "invite", folderId });
-    const [res, membersRes] = await Promise.all([
-      apiClient.createFolderInvite(folderId, ui.sharePermission || "viewer").catch(() => ({ ok: false })),
-      apiClient.listFolderMembers(folderId).catch(() => ({ ok: false })),
-    ]);
+    const membersRes = await apiClient.listFolderMembers(folderId).catch(() => ({ ok: false }));
+    if (!isSameAuthSnapshot(startAuth)) return;
     if (membersRes?.ok && membersRes.data) {
       ui.folderMembers = ui.folderMembers || {};
       ui.folderMembers[folderId] = membersRes.data;
     }
+    const activeInvites = membersRes?.ok && Array.isArray(membersRes.data?.active_invites) ? membersRes.data.active_invites : [];
+    let inviteOk = true;
+    if (folder && !folder.inviteUrl && activeInvites.length > 0 && activeInvites[0].invite_url) {
+      folder.inviteUrl = activeInvites[0].invite_url;
+      folder.inviteSlug = activeInvites[0].token || folder.inviteSlug;
+    } else if (activeInvites.length === 0) {
+      const role = ui.sharePermission === "editor" ? "editor" : "viewer";
+      const created = await apiClient.createFolderInvite(folderId, {
+        role,
+        expiry: ui.inviteExpiry || "7d",
+        maxUses: ui.inviteMaxUses,
+      }).catch(() => ({ ok: false }));
+      if (!isSameAuthSnapshot(startAuth)) return;
+      inviteOk = Boolean(created?.ok);
+      if (inviteOk) {
+        const refreshed = await apiClient.listFolderMembers(folderId).catch(() => null);
+        if (!isSameAuthSnapshot(startAuth)) return;
+        if (refreshed?.ok && refreshed.data) {
+          ui.folderMembers = ui.folderMembers || {};
+          ui.folderMembers[folderId] = refreshed.data;
+        }
+      }
+    }
     if (ui.activeSheet?.type === "invite" && ui.activeSheet?.folderId === folderId) {
-      ui.shareSheetState = res.ok ? "idle" : "error";
+      ui.shareSheetState = inviteOk ? "idle" : "error";
       store.emit();
     }
     return;
   }
   if (d.changeMemberRole && ui.activeSheet?.folderId) {
-    const res = await apiClient.updateFolderMemberRole(ui.activeSheet.folderId, d.changeMemberRole, d.role || "editor");
+    const folderId = ui.activeSheet.folderId;
+    if (!isFolderOwnerRole(getFolderById(folderId), ui.folderMembers?.[folderId])) return;
+    const startAuth = captureAuthSnapshot();
+    const res = await apiClient.updateFolderMemberRole(folderId, d.changeMemberRole, d.role || "editor");
+    if (!isSameAuthSnapshot(startAuth)) return;
     if (res.ok) {
-      const m = await apiClient.listFolderMembers(ui.activeSheet.folderId).catch(() => null);
+      const m = await apiClient.listFolderMembers(folderId).catch(() => null);
+      if (!isSameAuthSnapshot(startAuth)) return;
       if (m?.ok && m.data) {
         ui.folderMembers = ui.folderMembers || {};
-        ui.folderMembers[ui.activeSheet.folderId] = m.data;
+        ui.folderMembers[folderId] = m.data;
       }
       store.showToast("อัปเดตสิทธิ์สมาชิกแล้ว");
     } else {
@@ -1785,12 +2167,17 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.removeMember && ui.activeSheet?.folderId) {
-    const res = await apiClient.removeFolderMember(ui.activeSheet.folderId, d.removeMember);
+    const folderId = ui.activeSheet.folderId;
+    if (!isFolderOwnerRole(getFolderById(folderId), ui.folderMembers?.[folderId])) return;
+    const startAuth = captureAuthSnapshot();
+    const res = await apiClient.removeFolderMember(folderId, d.removeMember);
+    if (!isSameAuthSnapshot(startAuth)) return;
     if (res.ok) {
-      const m = await apiClient.listFolderMembers(ui.activeSheet.folderId).catch(() => null);
+      const m = await apiClient.listFolderMembers(folderId).catch(() => null);
+      if (!isSameAuthSnapshot(startAuth)) return;
       if (m?.ok && m.data) {
         ui.folderMembers = ui.folderMembers || {};
-        ui.folderMembers[ui.activeSheet.folderId] = m.data;
+        ui.folderMembers[folderId] = m.data;
       }
       store.showToast("นำสมาชิกออกจากโฟลเดอร์แล้ว");
     } else {
@@ -1800,12 +2187,17 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.revokeInvite && ui.activeSheet?.folderId) {
-    const res = await apiClient.revokeFolderInvite(ui.activeSheet.folderId, d.revokeInvite);
+    const folderId = ui.activeSheet.folderId;
+    if (!isFolderOwnerRole(getFolderById(folderId), ui.folderMembers?.[folderId])) return;
+    const startAuth = captureAuthSnapshot();
+    const res = await apiClient.revokeFolderInvite(folderId, d.revokeInvite);
+    if (!isSameAuthSnapshot(startAuth)) return;
     if (res.ok) {
-      const m = await apiClient.listFolderMembers(ui.activeSheet.folderId).catch(() => null);
+      const m = await apiClient.listFolderMembers(folderId).catch(() => null);
+      if (!isSameAuthSnapshot(startAuth)) return;
       if (m?.ok && m.data) {
         ui.folderMembers = ui.folderMembers || {};
-        ui.folderMembers[ui.activeSheet.folderId] = m.data;
+        ui.folderMembers[folderId] = m.data;
       }
       store.showToast("เพิกถอนลิงก์คำเชิญแล้ว");
     } else {
@@ -1858,20 +2250,36 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.saveAiConfig) {
+    const startAuth = captureAuthSnapshot();
+    const testSeq = (_aiTestSeq += 1);
+    const testedProvider = data.aiConfig.provider;
     ui.aiTesting = true;
     store.emit();
-    const res = await apiClient.testAiConnection();
-    ui.aiTesting = false;
-    data.aiConfig.connected = Boolean(res.ok);
-    data.aiConfig.lastTestedAt = new Date().toISOString();
-    data.aiConfig.lastTestError = res.ok ? "" : res.error || "เชื่อมต่อไม่สำเร็จ";
-    store.save();
-    store.emit();
-    store.showToast(
-      res.ok
-        ? `ทดสอบและเชื่อมต่อ ${data.aiConfig.provider} สำเร็จ`
-        : `ทดสอบการเชื่อมต่อไม่สำเร็จ: ${res.error || "ตรวจสอบ API Key / Endpoint"}`
-    );
+    try {
+      const res = await apiClient.testAiConnection();
+      if (!isSameAuthSnapshot(startAuth) || testSeq !== _aiTestSeq) return;
+      if (data.aiConfig.provider !== testedProvider) {
+        ui.aiTesting = false;
+        store.emit();
+        return;
+      }
+      ui.aiTesting = false;
+      data.aiConfig.connected = Boolean(res.ok);
+      data.aiConfig.lastTestedAt = new Date().toISOString();
+      data.aiConfig.lastTestError = res.ok ? "" : res.error || "เชื่อมต่อไม่สำเร็จ";
+      store.save();
+      store.emit();
+      store.showToast(
+        res.ok
+          ? `ทดสอบและเชื่อมต่อ ${data.aiConfig.provider} สำเร็จ`
+          : `ทดสอบการเชื่อมต่อไม่สำเร็จ: ${res.error || "ตรวจสอบ API Key / Endpoint"}`
+      );
+    } finally {
+      if (isSameAuthSnapshot(startAuth) && testSeq === _aiTestSeq && ui.aiTesting) {
+        ui.aiTesting = false;
+        store.emit();
+      }
+    }
     return;
   }
 
@@ -1963,13 +2371,13 @@ appEl.addEventListener("click", async (e) => {
       return;
     }
     const res = await apiClient.updateAccountEmail(val);
-    store.showToast(res.ok ? "อัปเดตอีเมลบัญชีเรียบร้อย" : `❌ ${res.error}`);
+    store.showToast(res.ok ? "อัปเดตอีเมลบัญชีเรียบร้อย" : `${res.error}`);
     return;
   }
   if (d.sendPasswordReset) {
     const res = await apiClient.sendPasswordReset(data.user.email);
     store.showToast(
-      res.ok ? `ส่งลิงก์ตั้งรหัสผ่านไปที่ ${data.user.email} แล้ว` : `❌ ${res.error}`
+      res.ok ? `ส่งลิงก์ตั้งรหัสผ่านไปที่ ${data.user.email} แล้ว` : `${res.error}`
     );
     return;
   }
@@ -2011,7 +2419,11 @@ appEl.addEventListener("click", async (e) => {
         item.reminder || "",
         item.aiSummary || "",
       ]
-        .map((v) => `"${String(v).replaceAll('"', '""')}"`)
+        .map((v) => {
+          const s = String(v ?? "");
+          const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+          return `"${safe.replaceAll('"', '""')}"`;
+        })
         .join(",");
     });
     const csv = "\uFEFF" + [headers.join(","), ...rows].join("\n");
@@ -2127,7 +2539,11 @@ appEl.addEventListener("click", async (e) => {
     ui.activeLinkId = created.id;
     ui.viewportMode = ui.qaViewportLocked ? ui.viewportMode : resolveDefaultViewportMode();
     store.navigate("home", { viewportMode: ui.viewportMode });
-    store.showToast("บันทึกจาก Extension เรียบร้อย");
+    store.showToast(
+      created.deduplicated
+        ? "ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)"
+        : "บันทึกจาก Extension เรียบร้อย"
+    );
     return;
   }
 
@@ -2179,7 +2595,7 @@ appEl.addEventListener("click", async (e) => {
       const email = ui.authEmail || (api.useDevBypass ? data.user.email || "may@example.com" : "");
       const password = ui.authPassword || (api.useDevBypass ? "password123" : "");
       if (!email || !password) {
-        store.showToast("❌ กรุณากรอกอีเมลและรหัสผ่านจริงในหน้า Cloud");
+        store.showToast("กรุณากรอกอีเมลและรหัสผ่านจริงในหน้า Cloud");
         return;
       }
       const res = await apiClient.signInPassword(email, password);
@@ -2187,41 +2603,41 @@ appEl.addEventListener("click", async (e) => {
       if (res.ok && hasValidSession(store.state)) {
         completePostAuthNavigation("home");
       }
-      store.showToast(res.ok ? "🔑 Login รหัสผ่านสำเร็จ" : `❌ ${res.error}`);
+      store.showToast(res.ok ? "Login รหัสผ่านสำเร็จ" : `${res.error}`);
     } else if (act === "magicLink") {
       const email = ui.authEmail || (api.useDevBypass ? data.user.email || "may@example.com" : "");
       if (!email) {
-        store.showToast("❌ กรุณากรอกอีเมลจริงในหน้า Cloud");
+        store.showToast("กรุณากรอกอีเมลจริงในหน้า Cloud");
         return;
       }
       const res = await apiClient.signInEmail(email);
       if (res.ok && hasValidSession(store.state)) {
         completePostAuthNavigation("home");
       }
-      store.showToast(res.ok ? "✉️ ส่ง Magic Link สำเร็จ" : `❌ ${res.error}`);
+      store.showToast(res.ok ? "ส่ง Magic Link สำเร็จ" : `${res.error}`);
     } else if (act === "getMe") {
       const res = await apiClient.getMe();
-      store.showToast(res.ok ? `👤 ${res.data.display_name || res.data.email} (${res.data.email})` : `❌ ${res.error}`);
+      store.showToast(res.ok ? `${res.data.display_name || res.data.email} (${res.data.email})` : `${res.error}`);
     } else if (act === "testProtectedRoute") {
       const guardBlocked = !store.navigate("folders", { viewportMode: "mobile" });
       const res = await apiClient.probeProtectedRoute();
       if (guardBlocked || res.status === 401) {
-        store.showToast(`🛡️ Protected Route ป้องกันสำเร็จ (HTTP ${res.status} / Guard Redirect)`);
+        store.showToast(`Protected Route ป้องกันสำเร็จ (HTTP ${res.status} / Guard Redirect)`);
       } else {
-        store.showToast(`✅ Protected Route อนุญาต (HTTP ${res.status})`);
+        store.showToast(`Protected Route อนุญาต (HTTP ${res.status})`);
       }
     } else if (act === "refreshToken") {
       const res = await apiClient.refreshSession();
-      store.showToast(res.ok ? "🔄 Refresh Session JWT สำเร็จ" : `❌ ${res.error}`);
+      store.showToast(res.ok ? "Refresh Session JWT สำเร็จ" : `${res.error}`);
     } else if (act === "googleOauth") {
       const res = await apiClient.signInGoogle();
-      store.showToast(res.ok ? "🌐 ขอ Google OAuth URL สำเร็จ" : `❌ ${res.error}`);
+      store.showToast(res.ok ? "ขอ Google OAuth URL สำเร็จ" : `${res.error}`);
     } else if (act === "createToken") {
       const res = await apiClient.createMcpToken("Claude Desktop Test");
-      store.showToast(res.ok ? `🎟️ MCP Token: ${res.data.token_prefix}` : `❌ ${res.error}`);
+      store.showToast(res.ok ? `MCP Token: ${res.data.token_prefix}` : `${res.error}`);
     } else if (act === "logout") {
       await apiClient.signOut();
-      store.showToast("🚪 ออกจากระบบและล็อก Protected Routes แล้ว");
+      store.showToast("ออกจากระบบและล็อก Protected Routes แล้ว");
     }
     return;
   }
@@ -2341,9 +2757,93 @@ appEl.addEventListener("click", async (e) => {
 });
 
 if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  let _touchStartX = null;
+  let _touchStartY = null;
+  appEl?.addEventListener(
+    "touchstart",
+    (e) => {
+      const swipeHost = e.target?.closest?.("[data-detail-swipe-host]");
+      if (!swipeHost || !e.touches?.[0]) {
+        _touchStartX = null;
+        _touchStartY = null;
+        return;
+      }
+      _touchStartX = e.touches[0].clientX;
+      _touchStartY = e.touches[0].clientY;
+    },
+    { passive: true }
+  );
+  appEl?.addEventListener(
+    "touchend",
+    (e) => {
+      if (_touchStartX === null || _touchStartY === null || !e.changedTouches?.[0]) return;
+      const dx = e.changedTouches[0].clientX - _touchStartX;
+      const dy = e.changedTouches[0].clientY - _touchStartY;
+      _touchStartX = null;
+      _touchStartY = null;
+      if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        const navIds = resolveDetailNavIds(store.state);
+        if (navIds.length > 1) {
+          const curIdx = Math.max(0, navIds.indexOf(store.state.ui.activeLinkId));
+          const delta = dx < 0 ? 1 : -1;
+          const nextId = navIds[(curIdx + delta + navIds.length) % navIds.length];
+          store.navigate("linkDetail", {
+            activeLinkId: nextId,
+            descExpanded: false,
+            viewportMode: store.state.ui.viewportMode === "web" ? "web" : "mobile",
+          });
+          maybeAutoEnrichItem(nextId);
+        }
+      }
+    },
+    { passive: true }
+  );
+
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
     const ui = store.state.ui;
+    const tag = String(e.target?.tagName || "").toUpperCase();
+    const isEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable;
+    if (ui.imageLightboxOpen && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      const item = getLinkById(ui.activeLinkId);
+      const list = Array.isArray(item?.mediaItems) && item.mediaItems.length
+        ? item.mediaItems
+        : Array.isArray(item?.media_items)
+          ? item.media_items
+          : [];
+      const total = Math.max(1, list.length);
+      if (total >= 2) {
+        ui.carouselIndex = e.key === "ArrowLeft"
+          ? ((Number(ui.carouselIndex || 0) - 1) % total + total) % total
+          : (Number(ui.carouselIndex || 0) + 1) % total;
+        store.emit();
+      }
+      return;
+    }
+    if (!isEditable && !ui.activeSheet && !ui.activeDialog && (ui.screen === "linkDetail" || ui.pcSection === "linkDetail") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      const navIds = resolveDetailNavIds(store.state);
+      if (navIds.length > 1) {
+        const curIdx = Math.max(0, navIds.indexOf(ui.activeLinkId));
+        const delta = e.key === "ArrowRight" ? 1 : -1;
+        const nextId = navIds[(curIdx + delta + navIds.length) % navIds.length];
+        store.navigate("linkDetail", {
+          activeLinkId: nextId,
+          descExpanded: false,
+          viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
+        });
+        maybeAutoEnrichItem(nextId);
+      }
+      return;
+    }
+    if (e.key !== "Escape") return;
+    if (ui.imageLightboxOpen) {
+      ui.imageLightboxOpen = false;
+      store.emit();
+      return;
+    }
+    if (ui.aiConfirmModalOpen || (ui.aiSummaryStatus && ui.aiSummaryStatus !== "idle")) {
+      store.dismissAiSummaryModal();
+      return;
+    }
     if (ui.folderPickerSheetOpen) {
       ui.folderPickerSheetOpen = false;
       store.emit();
@@ -2354,8 +2854,9 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
       store.emit();
       return;
     }
-    if (ui.aiConfirmModalOpen || (ui.aiSummaryStatus && ui.aiSummaryStatus !== "idle")) {
-      store.dismissAiSummaryModal();
+    if (ui.titleEditing) {
+      ui.titleEditing = false;
+      store.emit();
       return;
     }
     if (ui.noteEditing) {
@@ -2460,9 +2961,13 @@ function applyPendingDeepLinks() {
       apiClient.previewUrl(draft.url).then((pv) => {
         if (pv?.ok && pv.data && store.state.ui.activeSheet?.type === "saveLink") {
           store.state.ui.activeSheet.draft.title = pv.data.title || store.state.ui.activeSheet.draft.title;
+          store.state.ui.activeSheet.draft.description = pv.data.description || store.state.ui.activeSheet.draft.description || "";
           store.state.ui.activeSheet.draft.platform = pv.data.platform || store.state.ui.activeSheet.draft.platform;
           store.state.ui.activeSheet.draft.coverUrl = pv.data.image_url || store.state.ui.activeSheet.draft.coverUrl;
           store.state.ui.activeSheet.draft.media_items = pv.data.media_items || [];
+          store.state.ui.activeSheet.draft.embed_url = pv.data.embed_url || store.state.ui.activeSheet.draft.embed_url || null;
+          store.state.ui.activeSheet.draft.embed_type = pv.data.embed_type || store.state.ui.activeSheet.draft.embed_type || "none";
+          store.state.ui.activeSheet.draft.preview_status = pv.data.preview_status || "ok";
           store.emit();
         }
       }).catch(() => {});
@@ -2480,11 +2985,22 @@ store.applyAppearanceToDom();
 if (!isQaModeEnabled()) {
   store.initResponsiveViewport();
 }
+if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+  try {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onSchemeChange = () => store.applyAppearanceToDom();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onSchemeChange);
+    } else if (typeof mq.addListener === "function") {
+      mq.addListener(onSchemeChange);
+    }
+  } catch {}
+}
 if (bootParams.inviteToken) {
   store.state.ui.screen = "inviteLanding";
 } else if (
   store.state.ui.authGuardEnabled !== false &&
-  !hasValidSession(store.state) &&
+  !hasRefreshableSession(store.state) &&
   (isProtectedScreen(store.state.ui.screen) || isProtectedViewport(store.state.ui.viewportMode))
 ) {
   store.state.ui.viewportMode = resolveDefaultViewportMode();
@@ -2496,21 +3012,36 @@ renderApp();
 
 let _lastHydratedUserId = "";
 let _jwtRefreshTimer = null;
+let _jwtVisibilityBound = false;
+
+async function refreshJwtIfNeeded() {
+  const apiState = store.state.api;
+  if (apiState.mode !== "live" || !store.state.data.user?.isAuthenticated || !apiState.refreshToken) return;
+  const exp = Number(apiState.jwtClaims?.exp || 0);
+  const secondsLeft = exp ? exp - Math.floor(Date.now() / 1000) : 0;
+  if (!exp || secondsLeft < 300) {
+    const res = await apiClient.refreshSession().catch(() => null);
+    if (res?.ok && store.state.api.bearerToken) {
+      refreshRealtimeAccessToken(store.state.api.bearerToken);
+    }
+  }
+}
 
 function ensureJwtAutoRefresh() {
-  if (_jwtRefreshTimer || typeof setInterval === "undefined") return;
-  _jwtRefreshTimer = setInterval(async () => {
-    const apiState = store.state.api;
-    if (apiState.mode !== "live" || !store.state.data.user?.isAuthenticated || !apiState.refreshToken) return;
-    const exp = Number(apiState.jwtClaims?.exp || 0);
-    if (!exp) return;
-    const secondsLeft = exp - Math.floor(Date.now() / 1000);
-    if (secondsLeft < 300) {
-      const res = await apiClient.refreshSession().catch(() => null);
-      if (res?.ok && store.state.api.bearerToken) {
-        refreshRealtimeAccessToken(store.state.api.bearerToken);
+  if (!_jwtVisibilityBound && typeof document !== "undefined" && typeof window !== "undefined") {
+    _jwtVisibilityBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        void refreshJwtIfNeeded();
       }
-    }
+    });
+    window.addEventListener("focus", () => {
+      void refreshJwtIfNeeded();
+    });
+  }
+  if (_jwtRefreshTimer || typeof setInterval === "undefined") return;
+  _jwtRefreshTimer = setInterval(() => {
+    void refreshJwtIfNeeded();
   }, 60000);
 }
 
@@ -2546,6 +3077,15 @@ function hydrateOnceIfNeeded() {
     },
   });
   ensureJwtAutoRefresh();
+}
+
+if (
+  typeof navigator !== "undefined" &&
+  navigator.serviceWorker?.register &&
+  typeof window !== "undefined" &&
+  /^https?:$/i.test(window.location?.protocol || "")
+) {
+  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
 }
 
 if (typeof navigator !== "undefined" && navigator.serviceWorker?.addEventListener) {
@@ -2624,6 +3164,25 @@ supabaseAuth
       if ((store.state.api?.authGeneration || 0) === _bootSupabaseAuthGen && cbRes?.ok && hasValidSession(store.state)) {
         hydrateOnceIfNeeded();
         completePostAuthNavigation(bootParams.inviteToken ? "inviteLanding" : "home");
+      }
+    } else if (
+      (store.state.api?.authGeneration || 0) === _bootSupabaseAuthGen &&
+      !hasValidSession(store.state) &&
+      hasRefreshableSession(store.state)
+    ) {
+      const refRes = await apiClient.refreshSession().catch(() => null);
+      if ((store.state.api?.authGeneration || 0) === _bootSupabaseAuthGen) {
+        if (refRes?.ok && hasValidSession(store.state)) {
+          hydrateOnceIfNeeded();
+          if (store.state.ui.screen === "login") {
+            completePostAuthNavigation(bootParams.inviteToken ? "inviteLanding" : "home");
+          }
+        } else if (refRes && !refRes.ok && !refRes.stale && (refRes.status === 400 || refRes.status === 401 || refRes.status === 403)) {
+          store.clearSession({
+            redirectToLogin: store.state.ui.authGuardEnabled !== false,
+            authError: refRes.error || "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่",
+          });
+        }
       }
     }
     if (bootParams.oauthCode && typeof window !== "undefined" && window.history?.replaceState) {

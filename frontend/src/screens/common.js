@@ -2,7 +2,8 @@
  * Shared UI primitives: Bottom Nav · Rounded, Filter Chips, Link Card, and Post Action Dialogs.
  */
 import { icons, escHtml, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { getFolderById } from "../state/store.js";
+import { getFolderById, formatPlatformDisplayName } from "../state/store.js";
+import { formatCardDisplayTitle } from "./links.js";
 
 export function renderBottomNav(activeTab) {
   const tabs = [
@@ -47,49 +48,12 @@ const CONTENT_TYPE_FILTER_CHIPS = [
   { id: "article", label: "บทความ" },
 ];
 
-export function renderAdvancedFilterToggle(state, scope = "home", pillClass = "figma-filter-pill") {
-  const ui = state?.ui || {};
-  const activePlat = scope === "folder" ? ui.folderPlatformFilter || "all" : ui.homePlatformFilter || "all";
-  const activeType = scope === "folder" ? ui.folderContentTypeFilter || "all" : ui.homeContentTypeFilter || "all";
-  const isActive = Boolean(ui.filterDrawerOpen) || activePlat !== "all" || activeType !== "all";
-  const activeCount = (activePlat !== "all" ? 1 : 0) + (activeType !== "all" ? 1 : 0);
-  const label = activeCount > 0 ? `ตัวกรอง (${activeCount}) ▾` : "ตัวกรอง ▾";
-  const activeCls = isActive ? (pillClass === "filter-chip" ? "active-dark" : "active") : "";
-  return `
-    <button
-      type="button"
-      class="${pillClass} ${activeCls}"
-      data-action="toggle-filter-drawer"
-      aria-expanded="${ui.filterDrawerOpen ? "true" : "false"}"
-    >
-      <span>${label}</span>
-    </button>
-  `;
+export function renderAdvancedFilterToggle() {
+  return "";
 }
 
-export function renderAdvancedFilterDrawer(state, scope = "home") {
-  const ui = state?.ui || {};
-  if (!ui.filterDrawerOpen) return "";
-  const activePlat = String(scope === "folder" ? ui.folderPlatformFilter || "all" : ui.homePlatformFilter || "all").toLowerCase();
-  const activeType = String(scope === "folder" ? ui.folderContentTypeFilter || "all" : ui.homeContentTypeFilter || "all").toLowerCase();
-  return `
-    <div class="advanced-filter-drawer" style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:14px;background:var(--bg-surface);border:1px solid var(--border-light);">
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-        <span class="tiny-hint" style="font-weight:700;margin-right:2px;">แพลตฟอร์ม:</span>
-        ${PLATFORM_FILTER_CHIPS.map((p) => {
-          const on = activePlat === p.id;
-          return `<button type="button" class="chip-pill ${on ? "active" : ""}" style="${on ? "background:var(--ink-strong);color:#fff;border-color:var(--ink-strong);" : ""}" data-set-platform-filter="${p.id}" data-filter-scope="${scope}">${p.label}</button>`;
-        }).join("")}
-      </div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-        <span class="tiny-hint" style="font-weight:700;margin-right:2px;">ประเภทสื่อ:</span>
-        ${CONTENT_TYPE_FILTER_CHIPS.map((t) => {
-          const on = activeType === t.id;
-          return `<button type="button" class="chip-pill ${on ? "active" : ""}" style="${on ? "background:var(--theme-accent);color:#fff;border-color:var(--theme-accent);" : ""}" data-set-content-type-filter="${t.id}" data-filter-scope="${scope}">${t.label}</button>`;
-        }).join("")}
-      </div>
-    </div>
-  `;
+export function renderAdvancedFilterDrawer() {
+  return "";
 }
 
 export function renderFilterChips(activeFilter, styleVariant = "home", state = null) {
@@ -119,7 +83,6 @@ export function renderFilterChips(activeFilter, styleVariant = "home", state = n
             </button>`;
         })
         .join("")}
-      ${state ? renderAdvancedFilterToggle(state, styleVariant === "dark" ? "folder" : "home", "filter-chip") : ""}
     </div>
   `;
 }
@@ -131,6 +94,8 @@ export function resolveItemThumbnail(item) {
 function renderCardActions({
   safeId,
   favorite,
+  isPinned = false,
+  showPin = false,
   actionsClass,
   favClass,
   kebabClass,
@@ -141,6 +106,13 @@ function renderCardActions({
 }) {
   return `
     <div class="${actionsClass}">
+      ${
+        showPin
+          ? `<button type="button" class="pin-btn ${isPinned ? "active" : ""}" data-toggle-pin="${safeId}" title="${isPinned ? "ถอนหมุด" : "ปักหมุด"}">
+               ${icons.pin(15)}
+             </button>`
+          : ""
+      }
       <button type="button" class="${favClass} ${favorite ? "active" : ""}" data-toggle-fav="${safeId}" title="ชื่นชอบ">
         ${icons.cherry(18)}
       </button>
@@ -156,6 +128,17 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
   const statusLabel = isRead ? "ดูแล้ว" : "ยังไม่ได้ดู";
   const safeId = escHtml(item.id);
   const thumbImg = resolveItemThumbnail(item);
+  const cardTitle = formatCardDisplayTitle(item);
+  const showPin = Boolean(
+    folderContextId &&
+      item?.folderId &&
+      String(folder?.role || "").trim().toLowerCase() !== "viewer"
+  );
+  const isPinned = Boolean(item.isPinned ?? item.is_pinned);
+  const showPinnedBadge = Boolean(folderContextId && item?.folderId && isPinned);
+  const pinnedBadgeHtml = showPinnedBadge
+    ? `<span class="pinned-badge">${icons.pin(11)}<span>ปักหมุด</span></span>`
+    : "";
 
   if (variant === "figma-home") {
     return `
@@ -164,8 +147,8 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
           ${thumbImg ? `<img src="${escHtml(thumbImg)}" alt="" />` : ""}
         </div>
         <div class="figma-link-main" data-open-link="${safeId}">
-          <div class="figma-link-platform">${escHtml(item.platform || "Web")}</div>
-          <div class="figma-link-title">${escHtml(item.title)}</div>
+          <div class="figma-link-platform">${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")}</div>
+          <div class="figma-link-title">${escHtml(cardTitle)}</div>
           <div class="figma-link-meta">${escHtml(folder?.name || "ยังไม่จัดหมวด")} · ${statusLabel}</div>
         </div>
         ${renderCardActions({
@@ -174,7 +157,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
           actionsClass: "figma-link-actions",
           favClass: "cherry-btn",
           kebabClass: "icon-btn",
-          kebabStyle: "width:30px;height:30px;color:#5c6269;",
+          kebabStyle: "width:30px;height:30px;color:var(--ink-secondary);",
           kebabSize: 16,
         })}
       </div>
@@ -183,20 +166,30 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
 
   if (variant === "pc-row") {
     const code = (item?.platform || "WEB").slice(0, 3).toUpperCase();
+    const pcRowCls = [
+      "pc-link-row",
+      isRead ? "is-read" : "",
+      selected ? "selected" : "",
+      showPinnedBadge ? "is-pinned" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
     return `
       <div
-        class="pc-link-row ${isRead ? "is-read" : ""} ${selected ? "selected" : ""}"
+        class="${pcRowCls}"
         data-select-web-link="${safeId}"
       >
         <div class="pc-link-thumb">${thumbImg ? `<img src="${escHtml(thumbImg)}" alt="" />` : `<span>${escHtml(code)}</span>`}</div>
         <div class="pc-link-info">
-          <span class="pc-link-platform">${escHtml(item.platform || "Web")}</span>
-          <strong class="pc-link-title">${escHtml(item.title)}</strong>
+          <span class="pc-link-platform">${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")}${pinnedBadgeHtml}</span>
+          <strong class="pc-link-title">${escHtml(cardTitle)}</strong>
           <span class="pc-link-meta">${escHtml(folder?.name || "ทั่วไป")} · ${statusLabel}</span>
         </div>
         ${renderCardActions({
           safeId,
           favorite: item.favorite,
+          isPinned,
+          showPin,
           actionsClass: "pc-link-row-actions",
           favClass: "figma-fav-icon",
           kebabClass: "link-more-btn",
@@ -207,43 +200,35 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
   }
 
   const folderLabel = folder ? folder.name : "ทั่วไป";
-  const isRecentlyShared =
-    (typeof window !== "undefined" && window.__lastSharedHighlightId === item.id) || item.savedAgo === "เมื่อสักครู่";
-  const isPinned = Boolean(item.pinned);
+  const thumbCode = (item.platform || "WEB").slice(0, 3).toUpperCase();
 
   return `
-    <div class="link-card ${selected ? "selected" : ""} ${isRecentlyShared ? "recently-shared" : ""}" data-link-card="${safeId}">
+    <div class="link-card${selected ? " selected" : ""}${showPinnedBadge ? " is-pinned" : ""}" data-link-card="${safeId}">
       <div class="link-thumb" data-open-link="${safeId}">
         ${
           thumbImg
             ? `<img src="${escHtml(thumbImg)}" alt="" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover;" />`
             : folder?.cover
-            ? `<img src="${escHtml(safeImgUrl(folder.cover))}" alt="" style="opacity:0.38; position:absolute; inset:0;" />`
-            : ""
+            ? `<img src="${escHtml(safeImgUrl(folder.cover))}" alt="" style="opacity:0.38; position:absolute; inset:0; width:100%; height:100%; object-fit:cover;" />`
+            : `<span style="font-size:11px; font-weight:700; color:var(--ink-secondary);">${escHtml(thumbCode)}</span>`
         }
-        <span style="position:relative; z-index:1; font-size:10.5px; color:#233642; background:rgba(255,255,255,0.86); padding:2px 6px; border-radius:6px;">
-          ${escHtml(item.platform)}
-        </span>
       </div>
       <div class="link-body" data-open-link="${safeId}">
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <p class="link-platform" style="margin:0;">${escHtml(item.platform)}</p>
-          ${isPinned ? `<span style="font-size:10px;font-weight:700;background:#111;color:#fff;padding:1px 6px;border-radius:4px;">📌 ปักหมุด</span>` : ""}
-          ${isRecentlyShared ? `<span class="new-incoming-pill">✨ เพิ่งแชร์เข้ามา</span>` : ""}
-        </div>
-        <p class="link-title">${escHtml(item.title)}</p>
+        <p class="link-platform" style="margin:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span>${escHtml(formatPlatformDisplayName(item.platform, item.url))}</span>${pinnedBadgeHtml}</p>
+        <p class="link-title">${escHtml(cardTitle)}</p>
         <p class="link-sub">
           <span>${escHtml(folderLabel)} · ${statusLabel}</span>
-          ${item.aiSummary ? `<span class="ai-badge-pill">AI</span>` : ""}
         </p>
       </div>
       ${renderCardActions({
         safeId,
         favorite: item.favorite,
+        isPinned,
+        showPin,
         actionsClass: "link-actions",
         favClass: "cherry-btn",
         kebabClass: "icon-btn",
-        kebabStyle: "width:30px;height:30px;color:#5c6269;",
+        kebabStyle: "width:30px;height:30px;color:var(--ink-secondary);",
         kebabSize: 16,
         menuFolderAttr: ` data-menu-folder="${escHtml(folderContextId || "")}"`,
         kebabTitle: "เมนูโพสต์",
@@ -252,14 +237,13 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
   `;
 }
 
-export function renderPostMenuAndDialog(ui, links) {
+export function renderPostMenuAndDialog(ui, links, folders = []) {
   const sheet = ui.activeSheet;
   if (!sheet) return "";
 
   if (sheet.type === "postMenu") {
     const item = links.find((l) => l.id === sheet.linkId);
     if (!item) return "";
-    const inFolder = Boolean(sheet.folderContextId);
     return `
       <div class="modal-backdrop" data-close-sheet="1">
         <div class="bottom-sheet">
@@ -269,41 +253,51 @@ export function renderPostMenuAndDialog(ui, links) {
             <button class="icon-btn" data-close-sheet="1">${icons.close(17)}</button>
           </div>
           <p class="tiny-hint" style="margin:0;">${escHtml(item.title)}</p>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
-            ${[
-              { id: "inbox", label: "กล่องเข้า" },
-              { id: "todo", label: "ต้องอ่าน" },
-              { id: "done", label: "อ่านแล้ว" },
-              { id: "archived", label: "เก็บถาวร" },
-            ]
-              .map((st) => {
-                const curStatus = item.workflowStatus || (item.status === "read" ? "done" : "inbox");
-                const isActive = curStatus === st.id;
-                return `<button type="button" class="chip-pill ${isActive ? "active" : ""}" style="${isActive ? "background:var(--theme-accent);color:#fff;border-color:var(--theme-accent);" : ""}" data-set-workflow-status="${st.id}" data-item-id="${escHtml(item.id)}">${st.label}</button>`;
-              })
-              .join("")}
-          </div>
           <div class="settings-card">
-            <button class="settings-row" data-open-link="${escHtml(item.id)}">
-              <span>เปิดรายละเอียดลิงก์</span>
+            <button class="settings-row" data-open-move-folder="${escHtml(item.id)}">
+              <span>ย้ายไปโฟลเดอร์อื่น</span>
               ${icons.chevronRight(16)}
             </button>
-            <button class="settings-row" data-toggle-status-sheet="${escHtml(item.id)}">
-              <span>${item.status === "read" ? "ทำเครื่องหมายว่ายังไม่ได้ดู" : "ทำเครื่องหมายว่าดูแล้ว"}</span>
-              ${icons.check(16)}
-            </button>
-            <button class="settings-row" data-refresh-preview-sheet="${escHtml(item.id)}">
-              <span>รีเฟรชพรีวิวลิงก์</span>
-              ${icons.chevronRight(16)}
-            </button>
-            <button class="settings-row" data-trigger-ai-sheet="${escHtml(item.id)}">
-              <span>สรุปเนื้อหาด้วย AI</span>
-              <span class="ai-badge-pill">AI</span>
-            </button>
-            <button class="settings-row" style="color:var(--theme-accent-text);font-weight:700;" data-confirm-delete-post="${escHtml(item.id)}" data-delete-mode="${inFolder ? "removeFromFolder" : "delete"}" data-folder-id="${escHtml(sheet.folderContextId || "")}">
-              <span>${inFolder ? "นำออกจากโฟลเดอร์" : "ลบโพสต์"}</span>
+            <button class="settings-row" style="color:var(--theme-accent-text);font-weight:700;" data-confirm-delete-post="${escHtml(item.id)}" data-delete-mode="delete" data-folder-id="${escHtml(sheet.folderContextId || "")}">
+              <span>ลบโพสต์</span>
               ${icons.close(16)}
             </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (sheet.type === "movePostFolder") {
+    const item = links.find((l) => l.id === sheet.linkId);
+    if (!item) return "";
+    return `
+      <div class="modal-backdrop" data-close-sheet="1">
+        <div class="bottom-sheet figma-white-sheet">
+          <div class="figma-sheet-handle" data-close-sheet="1"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <h3 class="figma-picker-title" style="margin:0;">ย้ายไปโฟลเดอร์อื่น</h3>
+            <button class="icon-btn" data-close-sheet="1">${icons.close(17)}</button>
+          </div>
+          <p class="tiny-hint" style="margin:0 0 12px 0;">${escHtml(item.title)}</p>
+          <div class="figma-picker-list">
+            <button
+              type="button"
+              class="figma-picker-option ${!item.folderId ? "selected" : ""}"
+              data-move-post-folder="__none__"
+            >ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)</button>
+            ${(folders || [])
+              .map((f) => {
+                const active = item.folderId === f.id;
+                const label = f.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : f.name;
+                return `
+                  <button
+                    type="button"
+                    class="figma-picker-option ${active ? "selected" : ""}"
+                    data-move-post-folder="${escHtml(f.id)}"
+                  >${escHtml(label)}</button>`;
+              })
+              .join("")}
           </div>
         </div>
       </div>

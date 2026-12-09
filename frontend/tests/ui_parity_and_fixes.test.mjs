@@ -1,5 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const frontendRoot = path.resolve(__dirname, "..");
 
 import { resolveMediaThumbUrl } from "../src/components/icons.js";
 import {
@@ -141,7 +147,7 @@ test("Desktop PC views (Cherry split auth, 2-col home, 2-card link detail) & inv
   store.state.ui.viewportMode = "web";
   const authHtml = renderWebView(store.state);
   assert.match(authHtml, /class="pc-auth-shell"/);
-  assert.match(authHtml, /Sharely/);
+  assert.match(authHtml, /Sherlink/);
 
   store.resetSeed();
   store.state.data.user.isAuthenticated = true;
@@ -344,7 +350,7 @@ test("Web Push helper decodes VAPID key, deactivates safely, and Profile renders
   const secHtml = renderSecurityBody(store.state);
   assert.match(secHtml, /data-copy-extension-token="1"/);
   assert.match(secHtml, /data-action="connect-extension"/);
-  assert.match(secHtml, /data-action="create-mcp-token"/);
+  assert.doesNotMatch(secHtml, /data-action="create-mcp-token"/);
   assert.match(secHtml, /data-action="open-delete-account"/);
   const profHtml = renderProfileBody(store.state);
   assert.match(profHtml, /data-toggle-notif-setting="1"/);
@@ -369,9 +375,20 @@ test("Phase C: 4-state workflow status mapping, platform/contentType filtering, 
   assert.equal(filterLinks(sampleLinks, "", "all", { contentType: "article" }).length, 1);
   assert.equal(filterLinks(sampleLinks, "", "todo").length, 1);
 
-  const menuHtml = renderPostMenuAndDialog({ activeSheet: { type: "postMenu", linkId: "1" } }, sampleLinks);
-  assert.match(menuHtml, /data-refresh-preview-sheet="1"/);
-  assert.match(menuHtml, /data-set-workflow-status="todo"/);
+  const sampleFolders = [{ id: "f1", name: "คาเฟ่" }];
+  const menuHtml = renderPostMenuAndDialog({ activeSheet: { type: "postMenu", linkId: "1" } }, sampleLinks, sampleFolders);
+  assert.match(menuHtml, /data-open-move-folder="1"/);
+  assert.match(menuHtml, /data-confirm-delete-post="1"/);
+  assert.doesNotMatch(menuHtml, /data-open-link="1"/);
+  assert.doesNotMatch(menuHtml, /data-toggle-status-sheet="1"/);
+  assert.doesNotMatch(menuHtml, /data-trigger-ai-sheet="1"/);
+  assert.doesNotMatch(menuHtml, /data-refresh-preview-sheet="1"/);
+  assert.doesNotMatch(menuHtml, /data-set-workflow-status=/);
+
+  const moveHtml = renderPostMenuAndDialog({ activeSheet: { type: "movePostFolder", linkId: "1" } }, sampleLinks, sampleFolders);
+  assert.match(moveHtml, /data-move-post-folder="__none__"/);
+  assert.match(moveHtml, /ไม่ใส่โฟลเดอร์ \(รวมไว้ดูทีหลัง\)/);
+  assert.match(moveHtml, /data-move-post-folder="f1"/);
 });
 
 test("v2 Polish: YouTube URL derives playable embed + thumbnail, Link Detail shows description, and AI summarize keeps Note isolated", async () => {
@@ -740,3 +757,667 @@ test("C3 WebApp SWR user-scoped cache, /api/workspace hydration, optimistic crea
     globalThis.localStorage = origLocalStorage;
   }
 });
+
+test("Sherlink Batch 2: branding, iOS PWA shell, simultaneous Description + AI summary, Prev/Next CSS, custom cover reset & Discord invites", async () => {
+  const { resolveRuntimeApiConfig } = await import("../src/state/store.js");
+  const { renderLinkDetailScreen, resolveDetailNavIds } = await import("../src/screens/links.js");
+  const { renderFolderSheets } = await import("../src/screens/folders.js");
+  const { renderPcFoldersGridInner } = await import("../src/screens/webExtension.js");
+  const { buildInviteCreatePayload } = await import("../src/services/apiClient.js");
+
+  // 1) SHERLINK_CONFIG + legacy SHARELY_CONFIG fallback
+  const cfgSherlink = resolveRuntimeApiConfig({
+    location: { hostname: "sherlink.onrender.com", protocol: "https:", origin: "https://sherlink.onrender.com" },
+    SHERLINK_CONFIG: { apiBaseUrl: "https://api.sherlink.example.com" },
+  });
+  assert.equal(cfgSherlink.baseUrl, "https://api.sherlink.example.com");
+
+  const cfgFallback = resolveRuntimeApiConfig({
+    location: { hostname: "sherlink.onrender.com", protocol: "https:", origin: "https://sherlink.onrender.com" },
+    SHARELY_CONFIG: { apiBaseUrl: "https://legacy.sharely.example.com" },
+  });
+  assert.equal(cfgFallback.baseUrl, "https://legacy.sharely.example.com");
+
+  // 2) iOS PWA meta tags & Sherlink manifest
+  const indexHtml = fs.readFileSync(path.join(frontendRoot, "index.html"), "utf8");
+  assert.match(indexHtml, /viewport-fit=cover/);
+  assert.match(indexHtml, /name="apple-mobile-web-app-capable" content="yes"/);
+  assert.match(indexHtml, /name="apple-mobile-web-app-title" content="Sherlink"/);
+  assert.match(indexHtml, /apple-touch-icon\.png/);
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(frontendRoot, "manifest.webmanifest"), "utf8"));
+  assert.equal(manifest.name, "Sherlink");
+  assert.equal(manifest.short_name, "Sherlink");
+  assert.ok(manifest.icons.some((ic) => String(ic.src).includes("sherlink-icon-192.png")));
+
+  // 3) Description + AI Summary coexist on Mobile & Desktop with Read More / Collapse toggle
+  store.resetSeed();
+  store.state.ui.descExpanded = false;
+  const longDescItem = {
+    id: "yt-desc-coexist",
+    folderId: store.state.data.folders[0].id,
+    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    title: "Long Description Video",
+    description: "บทที่ 1 การเริ่มต้นชงกาแฟดริปอย่างละเอียด\n".repeat(12),
+    aiSummary: "• สรุปจุดสำคัญจากคลิปโดย AI",
+    platform: "YouTube",
+    tags: [],
+  };
+  store.state.data.links.unshift(longDescItem);
+  store.state.ui.activeLinkId = longDescItem.id;
+  store.state.ui.detailNavIds = [longDescItem.id, store.state.data.links[1].id];
+  store.state.ui.screen = "linkDetail";
+  const mobileHtml = renderLinkDetailScreen(store.state);
+  assert.match(mobileHtml, /คำอธิบายจากโพสต์ต้นฉบับ/);
+  assert.match(mobileHtml, /อ่านเพิ่มเติม/);
+  assert.match(mobileHtml, /สรุปจากต้นฉบับ/);
+  assert.match(mobileHtml, /สรุปจุดสำคัญจากคลิปโดย AI/);
+  assert.match(mobileHtml, /class="figma-detail-desc-block clamped"/);
+
+  store.state.ui.descExpanded = true;
+  store.state.ui.viewportMode = "web";
+  store.state.ui.pcSection = "linkDetail";
+  const desktopHtml = renderWebView(store.state);
+  assert.match(desktopHtml, /คำอธิบายจากโพสต์ต้นฉบับ/);
+  assert.match(desktopHtml, /ย่อข้อความ/);
+  assert.match(desktopHtml, /สรุปจุดสำคัญจากคลิปโดย AI/);
+  assert.deepEqual(resolveDetailNavIds(store.state).slice(0, 2), [longDescItem.id, store.state.data.links[1].id]);
+
+  // 4) Desktop Prev/Next arrow NOT hidden at <=1279px
+  const appCss = fs.readFileSync(path.join(frontendRoot, "styles", "app.css"), "utf8");
+  const media1279 = appCss.slice(appCss.lastIndexOf("@media (max-width: 1279px)"), appCss.lastIndexOf("@media (max-width: 1023px)"));
+  assert.doesNotMatch(media1279, /\.pc-detail-arrow\s*\{\s*display:\s*none;/);
+
+  // 5) Discord invite options & custom cover reset payload
+  assert.deepEqual(buildInviteCreatePayload({ role: "viewer", expiry: "30m", maxUses: "5" }), {
+    role: "viewer",
+    expires_in_minutes: 30,
+    max_uses: 5,
+  });
+  assert.deepEqual(buildInviteCreatePayload({ role: "editor", expiry: "never" }), {
+    role: "editor",
+    never_expires: true,
+  });
+
+  store.state.ui.activeSheet = { type: "invite", folderId: store.state.data.folders[0].id };
+  const shareHtml = renderFolderSheets(store.state);
+  assert.match(shareHtml, /data-invite-expiry="1"/);
+  assert.match(shareHtml, /data-invite-max-uses="1"/);
+  assert.match(shareHtml, /value="never"/);
+
+  store.state.ui.activeSheet = { type: "editFolder", folderId: store.state.data.folders[0].id, nameDraft: "Test", coverDraft: "./assets/covers/coffee.png" };
+  const editFolderHtml = renderFolderSheets(store.state);
+  assert.match(editFolderHtml, /data-folder-cover-input="1"/);
+  assert.match(editFolderHtml, /data-action="reset-folder-cover"/);
+
+  store.state.api.mode = "mock";
+  const resetSaved = await apiClient.saveFolder({
+    folderId: store.state.data.folders[0].id,
+    name: "Test Reset",
+    cover: null,
+    resetCover: true,
+  });
+  assert.equal(resetSaved.cover, null);
+
+  // Desktop custom cover takes priority over >=2 link collage (CHRIS H-1)
+  store.state.ui.folderSearch = "";
+  store.state.data.folders = [{ id: "f-cov", name: "My Custom Folder", cover: "https://cdn.example.com/custom-cover.webp" }];
+  store.state.data.links = [
+    { id: "l1", folderId: "f-cov", url: "https://example.com/1", thumbnail_url: "https://cdn.example.com/1.jpg" },
+    { id: "l2", folderId: "f-cov", url: "https://example.com/2", thumbnail_url: "https://cdn.example.com/2.jpg" },
+  ];
+  const desktopGrid = renderPcFoldersGridInner(store.state);
+  assert.match(desktopGrid, /https:\/\/cdn\.example\.com\/custom-cover\.webp/);
+  assert.doesNotMatch(desktopGrid, /pc-folder-collage/);
+});
+
+test("Sherlink Web cleanup: off-Figma folder card badges removed, description moved above-the-fold, sw.js network-first v2, non-owner folder parity", async () => {
+  const { renderLinkCard } = await import("../src/screens/common.js");
+  const { renderLinkDetailScreen, renderSavedPreviewScreen } = await import("../src/screens/links.js");
+  const { renderFoldersGridInner, renderFolderDetailScreen } = await import("../src/screens/folders.js");
+
+  // 1) Folder link card emits zero off-Figma badges/glows and no platform stamp over images
+  const cardHtml = renderLinkCard(
+    {
+      id: "l-clean-1",
+      folderId: store.state.data.folders[0]?.id || "f1",
+      platform: "Facebook",
+      title: "AI Offline Thai Reader",
+      status: "unread",
+      favorite: true,
+      pinned: true,
+      savedAgo: "เมื่อสักครู่",
+      coverUrl: "https://images.example.com/thumb.jpg",
+      aiSummary: "สรุป AI",
+    },
+    { variant: "folder", folderContextId: "f1" },
+  );
+  assert.doesNotMatch(cardHtml, /recently-shared/);
+  assert.doesNotMatch(cardHtml, /new-incoming-pill/);
+  assert.doesNotMatch(cardHtml, /เพิ่งแชร์เข้ามา/);
+  assert.doesNotMatch(cardHtml, /pinned-badge/);
+  assert.doesNotMatch(cardHtml, /ai-badge-pill/);
+  const thumbBlock = cardHtml.slice(cardHtml.indexOf('class="link-thumb"'), cardHtml.indexOf('class="link-body"'));
+  assert.doesNotMatch(thumbBlock, />Facebook</);
+
+  // 2) Mobile Detail places Original Description BEFORE Note and Saved Preview uses renderOriginalDescriptionBlock
+  store.resetSeed();
+  const detailItem = {
+    id: "itm-above-fold",
+    folderId: store.state.data.folders[0].id,
+    url: "https://www.youtube.com/watch?v=abc123def45",
+    title: "Test Post",
+    description: "คำอธิบายจากต้นฉบับแบบเต็มสำหรับทดสอบตำแหน่งบนหน้าจอ",
+    note: "โน้ตสั้น",
+    aiSummary: "สรุปทดสอบ",
+    platform: "YouTube",
+    tags: [],
+  };
+  store.state.data.links.unshift(detailItem);
+  store.state.ui.activeLinkId = detailItem.id;
+  store.state.ui.previewIndex = 0;
+  store.state.ui.screen = "linkDetail";
+  const detailHtml = renderLinkDetailScreen(store.state);
+  const descIdx = detailHtml.indexOf("figma-detail-desc-block");
+  const noteIdx = detailHtml.indexOf("figma-detail-note-block");
+  assert.ok(descIdx > 0 && noteIdx > 0 && descIdx < noteIdx, "Description block must appear above Note block on Mobile Web");
+
+  const previewHtml = renderSavedPreviewScreen(store.state);
+  assert.match(previewHtml, /คำอธิบายจากโพสต์ต้นฉบับ/);
+  assert.match(previewHtml, /figma-detail-desc-block/);
+
+  // 3) sw.js v2 & Network-First app-shell
+  const swSrc = fs.readFileSync(path.join(frontendRoot, "sw.js"), "utf8");
+  assert.match(swSrc, /sherlink-shell-v2/);
+  assert.match(swSrc, /isAppShellAsset/);
+
+  // 4) Non-owner folder hides pencil + invite button and counts collaborator accurately
+  store.state.data.folders = [
+    { id: "fld-shared", name: "Shared Club", role: "editor", ownerId: "alice", sharedCount: 0 },
+  ];
+  store.state.ui.activeFolderId = "fld-shared";
+  store.state.ui.folderMembers = {
+    "fld-shared": {
+      owner_id: "alice",
+      caller_role: "editor",
+      members: [{ user_id: "bob", role: "editor", display_name: "Bob" }],
+    },
+  };
+  const foldersGridHtml = renderFoldersGridInner(store.state);
+  assert.doesNotMatch(foldersGridHtml, /data-open-edit-folder="fld-shared"/);
+  const folderDetailHtml = renderFolderDetailScreen(store.state);
+  assert.doesNotMatch(folderDetailHtml, /data-open-invite-sheet="fld-shared"/);
+  assert.match(folderDetailHtml, /แชร์กับ 1 คน/);
+
+  // 5) AI custom model text input present in Custom Endpoint mode
+  const prevAiProvider = store.state.data.aiConfig.provider;
+  try {
+    store.state.data.aiConfig.provider = "Custom Endpoint";
+    const aiCustomHtml = renderAiPanelBody(store.state);
+    assert.match(aiCustomHtml, /data-bind-ai-model="1"/);
+  } finally {
+    store.state.data.aiConfig.provider = prevAiProvider;
+  }
+});
+
+test("Sherlink Round 6 fixes: Desktop non-owner folder gates, CWE-1236 CSV neutralization, and social description cleanup", async () => {
+  const { computeWebFolderShareState } = await import("../src/screens/folders.js");
+  const { renderOriginalDescriptionBlock } = await import("../src/screens/links.js");
+
+  // 1) computeWebFolderShareState + Desktop renderWebView non-owner folder gates
+  store.resetSeed();
+  const prevScreen = store.state.ui.screen;
+  const prevViewport = store.state.ui.viewportMode;
+  const prevPcSection = store.state.ui.pcSection;
+  try {
+    store.state.ui.screen = "home";
+    const shareState = computeWebFolderShareState(
+      { id: "fld-peer", role: "viewer", ownerId: "owner-1", sharedCount: 0 },
+      {
+        owner_id: "owner-1",
+        caller_role: "viewer",
+        members: [
+          { user_id: "owner-1", role: "owner", display_name: "Alice" },
+          { user_id: "viewer-2", role: "viewer", display_name: "Bob" },
+        ],
+      },
+    );
+    assert.deepEqual(
+      { isOwner: shareState.isOwner, shareCount: shareState.shareCount, hasExplicitOwnerRow: shareState.hasExplicitOwnerRow },
+      { isOwner: false, shareCount: 1, hasExplicitOwnerRow: true },
+    );
+
+    store.state.data.folders = [
+      { id: "fld-own", name: "My Own Folder", role: "owner", ownerId: "u-self", sharedCount: 0 },
+      { id: "fld-shared-ro", name: "Team Read Only", role: "viewer", ownerId: "alice", sharedCount: 0 },
+    ];
+    store.state.ui.viewportMode = "web";
+    store.state.ui.pcSection = "folders";
+    store.state.ui.activeFolderId = "fld-shared-ro";
+    store.state.ui.folderMembers = {
+      "fld-shared-ro": {
+        owner_id: "alice",
+        caller_role: "viewer",
+        members: [{ user_id: "bob", role: "viewer", display_name: "Bob" }],
+      },
+    };
+    const desktopFoldersHtml = renderWebView(store.state);
+    assert.match(desktopFoldersHtml, /data-open-edit-folder="fld-own"/);
+    assert.doesNotMatch(desktopFoldersHtml, /data-open-edit-folder="fld-shared-ro"/);
+    assert.doesNotMatch(desktopFoldersHtml, /data-open-invite-sheet="fld-shared-ro"/);
+    assert.match(desktopFoldersHtml, /โฟลเดอร์ที่แชร์/);
+
+    store.state.ui.pcSection = "folderDetail";
+    const desktopDetailHtml = renderWebView(store.state);
+    assert.doesNotMatch(desktopDetailHtml, /data-open-invite-sheet="fld-shared-ro"/);
+    assert.match(desktopDetailHtml, /แชร์กับ 1 คน/);
+  } finally {
+    store.state.ui.screen = prevScreen;
+    store.state.ui.viewportMode = prevViewport;
+    store.state.ui.pcSection = prevPcSection;
+  }
+
+  // 2) Social stats noise stripped for IG while YouTube keeps fuller description
+  const igDescHtml = renderOriginalDescriptionBlock({
+    url: "https://www.instagram.com/p/C9xyz123/",
+    platform: "Instagram",
+    title: "Quiet Cafe",
+    description: "120 likes, 4 comments - cafe_bkk on October 12, 2026: \"Drip coffee corner in Ari\".",
+  });
+  assert.doesNotMatch(igDescHtml, /120 likes, 4 comments/);
+  assert.match(igDescHtml, /Drip coffee corner in Ari/);
+
+  const ytDescHtml = renderOriginalDescriptionBlock({
+    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    platform: "YouTube",
+    title: "Pour Over 101",
+    description: "00:00 Intro 01:30 Bloom 03:00 Final pour full walkthrough",
+  });
+  assert.match(ytDescHtml, /00:00 Intro 01:30 Bloom 03:00 Final pour full walkthrough/);
+
+  // 3) main.js source guards: CWE-1236 formula prefix neutralization, isFolderOwnerRole + isSameAuthSnapshot fences, no listMcpTokens on nav
+  const mainSrc = fs.readFileSync(path.join(frontendRoot, "src", "main.js"), "utf8");
+  assert.ok(mainSrc.includes("/^[=+\\-@\\t\\r]/"), "downloadCsv must neutralize CWE-1236 formula prefixes");
+  assert.doesNotMatch(mainSrc, /data\.session\?\.accessToken/);
+  assert.match(mainSrc, /if \(d\.openEditFolder\)[\s\S]{0,180}isFolderOwnerRole/);
+  assert.match(mainSrc, /if \(d\.openInviteSheet\)[\s\S]{0,200}isFolderOwnerRole/);
+  assert.match(mainSrc, /el\.dataset\.folderCoverInput[\s\S]{0,650}isSameAuthSnapshot/);
+  assert.match(mainSrc, /if \(d\.openFolder\)[\s\S]{0,360}isSameAuthSnapshot/);
+  assert.match(mainSrc, /if \(d\.changeMemberRole[\s\S]{0,260}isFolderOwnerRole/);
+  const pcSectionMatch = mainSrc.match(/if \(d\.pcSection\)[\s\S]{0,450}return;/);
+  assert.ok(pcSectionMatch && !/listMcpTokens/.test(pcSectionMatch[0]), "d.pcSection must not call dead listMcpTokens");
+
+  // 4) Round 7 & 8 fixes: iOS 16px !important, closeSheet + account switch + clearSession reset activeSheet/folderMembers/folderCoverUploading
+  const appCss = fs.readFileSync(path.join(frontendRoot, "styles", "app.css"), "utf8");
+  const mobileMediaIdx = appCss.indexOf("@media (max-width: 767px)");
+  assert.ok(mobileMediaIdx > 0);
+  const mobileMediaBlock = appCss.slice(mobileMediaIdx, mobileMediaIdx + 200);
+  assert.match(mobileMediaBlock, /font-size:\s*16px\s*!important/);
+
+  store.state.ui.folderCoverUploading = true;
+  store.openSheet({ type: "editFolder", folderId: "f-tmp", nameDraft: "Tmp" });
+  store.closeSheet();
+  assert.equal(store.state.ui.folderCoverUploading, false, "closeSheet must reset folderCoverUploading");
+
+  const { renderFolderSheets } = await import("../src/screens/folders.js");
+  assert.equal(computeWebFolderShareState({ id: "fld-ro", role: "editor" }, null).isOwner, false);
+  store.state.data.folders = [{ id: "fld-ro", name: "Collab", role: "editor", ownerId: "alice" }];
+  store.state.ui.folderMembers = { "fld-ro": { members: [{ user_id: "bob", role: "viewer" }] } };
+  store.state.ui.activeSheet = { type: "invite", folderId: "fld-ro" };
+  const sheetHtml = renderFolderSheets(store.state);
+  assert.doesNotMatch(sheetHtml, /data-remove-member="bob"/);
+
+  // Account switch closes activeSheet & clears folderMembers/folderCoverUploading even in headless DOM
+  store.state.data.user.id = "user-alpha";
+  store.state.ui.folderCoverUploading = true;
+  store.applyAuthenticatedSession({ user: { id: "user-beta", email: "b@test.local" } });
+  assert.equal(store.state.ui.activeSheet, null);
+  assert.equal(store.state.ui.folderCoverUploading, false);
+  assert.deepEqual(store.state.ui.folderMembers, {});
+
+  // clearSession with redirectToLogin: false also clears activeSheet, folderCoverUploading, folderMembers, aiTesting
+  store.state.ui.activeSheet = { type: "editFolder", folderId: "fld-ro" };
+  store.state.ui.folderCoverUploading = true;
+  store.state.ui.aiTesting = true;
+  store.state.ui.folderMembers = { "fld-ro": { caller_role: "owner", members: [] } };
+  store.clearSession({ redirectToLogin: false, clearWorkspace: true });
+  assert.equal(store.state.ui.activeSheet, null);
+  assert.equal(store.state.ui.folderCoverUploading, false);
+  assert.equal(store.state.ui.aiTesting, false);
+  assert.deepEqual(store.state.ui.folderMembers, {});
+
+  // 5) Round 9 fixes: createFolderInvite auth fence + no folders[0] bleed, non-owner generate-share-link hidden, pickCover lock, aiTesting reset
+  store.state.data.folders = [{ id: "fld-ro", name: "Collab", role: "editor", ownerId: "alice" }];
+  store.state.ui.activeSheet = { type: "invite", folderId: "fld-ro" };
+  const nonOwnerInviteHtml = renderFolderSheets(store.state);
+  assert.doesNotMatch(nonOwnerInviteHtml, /data-action="generate-share-link"/);
+
+  store.state.ui.folderCoverUploading = true;
+  store.state.ui.activeSheet = { type: "createFolder", nameDraft: "Busy", coverDraft: null };
+  const busyCoverSheetHtml = renderFolderSheets(store.state);
+  assert.match(busyCoverSheetHtml, /data-open-pick-cover="1"[\s\S]{0,40}disabled/);
+
+  store.openSheet({ type: "editFolder", folderId: "fld-ro", nameDraft: "Next" });
+  assert.equal(store.state.ui.folderCoverUploading, false, "openSheet must clear stale folderCoverUploading");
+
+  store.state.ui.aiTesting = true;
+  store.selectAiProvider("OpenAI");
+  assert.equal(store.state.ui.aiTesting, false, "selectAiProvider must reset aiTesting");
+
+  assert.match(mainSrc, /if \(act === "generate-share-link"[\s\S]{0,220}isFolderOwnerRole[\s\S]{0,450}isSameAuthSnapshot/);
+  assert.match(mainSrc, /if \(d\.saveAiConfig\)[\s\S]{0,360}isSameAuthSnapshot[\s\S]{0,120}_aiTestSeq/);
+  assert.match(mainSrc, /if \(d\.openPickCover[\s\S]{0,120}ui\.folderCoverUploading/);
+  assert.match(mainSrc, /_folderCoverUploadSeq/);
+
+  // createFolderInvite mid-flight account switch returns stale and never touches User B's folders[0]
+  const origFetch = globalThis.fetch;
+  const prevApiMode = store.state.api.mode;
+  const prevBearer = store.state.api.bearerToken;
+  try {
+    store.state.api.mode = "live";
+    store.state.api.bearerToken = "tok-user-a";
+    store.state.data.user.id = "user-a-inv";
+    store.state.data.folders = [{ id: "fld-user-a", name: "A Folder", role: "owner", inviteUrl: "" }];
+
+    let releaseInviteFetch = null;
+    globalThis.fetch = async () =>
+      new Promise((resolve) => {
+        releaseInviteFetch = () =>
+          resolve({
+            ok: true,
+            status: 201,
+            headers: { get: () => "application/json" },
+            json: async () => ({ token: "inv-from-a", invite_url: "https://sherlink.app/invite/from-a" }),
+          });
+      });
+
+    const pendingInvite = apiClient.createFolderInvite("fld-user-a", { role: "viewer" });
+    await new Promise((r) => setTimeout(r, 15));
+    store.applyAuthenticatedSession({ user: { id: "user-b-inv", email: "b@inv.test" }, accessToken: "tok-user-b" });
+    store.state.data.folders = [{ id: "fld-user-b", name: "B Folder", role: "owner", inviteUrl: "" }];
+    releaseInviteFetch();
+    const invRes = await pendingInvite;
+    assert.equal(invRes.ok, false);
+    assert.equal(invRes.stale, true);
+    assert.equal(store.state.data.folders[0].inviteUrl, "", "Stale createFolderInvite must never leak onto User B folders[0]");
+  } finally {
+    globalThis.fetch = origFetch;
+    store.state.api.mode = prevApiMode;
+    store.state.api.bearerToken = prevBearer;
+  }
+});
+
+test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warnings, and folder item pinning (2-item postMenu preserved)", async () => {
+  const {
+    store,
+    normalizeUrlForDuplicateCheck,
+    findDuplicateLinkInCollection,
+    sortFolderLinksPinnedFirst,
+  } = await import("../src/state/store.js");
+  const { apiClient } = await import("../src/services/apiClient.js");
+  const {
+    canEditItemTitle,
+    canPinItemInFolder,
+    formatCardDisplayTitle,
+    formatPostDetailTitleAndDesc,
+    renderDuplicateUrlWarningBanner,
+    renderLinkDetailScreen,
+    renderSaveAndReminderSheets,
+  } = await import("../src/screens/links.js");
+  const { renderFolderDetailLinksInner } = await import("../src/screens/folders.js");
+  const { renderWebView } = await import("../src/screens/webExtension.js");
+  const { renderLinkCard, renderPostMenuAndDialog } = await import("../src/screens/common.js");
+  const mainSrc = fs.readFileSync(path.join(frontendRoot, "src/main.js"), "utf8");
+
+  // HIGH #1: Short user-edited title on long IG/FB/TikTok caption post is NOT overwritten by description opening line
+  const editedSocialItem = {
+    id: "lnk-edited-short",
+    url: "https://www.instagram.com/reel/CafeAri99/",
+    platform: "Instagram",
+    title: "ร้านชาเขียวอารีย์",
+    description:
+      "พาไปนั่งชิลล์คาเฟ่เปิดใหม่ย่านอารีย์ แสงธรรมชาติสวยมาก มีทั้งเมนู Dirty Coffee สูตรเฉพาะของร้านและเค้กโฮมเมด เปิดทุกวัน 08:30-18:00 น. #คาเฟ่อารีย์ #รีวิวคาเฟ่",
+  };
+  assert.equal(formatCardDisplayTitle(editedSocialItem), "ร้านชาเขียวอารีย์");
+  assert.equal(formatPostDetailTitleAndDesc(editedSocialItem).displayTitle, "ร้านชาเขียวอารีย์");
+
+  // MEDIUM #3: canPinItemInFolder hides Pin for uncategorized & viewer roles
+  const viewerFolder = { id: "fld-viewer", name: "ViewerOnly", role: "viewer" };
+  const ownerFolder = { id: "fld-w3", name: "คาเฟ่", role: "owner", ownerId: "u-w3", sharedCount: 0, sharedUsers: [] };
+  assert.equal(canPinItemInFolder({ id: "x", folderId: null }, [ownerFolder]), false);
+  assert.equal(canPinItemInFolder({ id: "x", folderId: "fld-viewer" }, [viewerFolder]), false);
+  assert.equal(canPinItemInFolder({ id: "x", folderId: "fld-w3" }, [ownerFolder]), true);
+  store.state.data.folders = [ownerFolder, viewerFolder];
+  const viewerCardHtml = renderLinkCard(
+    { id: "v-1", folderId: "fld-viewer", platform: "Web", title: "Viewer Card", status: "unread", favorite: false, isPinned: true },
+    { variant: "folder", folderContextId: "fld-viewer" }
+  );
+  assert.doesNotMatch(viewerCardHtml, /data-toggle-pin=/);
+  assert.match(viewerCardHtml, /class="pinned-badge"[\s\S]*ปักหมุด/);
+
+  // Viewer cannot see or trigger Edit Title in shared folder, while owner/editor can
+  assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-viewer", ownerId: "alice" }, [viewerFolder], "bob"), false);
+  assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-viewer", ownerId: "bob" }, [viewerFolder], "bob"), true);
+  assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-w3", ownerId: "alice" }, [ownerFolder], "alice"), true);
+  assert.match(mainSrc, /if \(act === "open-edit-title"\)[\s\S]{0,160}canEditItemTitle/);
+
+  // Extension pre-save duplicate URL warning parity (FEAT-04)
+  const extPopupHtml = fs.readFileSync(path.resolve(frontendRoot, "../extension/popup.html"), "utf8");
+  const extPopupJs = fs.readFileSync(path.resolve(frontendRoot, "../extension/popup.js"), "utf8");
+  assert.match(extPopupHtml, /id="dupLinkWarningCard"/);
+  assert.match(extPopupJs, /function normalizeUrlForDuplicateCheck/);
+  assert.match(extPopupJs, /function findDuplicateRecentItem/);
+  assert.match(extPopupJs, /function refreshDuplicateWarningUi/);
+
+  // MEDIUM #5: XSS escaping in renderDuplicateUrlWarningBanner
+  const xssDupHtml = renderDuplicateUrlWarningBanner(
+    "https://example.com/xss-post?utm_source=test",
+    [{ id: "x1", url: "https://example.com/xss-post", title: '<script>alert("xss")</script>', folderId: "fld-w3" }],
+    [ownerFolder]
+  );
+  assert.doesNotMatch(xssDupHtml, /<script>/);
+  assert.match(xssDupHtml, /&lt;script&gt;alert/);
+
+  store.state.data.folders = [
+    { id: "fld-w3", name: "คาเฟ่", role: "owner", ownerId: "u-w3", sharedCount: 0, sharedUsers: [] },
+  ];
+  store.state.data.links = [
+    {
+      id: "lnk-1",
+      folderId: "fld-w3",
+      platform: "Instagram",
+      url: "https://www.instagram.com/p/CafeAbc123/?utm_source=ig_web_copy_link",
+      canonicalUrl: "https://www.instagram.com/p/CafeAbc123",
+      domain: "instagram.com",
+      title: "คาเฟ่อารีย์เดิม",
+      description: "",
+      status: "unread",
+      favorite: false,
+      isPinned: false,
+      pinnedAt: null,
+      tags: [],
+      note: "",
+    },
+    {
+      id: "lnk-2",
+      folderId: "fld-w3",
+      platform: "TikTok",
+      url: "https://www.tiktok.com/@demo/video/999",
+      domain: "tiktok.com",
+      title: "คาเฟ่ปักหมุด",
+      description: "",
+      status: "unread",
+      favorite: false,
+      isPinned: true,
+      pinnedAt: "2026-12-09T10:00:00.000Z",
+      tags: [],
+      note: "",
+    },
+  ];
+  store.state.ui.activeFolderId = "fld-w3";
+  store.state.ui.activeLinkId = "lnk-1";
+  store.state.ui.folderDetailSearch = "";
+  store.state.ui.folderDetailFilter = "all";
+
+  // FEAT-01: Mobile Link Detail & PC Link Detail render pencil edit button + modal
+  store.state.ui.titleEditing = false;
+  const mobileDetailHtml = renderLinkDetailScreen(store.state);
+  assert.match(mobileDetailHtml, /data-action="open-edit-title"/);
+  assert.match(mobileDetailHtml, /data-toggle-pin="lnk-1"/);
+
+  store.state.ui.screen = "linkDetail";
+  store.state.ui.pcSection = "linkDetail";
+  store.state.ui.viewportMode = "web";
+  store.state.ui.titleEditing = true;
+  store.state.ui.titleDraft = "ชื่อใหม่ที่แก้แล้ว";
+  const pcDetailHtml = renderWebView(store.state);
+  assert.match(pcDetailHtml, /data-action="open-edit-title"/);
+  assert.match(pcDetailHtml, /แก้ไขชื่อลิงก์/);
+  assert.match(pcDetailHtml, /data-bind-title-draft="1"/);
+  assert.match(pcDetailHtml, /data-action="save-title-inline"/);
+
+  // FEAT-03: Pinned sorting puts lnk-2 before lnk-1 in both Mobile & PC folder detail
+  const sorted = sortFolderLinksPinnedFirst(store.state.data.links);
+  assert.deepEqual(sorted.map((x) => x.id), ["lnk-2", "lnk-1"]);
+  const folderHtml = renderFolderDetailLinksInner(store.state);
+  assert.ok(folderHtml.indexOf("lnk-2") < folderHtml.indexOf("lnk-1"));
+  assert.match(folderHtml, /data-toggle-pin="lnk-2"/);
+  assert.match(folderHtml, /pinned-badge/);
+
+  store.state.ui.pcSection = "folderDetail";
+  const pcFolderHtml = renderWebView(store.state);
+  assert.match(pcFolderHtml, /data-toggle-pin="lnk-2"/);
+
+  // 3-dot Post Menu strictly stays at 2 items (Move + Delete)
+  store.state.ui.activeSheet = { type: "postMenu", linkId: "lnk-1", folderContextId: "fld-w3" };
+  const menuHtml = renderPostMenuAndDialog(store.state.ui, store.state.data.links, store.state.data.folders);
+  assert.match(menuHtml, /ย้ายไปโฟลเดอร์อื่น/);
+  assert.match(menuHtml, /ลบโพสต์/);
+  assert.doesNotMatch(menuHtml, /แก้ไขชื่อ|ปักหมุด/);
+
+  // FEAT-04: Pre-save duplicate URL normalization + warning banner
+  assert.equal(
+    normalizeUrlForDuplicateCheck("https://www.instagram.com/p/CafeAbc123/?fbclid=xyz#frag"),
+    "https://www.instagram.com/p/CafeAbc123"
+  );
+  const dupMatch = findDuplicateLinkInCollection(
+    "https://www.instagram.com/p/CafeAbc123/?igshid=abc123",
+    store.state.data.links
+  );
+  assert.equal(dupMatch?.id, "lnk-1");
+  store.state.ui.simulatedSourceApp = null;
+  store.state.ui.activeSheet = {
+    type: "saveLink",
+    draft: { url: "https://www.instagram.com/p/CafeAbc123/?fbclid=123", title: "", tags: [], note: "" },
+  };
+  const saveSheetHtml = renderSaveAndReminderSheets(store.state);
+  assert.match(saveSheetHtml, /dup-warning-box/);
+  assert.match(saveSheetHtml, /ลิงก์นี้เคยบันทึกไว้แล้ว/);
+
+  // main.js handles open-edit-title, save-title-inline, togglePin, and deduplicated toast
+  assert.match(mainSrc, /if \(act === "save-title-inline"\)/);
+  assert.match(mainSrc, /if \(d\.togglePin\)/);
+  assert.match(mainSrc, /created\.deduplicated[\s\S]{0,120}ลิงก์นี้บันทึกไว้แล้ว/);
+
+  // Live PATCH + rollback test for title & is_pinned + createLink deduplicated flag
+  const origFetch = globalThis.fetch;
+  const prevMode = store.state.api.mode;
+  const prevBearer = store.state.api.bearerToken;
+  try {
+    store.state.api.mode = "live";
+    store.state.api.bearerToken = "tok-w3";
+    store.state.data.user.id = "u-w3";
+
+    const sentBodies = [];
+    const makeJsonResp = (statusCode, payload) => ({
+      ok: statusCode >= 200 && statusCode < 300,
+      status: statusCode,
+      headers: { get: () => "application/json" },
+      text: async () => JSON.stringify(payload),
+      json: async () => payload,
+    });
+    globalThis.fetch = async (url, opts) => {
+      const body = opts?.body ? JSON.parse(opts.body) : null;
+      sentBodies.push({ url: String(url), method: opts?.method, body });
+      if (String(url).endsWith("/api/items") && opts?.method === "POST") {
+        return makeJsonResp(200, {
+          id: "lnk-1",
+          url: body.url,
+          title: "คาเฟ่อารีย์เดิม",
+          deduplicated: true,
+        });
+      }
+      if (String(url).includes("/api/items/lnk-1") && opts?.method === "PATCH") {
+        if (body.title === "FAIL_ROLLBACK") {
+          return makeJsonResp(500, { detail: "Server error" });
+        }
+        return makeJsonResp(200, {
+          id: "lnk-1",
+          title: body.title ?? "คาเฟ่อารีย์เดิม",
+          is_pinned: body.is_pinned ?? false,
+          pinned_at: body.is_pinned ? "2026-12-09T12:00:00.000Z" : null,
+        });
+      }
+      return makeJsonResp(200, {});
+    };
+
+    const dedupCreated = await apiClient.createLink({ url: "https://www.instagram.com/p/CafeAbc123/" });
+    assert.equal(dedupCreated?.deduplicated, true);
+
+    const renamed = await apiClient.patchLink("lnk-1", { title: "ชื่อใหม่สุดปัง" });
+    assert.equal(renamed?.title, "ชื่อใหม่สุดปัง");
+
+    const failedRename = await apiClient.patchLink("lnk-1", { title: "FAIL_ROLLBACK" });
+    assert.equal(failedRename, null);
+    assert.equal(store.state.data.links[0].title, "ชื่อใหม่สุดปัง", "Rollback must restore previous title");
+
+    const pinned = await apiClient.patchLink("lnk-1", { isPinned: true });
+    assert.equal(pinned?.isPinned, true);
+    assert.equal(sentBodies.some((s) => s.body?.is_pinned === true), true);
+
+    // MEDIUM #1: Realtime UPDATE delta syncs isPinned & pinnedAt
+    await apiClient.applyRealtimeDelta({
+      deltas: [
+        {
+          table: "items",
+          type: "UPDATE",
+          record: {
+            id: "lnk-1",
+            url: store.state.data.links[0].url,
+            folder_id: "fld-w3",
+            title: "ชื่อใหม่สุดปัง",
+            is_pinned: false,
+            pinned_at: null,
+          },
+        },
+      ],
+    });
+    assert.equal(store.state.data.links[0].isPinned, false);
+    assert.equal(store.state.data.links[0].pinnedAt, null);
+
+    // MEDIUM #2: Field-scoped rollback on failed PATCH does not clobber concurrent favorite update
+    store.state.data.links[0].favorite = false;
+    let releasePinFail = null;
+    globalThis.fetch = async (url, opts) => {
+      const body = opts?.body ? JSON.parse(opts.body) : null;
+      if (body?.is_pinned === true) {
+        return new Promise((resolve) => {
+          releasePinFail = () => resolve(makeJsonResp(403, { detail: "Editor permission required." }));
+        });
+      }
+      return makeJsonResp(200, { id: "lnk-1", is_favorite: true });
+    };
+    const pendingPin = apiClient.patchLink("lnk-1", { isPinned: true });
+    await apiClient.patchLink("lnk-1", { favorite: true });
+    releasePinFail();
+    const pinFailRes = await pendingPin;
+    assert.equal(pinFailRes, null);
+    assert.equal(store.state.data.links[0].isPinned, false);
+    assert.equal(store.state.data.links[0].favorite, true, "Failed pin rollback must not clobber concurrent favorite");
+  } finally {
+    globalThis.fetch = origFetch;
+    store.state.api.mode = prevMode;
+    store.state.api.bearerToken = prevBearer;
+  }
+});
+

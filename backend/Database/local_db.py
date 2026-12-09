@@ -305,6 +305,7 @@ class LocalTableProxy:
             row.setdefault("enrich_status", "pending")
             row.setdefault("enrich_attempts", 0)
             row.setdefault("is_pinned", False)
+            row.setdefault("pinned_at", None)
             row.setdefault("status", "inbox")
             row.setdefault("media_items", [])
             row.setdefault("embed_type", "none")

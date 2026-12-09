@@ -7,31 +7,31 @@ import assert from "node:assert/strict";
 
 import { planIosLocalNotifications } from "../notifications.ts";
 import {
-  extractInviteTokenFromUrl,
-  extractSharedUrlFromIntent,
-  parseOAuthCallbackUrl,
-} from "../shareIntent.ts";
-import {
+  buildBoundedCsvExport,
   buildBoundedExportPayloadJson,
   classifyQueueFlushStatus,
   clearAuthDebugEvents,
   clearSession,
+  csvCell,
   enqueueOfflineItem,
   flushOfflineQueueWithSender,
   getAuthDebugEvents,
   getAuthGeneration,
   getMemoryCachedWorkspace,
   getThemePageBg,
+  loadAiConfig,
   loadCachedWorkspace,
   loadOfflineQueue,
   recordAuthDebugEvent,
   removeCachedLinkItem,
   resolveSessionUserId,
+  saveAiConfig,
   saveCachedWorkspace,
   saveSession,
   saveThemeMode,
   setOfflineQueue,
   subscribeThemeMode,
+  __setStorageBackendsForTests,
 } from "../storage.ts";
 
 registerHooks({
@@ -46,6 +46,12 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
+
+const {
+  extractInviteTokenFromUrl,
+  extractSharedUrlFromIntent,
+  parseOAuthCallbackUrl,
+} = await import("../shareIntent.ts");
 
 const {
   apiFetch,
@@ -189,7 +195,7 @@ test("offline queue drops permanent 4xx poison-pill entries while retaining retr
 test("L-RES-2 / L-RES-3 / L-RES-1: theme subscription, valid bounded PDPA JSON, and expo-router query-string runtime requirement", async () => {
   assert.equal(getThemePageBg("cream"), "#F6F3EC");
   assert.equal(getThemePageBg("white"), "#FFFFFF");
-  assert.equal(getThemePageBg("dark"), "#1C1917");
+  assert.equal(getThemePageBg("dark"), "#111318");
 
   const seenModes = [];
   const unsub = subscribeThemeMode((mode) => seenModes.push(mode));
@@ -1316,21 +1322,17 @@ test("Cycle 9 [HIGH-1, MED-1, MED-2, MED-3, MED-4]: partial 401 fallback, cursor
     const actionChecks = [
       ["(tabs)/profile.tsx", /async function handleEnablePush[\s\S]{0,200}runGuardedBusyAction/],
       ["(tabs)/profile.tsx", /async function handleFlushQueue[\s\S]{0,200}runGuardedBusyAction/],
-      ["(tabs)/profile.tsx", /async function handleCreateToken[\s\S]{0,200}runGuardedBusyAction/],
-      ["(tabs)/profile.tsx", /async function handleRevokeToken[\s\S]{0,300}getAuthGeneration\(\) !== startGen/],
-      ["(tabs)/profile.tsx", /async function handleExportJson[\s\S]{0,250}runGuardedBusyAction/],
       ["(tabs)/profile.tsx", /async function handleDeleteAccount[\s\S]{0,700}deleteInFlightRef\.current[\s\S]{0,700}isPostClearSafeToNavigate/],
       ["(tabs)/profile.tsx", /deleteConfirmBtn[\s\S]{0,160}disabled=\{busyAction === "delete"\}/],
       ["(tabs)/profile.tsx", /async function handleLogout[\s\S]{0,250}shouldNavigateAfterLogout/],
-      ["item/[id].tsx", /async function handleStatusChange[\s\S]{0,400}getAuthGeneration\(\) !== startGen/],
-      ["item/[id].tsx", /async function handleRefreshPreview[\s\S]{0,200}runGuardedBusyAction/],
+      ["item/[id].tsx", /async function handleToggleSeen[\s\S]{0,550}getAuthGeneration\(\) !== startGen/],
       ["item/[id].tsx", /async function handleAiSummarize[\s\S]{0,200}runGuardedBusyAction/],
       ["item/[id].tsx", /async function handleSaveEdits[\s\S]{0,200}runGuardedBusyAction/],
       ["item/[id].tsx", /async function handleQuickReminder[\s\S]{0,200}runGuardedBusyAction/],
       ["item/[id].tsx", /async function handleClearReminder[\s\S]{0,200}runGuardedBusyAction/],
       ["item/[id].tsx", /function confirmDelete[\s\S]{0,500}getAuthGeneration\(\) !== modalGen/],
-      ["(tabs)/folders.tsx", /async function handleCreate[\s\S]{0,250}runGuardedBusyAction/],
-      ["folder/[id].tsx", /async function handleShareInvite[\s\S]{0,250}runGuardedBusyAction/],
+      ["(tabs)/folders.tsx", /async function handleSaveFolder[\s\S]{0,450}runGuardedBusyAction/],
+      ["folder/[id].tsx", /async function handleCreateInvite[\s\S]{0,650}runGuardedBusyAction/],
       ["(tabs)/index.tsx", /async function handleQuickSave[\s\S]{0,300}runGuardedBusyAction/],
       ["(tabs)/index.tsx", /async function toggleFavorite[\s\S]{0,400}getAuthGeneration\(\) !== startGen/],
       ["(tabs)/favorites.tsx", /async function removeFavorite[\s\S]{0,400}getAuthGeneration\(\) !== startGen[\s\S]{0,200}if \(!res\.ok\)/],
@@ -1745,7 +1747,8 @@ test("Cycle 13: FIFO auth storage serialization, simulated IPC jitter, cache/que
       const appRootMob = pathMob.resolve(pathMob.dirname(f2p(import.meta.url)), "../../app");
       for (const rel of ["(tabs)/folders.tsx", "(tabs)/index.tsx", "folder/[id].tsx"]) {
         const src = fsMob.readFileSync(pathMob.join(appRootMob, rel), "utf8");
-        assert.match(src, /\.emoji \|\| [^.\n]+\.icon \|\| "📁"/, `Expected emoji fallback in mobile/app/${rel}`);
+        assert.match(src, /Ionicons/, `Expected vector Ionicons in mobile/app/${rel}`);
+        assert.doesNotMatch(src, /📁/, `Expected zero folder emoji icons in mobile/app/${rel}`);
       }
     } finally {
       unsubExp();
@@ -1798,3 +1801,1675 @@ test("19. Cycle 18 LOW-3: signupWithPassword email confirmation yields empty acc
     "mobile/app/login.tsx must require non-empty access_token before redirecting into /(tabs)",
   );
 });
+
+test("20. Set A fixes: thumb fallback, social/image/x filters, dynamic reminder time/local-sync, push deactivation, and iOS UI/entitlement guards", async () => {
+  const {
+    formatRemindTimeAndZone,
+    inferMobileContentType,
+    matchesItemSearch,
+    matchesPlatformFilter,
+    resolveMobileThumbUrl,
+  } = await import("../itemHelpers.ts");
+  const {
+    logoutAccount,
+    registerPushDevice,
+    saveReminder,
+    syncRemindersFromServer,
+  } = await import("../api.ts");
+  const {
+    __setStorageBackendsForTests,
+    clearSession,
+    loadCachedWorkspace,
+    loadRegisteredPushDevice,
+    saveCachedWorkspace,
+    saveSession,
+    upsertCachedLinkItem,
+  } = await import("../storage.ts");
+
+  // 1. Thumbnail fallback: thumbnail_url -> image_url -> media_items[0], blocking unsafe URLs
+  assert.equal(resolveMobileThumbUrl({ image_url: "https://cdn.test/cover.webp" }), "https://cdn.test/cover.webp");
+  assert.equal(
+    resolveMobileThumbUrl({ media_items: [{ media_url: "https://cdn.test/slide1.jpg" }] }),
+    "https://cdn.test/slide1.jpg",
+  );
+  assert.equal(resolveMobileThumbUrl({ image_url: "javascript:alert(1)" }), "");
+
+  // 2. Content type & platform filter parity with backend/web
+  assert.equal(inferMobileContentType({ url: "https://instagram.com/p/abc", platform: "instagram", content_type: "post" }), "social");
+  assert.equal(inferMobileContentType({ url: "https://x.com/user/status/1", platform: "twitter", content_type: "link" }), "social");
+  assert.equal(
+    inferMobileContentType({ url: "https://blog.example/post", platform: "web", embed_type: "none", media_items: ["https://cdn.test/pic.png"] }),
+    "image",
+  );
+  assert.equal(inferMobileContentType({ url: "https://youtu.be/xyz", platform: "youtube", content_type: "link" }), "video");
+  assert.equal(matchesPlatformFilter({ platform: "twitter", url: "https://twitter.com/a" }, "x"), true);
+  assert.equal(matchesPlatformFilter({ platform: "medium.com", url: "https://medium.com/a" }, "web"), true);
+  assert.equal(matchesPlatformFilter({ platform: "instagram", url: "https://instagram.com/a" }, "web"), false);
+  assert.equal(
+    matchesItemSearch(
+      { url: "https://ex.com", title: "Alpha", description: "Bangkok coffee guide", tag_names: ["cafe"] },
+      "coffee",
+      "Travel",
+    ),
+    true,
+  );
+  assert.equal(matchesItemSearch({ url: "https://ex.com", title: "Alpha" }, "Travel", "Travel"), true);
+
+  // 3. planIosLocalNotifications handles LocalSyncOccurrence (`occurrence_at`, `item_url`) and skips done items
+  const futureOcc = new Date(Date.now() + 3600_000).toISOString();
+  const plannedOcc = planIosLocalNotifications([
+    {
+      reminder_id: "r-occ-1",
+      item_id: "it-occ-1",
+      title: "Read later",
+      item_url: "https://example.com/read",
+      occurrence_at: futureOcc,
+      schedule_type: "once",
+    },
+    {
+      id: "r-done",
+      item_id: "it-done",
+      item_title: "Completed",
+      item_status: "done",
+      remind_at: futureOcc,
+      schedule_type: "once",
+    },
+  ]);
+  assert.equal(plannedOcc.length, 1);
+  assert.equal(plannedOcc[0].itemId, "it-occ-1");
+  assert.equal(plannedOcc[0].url, "https://example.com/read");
+
+  // 4. Dynamic remind_time & timezone calculation (not hardcoded 18:00:00)
+  const testDt = new Date("2026-11-18T02:15:30.000Z");
+  const formattedTz = formatRemindTimeAndZone(testDt, "Asia/Bangkok");
+  assert.equal(formattedTz.remind_time, "09:15:30");
+  assert.equal(formattedTz.timezone, "Asia/Bangkok");
+
+  // 5. Network behaviors: saveReminder dynamic time, syncRemindersFromServer, upsertCachedLinkItem, logout push deactivation
+  const mem = new Map();
+  const memBackend = {
+    getItem: async (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: async (k, v) => { mem.set(k, String(v)); },
+    removeItem: async (k) => { mem.delete(k); },
+  };
+  __setStorageBackendsForTests({ standard: memBackend, secure: memBackend });
+  const origFetch = globalThis.fetch;
+  const makeJwt = (sub) => {
+    const body = btoa(JSON.stringify({ sub })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `eyJhbGciOiJIUzI1NiJ9.${body}.sig`;
+  };
+
+  try {
+    await clearSession();
+    await saveSession({
+      access_token: makeJwt("mob-seta-u1"),
+      refresh_token: "",
+      user: { id: "mob-seta-u1", email: "seta@mob.test" },
+    });
+    await saveCachedWorkspace({
+      user_id: "mob-seta-u1",
+      items: [{ id: "it-1", url: "https://example.com/1", title: "Old" }],
+      folders: [],
+      reminders: [],
+    });
+    await upsertCachedLinkItem({
+      id: "it-1",
+      url: "https://example.com/1",
+      title: "Refreshed Title",
+      image_url: "https://cdn.test/new-cover.webp",
+    });
+    const afterUpsert = await loadCachedWorkspace();
+    assert.equal(afterUpsert.items[0].title, "Refreshed Title");
+    assert.equal(afterUpsert.items[0].image_url, "https://cdn.test/new-cover.webp");
+
+    let capturedReminderBody = null;
+    const calledPaths = [];
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      calledPaths.push(u);
+      if (u.includes("/api/reminders/local-sync")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ios_remote_push_active: false,
+            max_slots: 64,
+            total_active_rules: 1,
+            notifications: [
+              {
+                reminder_id: "rem-1",
+                item_id: "it-1",
+                occurrence_at: new Date(Date.now() + 7200_000).toISOString(),
+                schedule_type: "once",
+                timezone: "Asia/Bangkok",
+                title: "Refreshed Title",
+                item_url: "https://example.com/1",
+              },
+            ],
+            overdue: [],
+            truncated: false,
+          }),
+        };
+      }
+      if (u.includes("/api/reminders/it-1") && init?.method === "PUT") {
+        capturedReminderBody = JSON.parse(String(init.body));
+        return { ok: true, status: 200, text: async () => JSON.stringify({ id: "rem-1", item_id: "it-1" }) };
+      }
+      return { ok: true, status: 200, text: async () => "{}" };
+    };
+
+    const remSaveRes = await saveReminder("it-1", {
+      schedule_type: "every_n_days",
+      remind_at: "2026-11-18T02:15:30.000Z",
+      timezone: "Asia/Bangkok",
+      repeat_every_days: 3,
+    });
+    assert.equal(remSaveRes.ok, true);
+    assert.equal(capturedReminderBody?.remind_time, "09:15:30");
+    assert.equal(capturedReminderBody?.timezone, "Asia/Bangkok");
+
+    const syncRes = await syncRemindersFromServer();
+    assert.equal(syncRes.fromLocalSync, true);
+    assert.equal(syncRes.occurrences.length, 1);
+
+    await registerPushDevice({ platform: "ios", delivery_mode: "remote", push_token: "ExponentPushToken[abc]" });
+    assert.equal((await loadRegisteredPushDevice())?.push_token, "ExponentPushToken[abc]");
+
+    calledPaths.length = 0;
+    await logoutAccount();
+    assert.ok(calledPaths.some((p) => p.includes("/api/devices/deactivate")), "logoutAccount must deactivate registered push device");
+    assert.ok(calledPaths.some((p) => p.includes("/api/auth/logout")), "logoutAccount must call /api/auth/logout");
+    assert.equal(await loadRegisteredPushDevice(), null);
+  } finally {
+    globalThis.fetch = origFetch;
+    await clearSession();
+    __setStorageBackendsForTests(null);
+  }
+
+  // 6. Source checks for UI/iOS guards
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const mobileRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+  const itemDetailSrc = fs.readFileSync(path.join(mobileRoot, "app/item/[id].tsx"), "utf8");
+  assert.match(itemDetailSrc, /resolveMobileThumbUrl\(item\)/);
+  assert.match(itemDetailSrc, /st !== "failed"/);
+  assert.match(itemDetailSrc, /async function handleClearReminder[\s\S]{0,600}syncRemindersFromServer/);
+  assert.match(itemDetailSrc, /KeyboardAvoidingView/);
+
+  const homeSrc = fs.readFileSync(path.join(mobileRoot, "app/(tabs)/index.tsx"), "utf8");
+  assert.match(homeSrc, /resolveMobileThumbUrl\(item\)/);
+  assert.match(homeSrc, /โฟลเดอร์ของฉัน/);
+  assert.match(homeSrc, /ยังไม่ได้ดู/);
+  assert.match(homeSrc, /KeyboardAvoidingView/);
+
+  const tabsLayoutSrc = fs.readFileSync(path.join(mobileRoot, "app/(tabs)/_layout.tsx"), "utf8");
+  assert.match(tabsLayoutSrc, /useSafeAreaInsets/);
+
+  const profileSrc = fs.readFileSync(path.join(mobileRoot, "app/(tabs)/profile.tsx"), "utf8");
+  assert.match(profileSrc, /Platform\.select\(\{\s*ios:\s*"Menlo"/);
+
+  const rootLayoutSrc = fs.readFileSync(path.join(mobileRoot, "app/_layout.tsx"), "utf8");
+  assert.match(rootLayoutSrc, /syncRemindersFromServer\(Array\.isArray\(ws\.reminders\)/);
+
+  const entPath = path.join(mobileRoot, "ios/SharelyJustSaveIt/SharelyJustSaveIt.entitlements");
+  if (fs.existsSync(entPath)) {
+    const entSrc = fs.readFileSync(entPath, "utf8");
+    assert.equal(entSrc.includes("aps-environment"), false, "SharelyJustSaveIt.entitlements must not include aps-environment for Free Apple ID builds");
+  }
+});
+
+test("21. SHARE_AND_DISPLAY_ISSUES_SUMMARY parity: title/caption cleaning, feed link warning, album dedup, video resolver, and Android ACTION_SEND plugin", async () => {
+  const {
+    deriveVideoEmbedInfo,
+    formatCardDisplayTitle,
+    formatPostDetailTitleAndDesc,
+    getPreviewMediaImages,
+    getSocialPostLinkWarning,
+    isGenericOrNoisyTitle,
+    resolveAllowlistedDirectVideoUrl,
+    resolveMobilePlayUrl,
+    stripBalancedCaptionQuotes,
+  } = await import("../itemHelpers.ts");
+  const { previewLinkUrl, resolveItemVideo } = await import("../api.ts");
+
+  // 1. (2.2 & 2.3) Clean generic/noisy titles, YouTube notification prefix, FB stats, and IG trailing `".`
+  assert.equal(stripBalancedCaptionQuotes('"คาเฟ่เปิดใหม่ย่านอารีย์".'), "คาเฟ่เปิดใหม่ย่านอารีย์");
+  assert.equal(isGenericOrNoisyTitle("Instagram", "instagram", "https://www.instagram.com/reel/ABC/"), true);
+  assert.equal(isGenericOrNoisyTitle("Watch trending videos for you | TikTok", "tiktok", "https://www.tiktok.com/@a/video/1"), true);
+
+  const ytFormatted = formatPostDetailTitleAndDesc({
+    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    platform: "youtube",
+    title: "(584) สรุปเทคนิคจัดโต๊ะทำงาน 2026 - YouTube",
+    description: "คลิปสอนจัดโต๊ะทำงานสไตล์มินิมอล",
+  });
+  assert.equal(ytFormatted.displayTitle, "สรุปเทคนิคจัดโต๊ะทำงาน 2026");
+
+  const igFormatted = formatPostDetailTitleAndDesc({
+    url: "https://www.instagram.com/reel/DfzabQmDTBe/",
+    platform: "instagram",
+    title: "Instagram",
+    description: '1,240 likes, 18 comments - bkkcafe on November 15, 2026: "ร้านกาแฟเปิดใหม่สุขุมวิท! มุมถ่ายรูปสวยมาก\nเปิดทุกวัน 08:00-17:00".',
+  });
+  assert.equal(igFormatted.displayTitle, "ร้านกาแฟเปิดใหม่สุขุมวิท!");
+  assert.equal(igFormatted.displayDesc.endsWith('".'), false);
+
+  const fbDupFormatted = formatPostDetailTitleAndDesc({
+    url: "https://www.facebook.com/share/p/1CT7y7W7h3/",
+    platform: "facebook",
+    title: "1.2 หมื่น ยอดดู · 540 ความรู้สึก | แจกพิกัดที่เที่ยวหน้าหนาวเชียงใหม่ ครบจบในโพสต์เดียว | TravelTH | Facebook",
+    description: "แจกพิกัดที่เที่ยวหน้าหนาวเชียงใหม่ ครบจบในโพสต์เดียว",
+  });
+  assert.equal(fbDupFormatted.displayTitle, "แจกพิกัดที่เที่ยวหน้าหนาวเชียงใหม่ ครบจบในโพสต์เดียว");
+  assert.equal(formatCardDisplayTitle({ url: "https://x.com/u/status/1", title: "x.com", description: "อัปเดตข่าวเทคโนโลยีวันนี้!" }), "อัปเดตข่าวเทคโนโลยีวันนี้!");
+
+  // 2. (1.2 & 1.4) Feed link warning & generic shared title scrubbing
+  assert.ok(getSocialPostLinkWarning("https://www.instagram.com/"));
+  assert.ok(getSocialPostLinkWarning("https://www.facebook.com/"));
+  assert.ok(getSocialPostLinkWarning("https://www.tiktok.com/foryou"));
+  assert.equal(getSocialPostLinkWarning("https://www.instagram.com/reel/DYowlO2v1ww/"), null);
+  assert.equal(getSocialPostLinkWarning("https://www.facebook.com/share/p/1CT7y7W7h3/"), null);
+  assert.equal(getSocialPostLinkWarning("https://vt.tiktok.com/ZS12345/"), null);
+
+  const genericShared = extractSharedUrlFromIntent("Instagram https://www.instagram.com/reel/DYowlO2v1ww/");
+  assert.equal(genericShared?.url, "https://www.instagram.com/reel/DYowlO2v1ww/");
+  assert.equal(genericShared?.title, "", "Generic platform title in share text must be scrubbed to empty");
+
+  // 3. (3.1, 3.3, 3.4) Multi-image album deduplication, uncropped replacement, and non-video FB post.php rejection
+  const igSingleDedup = getPreviewMediaImages({
+    media_items: [
+      "https://scontent.cdninstagram.com/v/t51.29350-15/465001122_111_222_n.jpg?stp=c0.180.720.720a_dst-jpg_s640x640",
+      "https://instagram.fbkk5-1.fna.fbcdn.net/v/t51.29350-15/465001122_111_222_n.jpg?stp=dst-jpg_e35_p1080x1080",
+    ],
+  });
+  assert.equal(igSingleDedup.length, 1, "Same Meta asset across CDN hosts must deduplicate to 1 image");
+  assert.equal(igSingleDedup[0].includes("stp=c0.180"), false, "Uncropped Meta image must replace cropped og:image");
+
+  const legacyWebpDedup = getPreviewMediaImages({
+    media_items: [
+      "https://pnqjamwhgzqzvpiytcln.supabase.co/storage/v1/object/public/thumbnails/a1b2c3d4e5f600112233.webp",
+      "https://scontent.cdninstagram.com/v/t51.2885-15/999_111_222_n.jpg?stp=c0.120.640.640_s640x640",
+      "https://lookaside.fbsbx.com/lookaside/crawler/media/?media_id=123",
+    ],
+  });
+  assert.equal(legacyWebpDedup.length, 1, "Legacy cropped s640x640 and lookaside duplicates behind .webp cover must be filtered");
+
+  const fbAlbumVideoInfo = deriveVideoEmbedInfo({
+    url: "https://www.facebook.com/share/p/1CT7y7W7h3/",
+    platform: "facebook",
+    content_type: "post",
+    embed_url: "https://www.facebook.com/plugins/post.php?href=https%3A%2F%2Fwww.facebook.com%2Fshare%2Fp%2F1CT7y7W7h3%2F",
+  });
+  assert.equal(fbAlbumVideoInfo.embedUrl, null, "Facebook plugins/post.php photo album must not be treated as playable video");
+
+  // 4. (4.1 & 4.2) IG /reels/ & direct .mp4 video resolver
+  const igReelsVideoInfo = deriveVideoEmbedInfo({
+    url: "https://www.instagram.com/reels/DYowlO2v1ww/",
+    platform: "instagram",
+    content_type: "video",
+  });
+  assert.equal(igReelsVideoInfo.embedUrl, "https://www.instagram.com/reel/DYowlO2v1ww/embed");
+  assert.equal(igReelsVideoInfo.isVertical, true);
+  assert.equal(
+    resolveAllowlistedDirectVideoUrl("https://scontent.cdninstagram.com/v/t66.30100-16/reel.mp4"),
+    "https://scontent.cdninstagram.com/v/t66.30100-16/reel.mp4",
+  );
+  assert.equal(resolveAllowlistedDirectVideoUrl("https://evil.example.com/reel.mp4"), null);
+
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("/api/items/it-reel-1/video")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            item_id: "it-reel-1",
+            video_url: "https://scontent.cdninstagram.com/v/t66.30100-16/1000_n.mp4",
+          }),
+        };
+      }
+      if (u.includes("/api/preview")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            url: "https://www.instagram.com/p/DfwmFqjEuGf/",
+            title: "อัลบั้มคาเฟ่เชียงใหม่",
+            platform: "instagram",
+            media_items: ["https://cdn.test/1.jpg", "https://cdn.test/2.jpg"],
+          }),
+        };
+      }
+      return { ok: true, status: 200, text: async () => "{}" };
+    };
+    const vidRes = await resolveItemVideo("it-reel-1");
+    assert.equal(vidRes.ok, true);
+    assert.equal(vidRes.data?.video_url, "https://scontent.cdninstagram.com/v/t66.30100-16/1000_n.mp4");
+
+    const pvRes = await previewLinkUrl("https://www.instagram.com/p/DfwmFqjEuGf/");
+    assert.equal(pvRes.ok, true);
+    assert.equal(pvRes.data?.media_items?.length, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 5. Android Share Intent Config Plugin verification
+  const { createRequire } = await import("node:module");
+  const req = createRequire(import.meta.url);
+  const pluginMod = req("../../plugins/withAndroidShareIntent.js");
+  const sampleMainActivity = `package com.woraset.justsaveit
+import android.os.Bundle
+import com.facebook.react.ReactActivity
+
+class MainActivity : ReactActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(null)
+  }
+}
+`;
+  const injected = pluginMod.injectAndroidShareIntentIntoKotlin(sampleMainActivity);
+  assert.ok(injected.includes("intent = rewriteShareSendIntent(intent)"));
+  assert.ok(injected.includes("android.content.Intent.ACTION_SEND"));
+  assert.ok(injected.includes('Uri.parse("sharely://share")'));
+  assert.equal(
+    pluginMod.injectAndroidShareIntentIntoKotlin(injected),
+    injected,
+    "Android share intent injection must be idempotent",
+  );
+
+  // 6. Mobile Error 153 fix (resolveMobilePlayUrl) & always-visible Folder selector + inline creation in Quick Save
+  assert.equal(
+    resolveMobilePlayUrl(
+      { url: "https://youtu.be/oGllKRE1oFA" },
+      "https://www.youtube.com/embed/oGllKRE1oFA?feature=oembed",
+    ),
+    "https://www.youtube.com/watch?v=oGllKRE1oFA",
+    "YouTube embed URL must convert to watch?v= when opened in SFSafariViewController to prevent Error 153",
+  );
+  assert.equal(
+    resolveMobilePlayUrl(
+      { url: "https://www.youtube.com/shorts/dQw4w9WgXcQ" },
+      "https://www.youtube.com/embed/dQw4w9WgXcQ",
+    ),
+    "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+  );
+  assert.equal(
+    resolveMobilePlayUrl(
+      { url: "https://vimeo.com/123456" },
+      "https://player.vimeo.com/video/123456",
+    ),
+    "https://vimeo.com/123456",
+  );
+  assert.equal(
+    resolveMobilePlayUrl(
+      { url: "https://www.instagram.com/reels/DYowlO2v1ww/" },
+      "https://www.instagram.com/reel/DYowlO2v1ww/embed",
+      "https://scontent.cdninstagram.com/v/t66.30100-16/1000_n.mp4",
+    ),
+    "https://scontent.cdninstagram.com/v/t66.30100-16/1000_n.mp4",
+  );
+  assert.equal(
+    resolveMobilePlayUrl(
+      { url: "https://www.instagram.com/reels/DfzqfsjyQkb/" },
+      "https://www.instagram.com/reel/DfzqfsjyQkb/embed",
+      null,
+    ),
+    "https://www.instagram.com/reels/DfzqfsjyQkb/",
+  );
+  assert.equal(
+    resolveMobilePlayUrl(
+      { url: "https://www.tiktok.com/@creator/video/7703529186639547656" },
+      "https://www.tiktok.com/embed/v2/7703529186639547656",
+    ),
+    "https://www.tiktok.com/player/v1/7703529186639547656?autoplay=1&music_info=0&description=0&rel=0",
+  );
+
+  const fs = await import("node:fs");
+  const indexSrc = fs.readFileSync(new URL("../../app/(tabs)/index.tsx", import.meta.url), "utf8");
+  assert.equal(indexSrc.includes("folders.length > 0 ?"), false, "Quick Save folder section must remain visible when 0 folders exist");
+  assert.ok(indexSrc.includes("+ สร้างโฟลเดอร์ใหม่"));
+  assert.ok(indexSrc.includes("handleInlineCreateFolder"));
+
+  // 7. EXPO_PUBLIC_API_BASE_URL override (for local LAN backend testing) with safe Render fallback
+  const prevEnvBase = process.env.EXPO_PUBLIC_API_BASE_URL;
+  try {
+    process.env.EXPO_PUBLIC_API_BASE_URL = "http://10.44.163.236:8000/";
+    const apiLocalMod = await import(`../api.ts?case=local_${Date.now()}`);
+    assert.equal(apiLocalMod.API_BASE, "http://10.44.163.236:8000");
+
+    delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    const apiDefaultMod = await import(`../api.ts?case=default_${Date.now()}`);
+    assert.equal(apiDefaultMod.API_BASE, "https://just-save-it-api.onrender.com");
+  } finally {
+    if (prevEnvBase === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = prevEnvBase;
+  }
+
+  // 8. Profiles/pages saveable & non-video YT post / TT photo contentType classification
+  const { inferMobileContentType, isPlayableVideoEmbed } = await import("../itemHelpers.ts");
+  assert.equal(getSocialPostLinkWarning("https://www.facebook.com/Google"), null);
+  assert.equal(getSocialPostLinkWarning("https://www.facebook.com/profile.php?id=1000123456"), null);
+  assert.equal(getSocialPostLinkWarning("https://www.instagram.com/instagram/"), null);
+  assert.equal(getSocialPostLinkWarning("https://www.tiktok.com/@tiktok"), null);
+  assert.ok(getSocialPostLinkWarning("https://www.facebook.com/watch"));
+  assert.ok(getSocialPostLinkWarning("https://www.instagram.com/explore/"));
+
+  assert.equal(inferMobileContentType({ url: "https://www.youtube.com/post/Ugkx123", platform: "youtube" }), "social");
+  assert.equal(inferMobileContentType({ url: "https://www.youtube.com/@Google", platform: "youtube" }), "social");
+  assert.equal(inferMobileContentType({ url: "https://www.youtube.com/@Google/shorts", platform: "youtube" }), "social");
+  assert.equal(inferMobileContentType({ url: "https://www.youtube.com/shorts/AbCdEf12345", platform: "youtube" }), "video");
+  assert.equal(inferMobileContentType({ url: "https://www.tiktok.com/@creator/photo/738811", platform: "tiktok" }), "social");
+  assert.equal(
+    inferMobileContentType({
+      url: "https://vt.tiktok.com/ZSr999/",
+      canonical_url: "https://www.tiktok.com/@creator/photo/738811",
+      content_type: "post",
+      platform: "tiktok",
+    }),
+    "social",
+  );
+  assert.equal(
+    isPlayableVideoEmbed("https://www.tiktok.com/embed/v2/738811", {
+      url: "https://vt.tiktok.com/ZSr999/",
+      canonical_url: "https://www.tiktok.com/@creator/photo/738811",
+    }),
+    false,
+  );
+  assert.equal(inferMobileContentType({ url: "https://www.tiktok.com/@creator", platform: "tiktok" }), "social");
+  assert.equal(inferMobileContentType({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", platform: "youtube" }), "video");
+
+  const mobFbProf = formatPostDetailTitleAndDesc({
+    url: "https://www.facebook.com/Google",
+    platform: "facebook",
+    title: "Google",
+    description: "Google. 29M likes · 100K talking about this. Organizing the world's information.",
+  });
+  assert.equal(mobFbProf.displayTitle, "Google");
+  assert.equal(mobFbProf.displayDesc, "Organizing the world's information.");
+
+  const mobIgProf = formatPostDetailTitleAndDesc({
+    url: "https://www.instagram.com/travel_th/",
+    platform: "instagram",
+    title: "Travel TH (@travel_th) • รูปและวิดีโอ Instagram",
+    description: "ผู้ติดตาม 120K คน, กำลังติดตาม 50 คน, 310 โพสต์ - ดูรูปภาพและวิดีโอบน Instagram จาก Travel TH (@travel_th)",
+  });
+  assert.equal(mobIgProf.displayTitle, "Travel TH (@travel_th)");
+  assert.equal(mobIgProf.displayDesc, "ผู้ติดตาม 120K คน, กำลังติดตาม 50 คน, 310 โพสต์");
+
+  assert.equal(
+    formatCardDisplayTitle({
+      url: "https://www.tiktok.com/@creator",
+      platform: "tiktok",
+      title: "Cafe Guide TH (@creator)",
+      description: "Daily coffee & cafe reviews in Thailand for fellow coffee lovers",
+    }),
+    "Cafe Guide TH (@creator)",
+  );
+});
+
+test("Sherlink Figma: saveAiConfig/loadAiConfig clearing on clearSession and Discord buildMobileInvitePayload", async () => {
+  const {
+    clearSession,
+    loadAiConfig,
+    saveAiConfig,
+    saveSession,
+    __setStorageBackendsForTests,
+  } = await import("../storage.ts");
+  const { API_BASE, buildMobileInvitePayload, resolveFolderCoverUrl } = await import("../api.ts");
+
+  const stdMem = new Map();
+  const secMem = new Map();
+  __setStorageBackendsForTests({
+    standard: {
+      getItem: async (k) => (stdMem.has(k) ? stdMem.get(k) : null),
+      setItem: async (k, v) => {
+        stdMem.set(k, String(v));
+      },
+      removeItem: async (k) => {
+        stdMem.delete(k);
+      },
+    },
+    secure: {
+      getItem: async (k) => (secMem.has(k) ? secMem.get(k) : null),
+      setItem: async (k, v) => {
+        secMem.set(k, String(v));
+      },
+      removeItem: async (k) => {
+        secMem.delete(k);
+      },
+    },
+  });
+
+  try {
+    await clearSession();
+    await saveAiConfig({
+      provider: "byok",
+      vendor: "openai",
+      model: "gpt-4o-mini",
+      base_url: "https://api.openai.com/v1",
+      api_key: "sk-test-mobile-secret",
+    });
+
+    const loaded = await loadAiConfig();
+    assert.equal(loaded.provider, "byok");
+    assert.equal(loaded.vendor, "openai");
+    assert.equal(loaded.model, "gpt-4o-mini");
+    assert.equal(loaded.base_url, "https://api.openai.com/v1");
+    assert.equal(loaded.api_key, "sk-test-mobile-secret");
+
+    await clearSession();
+    const afterClear = await loadAiConfig();
+    assert.equal(afterClear.provider, "built-in");
+    assert.equal(afterClear.api_key, "");
+    assert.equal(afterClear.base_url, "");
+
+    // Direct cross-account switch via saveSession() must also wipe previous user's BYOK key (CHRIS H-2)
+    await saveSession({
+      access_token: "tok-a",
+      refresh_token: "ref-a",
+      user: { id: "uid-user-a", email: "a@sherlink.app" },
+    });
+    await saveAiConfig({
+      provider: "byok",
+      vendor: "openai",
+      model: "gpt-4o-mini",
+      base_url: "https://api.openai.com/v1",
+      api_key: "sk-user-a-secret",
+    });
+    await saveSession({
+      access_token: "tok-b",
+      refresh_token: "ref-b",
+      user: { id: "uid-user-b", email: "b@sherlink.app" },
+    });
+    const afterSwitch = await loadAiConfig();
+    assert.equal(afterSwitch.provider, "built-in");
+    assert.equal(afterSwitch.api_key, "");
+  } finally {
+    await clearSession();
+    __setStorageBackendsForTests(null);
+  }
+
+  assert.equal(resolveFolderCoverUrl("/local-media/thumbnails/abc.webp"), `${API_BASE}/local-media/thumbnails/abc.webp`);
+  assert.equal(resolveFolderCoverUrl("./assets/covers/coffee.png"), "https://just-save-it-web.onrender.com/assets/covers/coffee.png");
+  assert.equal(resolveFolderCoverUrl("javascript:alert(1)"), "");
+
+  assert.deepEqual(buildMobileInvitePayload("viewer"), {
+    role: "viewer",
+    expires_in_days: 7,
+  });
+  assert.deepEqual(buildMobileInvitePayload("editor"), {
+    role: "editor",
+    expires_in_days: 7,
+  });
+  assert.deepEqual(
+    buildMobileInvitePayload({
+      role: "viewer",
+      expires_in_minutes: 30,
+      max_uses: 5,
+    }),
+    {
+      role: "viewer",
+      expires_in_minutes: 30,
+      max_uses: 5,
+    },
+  );
+  assert.deepEqual(
+    buildMobileInvitePayload({
+      role: "editor",
+      never_expires: true,
+    }),
+    {
+      role: "editor",
+      never_expires: true,
+    },
+  );
+  assert.deepEqual(
+    buildMobileInvitePayload({
+      role: "editor",
+      never_expires: false,
+      expires_in_days: 1,
+      max_uses: null,
+    }),
+    {
+      role: "editor",
+      expires_in_days: 1,
+    },
+  );
+});
+
+test("23. Sherlink Figma 1:1 Mobile UI: rasterized assets, theme presets, and zero legacy #880808 chrome", async () => {
+  const {
+    APPEARANCE_MODE_OPTIONS,
+    FIGMA_INK,
+    FIGMA_INK_DARK,
+    getFigmaTheme,
+    resolveIsDarkMode,
+  } = await import("../figmaTheme.ts");
+  assert.equal(getFigmaTheme("sharely").accent, "#C72D2D");
+  assert.equal(getFigmaTheme("unknown").accent, "#C72D2D");
+  assert.deepEqual(
+    APPEARANCE_MODE_OPTIONS.map((o) => o.id),
+    ["light", "dark"],
+  );
+  assert.deepEqual(Object.keys(FIGMA_INK_DARK).sort(), Object.keys(FIGMA_INK).sort());
+  assert.equal(FIGMA_INK_DARK.bgApp, "#111318");
+  assert.equal(FIGMA_INK_DARK.bgCard, "#1A1E28");
+  assert.equal(resolveIsDarkMode("dark", "light"), true);
+  assert.equal(resolveIsDarkMode("light", "dark"), false);
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const figmaDir = resolve(testDir, "../../assets/figma");
+  const expectedAssets = [
+    "cherry-selected.png",
+    "cherry-unselected.png",
+    "google-logo.png",
+    "home-cherry-mascot.png",
+    "login-cherry-illustration.png",
+    "login-lavender-wave.png",
+    "login-red-corner.png",
+    "login-wordmark-accent.png",
+  ];
+  for (const fn of expectedAssets) {
+    assert.equal(existsSync(resolve(figmaDir, fn)), true, `Expected rasterized Figma asset mobile/assets/figma/${fn}`);
+  }
+
+  for (const rel of ["../../app/_layout.tsx", "../../app/login.tsx"]) {
+    const src = readFileSync(resolve(testDir, rel), "utf8");
+    assert.equal(src.includes("#880808"), false, `Legacy maroon #880808 must not remain in ${rel}`);
+  }
+});
+
+test("24. Round 3 CHRIS fixes: saveAiConfig race vs clearSession, CSV formula injection + BOM + cap, deleteFolder API, and quota parsing", async () => {
+  const kv = new Map();
+  const delayedBackend = {
+    async getItem(k) {
+      await new Promise((r) => setTimeout(r, 8));
+      return kv.has(k) ? kv.get(k) : null;
+    },
+    async setItem(k, v) {
+      await new Promise((r) => setTimeout(r, 15));
+      kv.set(k, v);
+    },
+    async removeItem(k) {
+      await new Promise((r) => setTimeout(r, 8));
+      kv.delete(k);
+    },
+  };
+  __setStorageBackendsForTests({ standard: delayedBackend, secure: delayedBackend });
+  try {
+    await saveSession({
+      access_token: "tok-race-a",
+      refresh_token: "ref-race-a",
+      user: { id: "uid-race-a", email: "race@sherlink.app" },
+    });
+    const savePromise = saveAiConfig({
+      provider: "byok",
+      vendor: "openai",
+      model: "gpt-4o-mini",
+      base_url: "https://api.openai.com/v1",
+      api_key: "sk-must-not-leak-after-clear",
+    });
+    await clearSession();
+    await savePromise;
+    const postClearAi = await loadAiConfig();
+    assert.equal(postClearAi.api_key, "", "Stale saveAiConfig racing against clearSession must not leak BYOK key");
+  } finally {
+    await clearSession();
+    __setStorageBackendsForTests(null);
+  }
+
+  assert.equal(csvCell("=CMD()"), "'=CMD()");
+  assert.equal(csvCell("+1+2"), "'+1+2");
+  assert.equal(csvCell("-2+3"), "'-2+3");
+  assert.equal(csvCell("@SUM(A1)"), "'@SUM(A1)");
+  const csvRes = buildBoundedCsvExport(
+    [
+      { id: "1", url: "https://example.com/1", title: "=1+1", note: "สวัสดี", tags: ["a", "b"], is_favorite: true },
+      { id: "2", url: "https://example.com/2", title: "Second", note: "x".repeat(300) },
+    ],
+    220,
+  );
+  assert.equal(csvRes.csv.startsWith("\uFEFFtitle,url,"), true);
+  assert.ok(csvRes.csv.includes("'=1+1"));
+  assert.equal(csvRes.truncated, true);
+  assert.equal(csvRes.exportedCount, 1);
+  assert.equal(csvRes.totalCount, 2);
+
+  const { deleteFolder } = await import("../api.ts");
+  const origFetch = globalThis.fetch;
+  let delUrl = "";
+  let delMethod = "";
+  try {
+    globalThis.fetch = async (url, init) => {
+      delUrl = String(url);
+      delMethod = String(init?.method || "GET");
+      return { ok: true, status: 200, text: async () => "{}" };
+    };
+    const delRes = await deleteFolder("fld-99");
+    assert.equal(delRes.ok, true);
+    assert.equal(delMethod, "DELETE");
+    assert.match(delUrl, /\/api\/folders\/fld-99$/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const aiSrc = readFileSync(resolve(testDir, "../../app/(tabs)/ai.tsx"), "utf8");
+  assert.match(aiSrc, /meRes\?\.data\?\.ai_quota/);
+  assert.match(aiSrc, /runGuardedBusyAction/);
+  const notifSrc = readFileSync(resolve(testDir, "../notifications.ts"), "utf8");
+  assert.equal(notifSrc.includes("Sharely"), false, "notifications.ts must use Sherlink branding");
+});
+
+test("25. Round 4 CHRIS fixes: loadAiConfig/summarize/testAiConnection auth-transition fence, folders non-owner edit gate, and computeFolderShareState", async () => {
+  const { computeFolderShareState, summarizeLinkItem, testAiConnection } = await import("../api.ts");
+  const kv = new Map();
+  const delayedBackend = {
+    async getItem(k) {
+      await new Promise((r) => setTimeout(r, 15));
+      return kv.has(k) ? kv.get(k) : null;
+    },
+    async setItem(k, v) {
+      await new Promise((r) => setTimeout(r, 5));
+      kv.set(k, v);
+    },
+    async removeItem(k) {
+      await new Promise((r) => setTimeout(r, 5));
+      kv.delete(k);
+    },
+  };
+  const origFetch = globalThis.fetch;
+  let fetchCount = 0;
+  __setStorageBackendsForTests({ standard: delayedBackend, secure: delayedBackend });
+  try {
+    await saveSession({
+      access_token: "tok-r4-a",
+      refresh_token: "ref-r4-a",
+      user: { id: "uid-r4-a", email: "r4a@sherlink.app" },
+    });
+    await saveAiConfig({
+      provider: "byok",
+      vendor: "openai",
+      model: "gpt-4o-mini",
+      base_url: "https://api.openai.com/v1",
+      api_key: "sk-secret-r4",
+    });
+
+    // M-1a: loadAiConfig raced by clearSession must fail closed with empty key
+    const loadPromise = loadAiConfig();
+    await clearSession();
+    const racedCfg = await loadPromise;
+    assert.equal(racedCfg.api_key, "", "loadAiConfig raced by clearSession must never leak BYOK key");
+
+    // Seed session + BYOK again, then race summarizeLinkItem / testAiConnection against clearSession
+    await saveSession({
+      access_token: "tok-r4-a2",
+      refresh_token: "ref-r4-a2",
+      user: { id: "uid-r4-a2", email: "r4a2@sherlink.app" },
+    });
+    await saveAiConfig({
+      provider: "byok",
+      vendor: "openai",
+      model: "gpt-4o-mini",
+      base_url: "https://api.openai.com/v1",
+      api_key: "sk-secret-r4-2",
+    });
+    globalThis.fetch = async () => {
+      fetchCount += 1;
+      return { ok: true, status: 200, text: async () => "{}" };
+    };
+    const sumPromise = summarizeLinkItem("itm-r4-1", false);
+    const testPromise = testAiConnection();
+    await clearSession();
+    const [sumRes, testRes] = await Promise.all([sumPromise, testPromise]);
+    assert.equal(sumRes.ok, false);
+    assert.equal(sumRes.status, 401);
+    assert.equal(testRes.ok, false);
+    assert.equal(testRes.status, 401);
+    assert.equal(fetchCount, 0, "Stale summarizeLinkItem/testAiConnection after auth change must not send HTTP fetch");
+  } finally {
+    globalThis.fetch = origFetch;
+    await clearSession();
+    __setStorageBackendsForTests(null);
+  }
+
+  // M-2: folders.tsx must hide edit button & guard openEditModal for shared folders
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const foldersSrc = readFileSync(resolve(testDir, "../../app/(tabs)/folders.tsx"), "utf8");
+  assert.match(foldersSrc, /if\s*\(card\.isVirtual\s*\|\|\s*card\.isShared\)\s*return;/);
+  assert.match(foldersSrc, /!item\.isVirtual\s*&&\s*!item\.isShared/);
+
+  // M-3: computeFolderShareState accurate for non-owner peers, owner, explicit owner row, and cold-load null
+  assert.deepEqual(
+    computeFolderShareState({
+      isVirtualInbox: false,
+      folder: { owner_id: "alice", role: "editor" },
+      members: [{ user_id: "bob", role: "editor" }],
+      ownerId: "alice",
+      callerRole: "editor",
+      selfUserId: "bob",
+    }),
+    { isOwner: false, sharedPeerCount: 1, hasExplicitOwnerRow: false },
+  );
+  assert.deepEqual(
+    computeFolderShareState({
+      isVirtualInbox: false,
+      folder: { owner_id: "alice", role: "viewer" },
+      members: [
+        { user_id: "bob", role: "editor" },
+        { user_id: "carol", role: "viewer" },
+      ],
+      ownerId: "alice",
+      callerRole: "viewer",
+      selfUserId: "bob",
+    }),
+    { isOwner: false, sharedPeerCount: 2, hasExplicitOwnerRow: false },
+  );
+  assert.deepEqual(
+    computeFolderShareState({
+      isVirtualInbox: false,
+      folder: null,
+      members: [],
+      ownerId: "",
+      callerRole: "",
+      selfUserId: "bob",
+    }),
+    { isOwner: false, sharedPeerCount: 0, hasExplicitOwnerRow: false },
+  );
+  assert.deepEqual(
+    computeFolderShareState({
+      isVirtualInbox: false,
+      folder: { owner_id: "alice", role: "owner" },
+      members: [
+        { user_id: "alice", role: "owner" },
+        { user_id: "bob", role: "editor" },
+      ],
+      ownerId: "alice",
+      callerRole: "owner",
+      selfUserId: "alice",
+    }),
+    { isOwner: true, sharedPeerCount: 1, hasExplicitOwnerRow: true },
+  );
+  assert.deepEqual(
+    computeFolderShareState({
+      isVirtualInbox: false,
+      folder: { owner_id: "alice", role: "owner" },
+      members: [],
+      ownerId: "alice",
+      callerRole: "owner",
+      selfUserId: "alice",
+    }),
+    { isOwner: true, sharedPeerCount: 0, hasExplicitOwnerRow: false },
+  );
+});
+
+test("26. Sherlink Mobile P0+P1 Parity: calendar/time helpers, full description resolver, member/feedback APIs, and UI confirm guards", async () => {
+  const {
+    buildCustomReminderDate,
+    buildMobileMonthCalendar,
+    resolveOriginalDescription,
+    shiftYearMonth,
+  } = await import("../itemHelpers.ts");
+  const { removeFolderMember, submitBetaFeedback, updateFolderMemberRole } = await import("../api.ts");
+
+  // 1. resolveOriginalDescription picks fuller description like Web links.js
+  assert.equal(
+    resolveOriginalDescription({
+      url: "https://example.com/p/1",
+      title: "Short Cafe",
+      description: "Short Cafe",
+    }),
+    "Short Cafe",
+  );
+  assert.equal(
+    resolveOriginalDescription({
+      url: "https://www.youtube.com/watch?v=abc123def45",
+      title: "Coffee V60 Guide",
+      description: "Full chapters 00:00 Intro 02:00 Pouring",
+    }),
+    "Full chapters 00:00 Intro 02:00 Pouring",
+  );
+
+  // 2. shiftYearMonth, buildMobileMonthCalendar & buildCustomReminderDate
+  assert.equal(shiftYearMonth("2026-12", 1), "2027-01");
+  assert.equal(shiftYearMonth("2027-01", -1), "2026-12");
+  const feb2024 = buildMobileMonthCalendar("2024-02", new Date(2024, 1, 15, 10, 0, 0));
+  assert.equal(feb2024.monthLabel, "กุมภาพันธ์ 2567");
+  assert.equal(feb2024.days.length, 29);
+  assert.equal(feb2024.days[13].isPast, true);
+  assert.equal(feb2024.days[14].isToday, true);
+  assert.equal(feb2024.days[14].isPast, false);
+  const validDt = buildCustomReminderDate("2027-03", 15, 20, 30);
+  assert.ok(validDt instanceof Date);
+  assert.equal(validDt.getFullYear(), 2027);
+  assert.equal(validDt.getMonth(), 2);
+  assert.equal(validDt.getDate(), 15);
+  assert.equal(validDt.getHours(), 20);
+  assert.equal(validDt.getMinutes(), 30);
+  assert.equal(buildCustomReminderDate("2026-02", 30, 12, 0), null, "Must reject Feb 30");
+
+  // 3. HTTP contracts for updateFolderMemberRole, removeFolderMember & submitBetaFeedback
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  try {
+    await saveSession({
+      access_token: "tok-p1-api",
+      refresh_token: "ref-p1-api",
+      user: { id: "uid-p1", email: "p1@sherlink.app" },
+    });
+    globalThis.fetch = async (url, init) => {
+      calls.push({
+        url: String(url),
+        method: String(init?.method || "GET"),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+    };
+
+    const roleRes = await updateFolderMemberRole("fld-1", "mem-2", "editor");
+    assert.equal(roleRes.ok, true);
+    assert.equal(calls[0].method, "PATCH");
+    assert.match(calls[0].url, /\/api\/folders\/fld-1\/members\/mem-2$/);
+    assert.deepEqual(calls[0].body, { role: "editor" });
+
+    const delRes = await removeFolderMember("fld-1", "mem-2");
+    assert.equal(delRes.ok, true);
+    assert.equal(calls[1].method, "DELETE");
+    assert.match(calls[1].url, /\/api\/folders\/fld-1\/members\/mem-2$/);
+
+    const shortFb = await submitBetaFeedback({ topic: "ab", detail: "" });
+    assert.equal(shortFb.ok, false);
+    assert.equal(shortFb.status, 400);
+    assert.equal(calls.length, 2, "Must validate >=3 chars before fetch");
+
+    const fbRes = await submitBetaFeedback({
+      topic: "UI Bug",
+      detail: "Button clipped on small screen",
+      contactEmail: "p1@sherlink.app",
+    });
+    assert.equal(fbRes.ok, true);
+    assert.equal(calls[2].method, "POST");
+    assert.match(calls[2].url, /\/api\/feedback$/);
+    assert.equal(calls[2].body.allow_contact, true);
+    assert.match(calls[2].body.message, /UI Bug/);
+  } finally {
+    globalThis.fetch = origFetch;
+    await clearSession();
+  }
+
+  // 4. Static screen wiring assertions
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /ยืนยันการสรุปด้วย AI/);
+  assert.match(detailSrc, /buildMobileMonthCalendar/);
+  assert.match(detailSrc, /handleSaveCustomReminder/);
+  assert.ok(
+    detailSrc.indexOf("คำอธิบายจากโพสต์ต้นฉบับ") < detailSrc.indexOf("โน้ตของฉัน"),
+    "Detail screen must render Description above Note",
+  );
+
+  const folderSrc = readFileSync(resolve(testDir, "../../app/folder/[id].tsx"), "utf8");
+  assert.match(folderSrc, /updateFolderMemberRole/);
+  assert.match(folderSrc, /removeFolderMember/);
+  assert.match(folderSrc, /นำออกจากโฟลเดอร์/);
+  assert.match(folderSrc, /addToFolderId=/);
+
+  const indexSrc = readFileSync(resolve(testDir, "../../app/(tabs)/index.tsx"), "utf8");
+  assert.match(indexSrc, /QUICK_SAVE_TAGS/);
+  assert.match(indexSrc, /saveReminderPreset/);
+  assert.match(indexSrc, /addToFolderId/);
+
+  const profileSrc = readFileSync(resolve(testDir, "../../app/(tabs)/profile.tsx"), "utf8");
+  assert.match(profileSrc, /ออกจากระบบใช่ไหม\?/);
+  assert.match(profileSrc, /sendPasswordResetEmail/);
+  assert.match(profileSrc, /submitBetaFeedback/);
+  assert.match(profileSrc, /exportFolderId/);
+});
+
+test("27. Round 6 fixes: reminder cache sync on save/local-sync/delete, social description cleanup, and UI guards", async () => {
+  const { resolveOriginalDescription } = await import("../itemHelpers.ts");
+  const { deleteReminder, saveReminder, syncRemindersFromServer } = await import("../api.ts");
+  const {
+    __setStorageBackendsForTests,
+    clearSession,
+    loadCachedWorkspace,
+    saveCachedWorkspace,
+    saveSession,
+  } = await import("../storage.ts");
+
+  // 1) resolveOriginalDescription strips IG stats noise while preserving YouTube description
+  const igDesc = resolveOriginalDescription({
+    url: "https://www.instagram.com/p/C8test/",
+    platform: "Instagram",
+    title: "Hidden Gem",
+    description: '842 likes, 12 comments - foodie_bkk on November 10, 2026: "Matcha latte review in Silom".',
+  });
+  assert.doesNotMatch(igDesc, /842 likes, 12 comments/);
+  assert.match(igDesc, /Matcha latte review in Silom/);
+
+  const ytDesc = resolveOriginalDescription({
+    url: "https://www.youtube.com/watch?v=abc123def45",
+    platform: "YouTube",
+    title: "Guide",
+    description: "Full chapters 00:00 Intro 02:15 Recipe",
+  });
+  assert.equal(ytDesc, "Full chapters 00:00 Intro 02:15 Recipe");
+
+  // 2) saveReminder / syncRemindersFromServer (non-truncated + truncated) / deleteReminder update cached reminders
+  const mem = new Map();
+  const memBackend = {
+    getItem: async (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: async (k, v) => { mem.set(k, String(v)); },
+    removeItem: async (k) => { mem.delete(k); },
+  };
+  __setStorageBackendsForTests({ standard: memBackend, secure: memBackend });
+  const origFetch = globalThis.fetch;
+  const makeJwt = (sub) => {
+    const body = btoa(JSON.stringify({ sub })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `eyJhbGciOiJIUzI1NiJ9.${body}.sig`;
+  };
+  let localSyncPayload = null;
+
+  try {
+    await clearSession();
+    await saveSession({
+      access_token: makeJwt("mob-r6-u1"),
+      refresh_token: "",
+      user: { id: "mob-r6-u1", email: "r6@sherlink.app" },
+    });
+    await saveCachedWorkspace({
+      user_id: "mob-r6-u1",
+      items: [{ id: "it-1", url: "https://example.com/1", title: "One" }],
+      folders: [],
+      reminders: [{ id: "rem-old", item_id: "it-old", remind_at: new Date(Date.now() + 9000_000).toISOString() }],
+    });
+
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes("/api/reminders/local-sync")) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(localSyncPayload) };
+      }
+      if (u.includes("/api/reminders/it-1") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body || "{}"));
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ id: "rem-1", item_id: "it-1", remind_at: body.remind_at, is_enabled: true }),
+        };
+      }
+      if (u.includes("/api/reminders/it-1") && init?.method === "DELETE") {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ deleted: true }) };
+      }
+      return { ok: true, status: 200, text: async () => "{}" };
+    };
+
+    const futureIso1 = new Date(Date.now() + 3600_000).toISOString();
+    const saveRes = await saveReminder("it-1", { schedule_type: "once", remind_at: futureIso1 });
+    assert.equal(saveRes.ok, true);
+    let cached = await loadCachedWorkspace();
+    assert.ok(cached.reminders.some((r) => r.item_id === "it-1"), "saveReminder must upsert into cached reminders");
+
+    // Non-truncated local-sync replaces list & deduplicates earliest occurrence per item_id
+    const tEarly = new Date(Date.now() + 7200_000).toISOString();
+    const tLate = new Date(Date.now() + 14400_000).toISOString();
+    localSyncPayload = {
+      ios_remote_push_active: false,
+      max_slots: 64,
+      total_active_rules: 1,
+      notifications: [
+        { reminder_id: "rem-sync-1", item_id: "it-sync-1", occurrence_at: tLate, schedule_type: "every_n_days", repeat_every_days: 3, title: "Sync Item" },
+        { reminder_id: "rem-sync-1", item_id: "it-sync-1", occurrence_at: tEarly, schedule_type: "every_n_days", repeat_every_days: 3, title: "Sync Item" },
+      ],
+      overdue: [],
+      truncated: false,
+    };
+    const syncFull = await syncRemindersFromServer();
+    assert.equal(syncFull.reminders.length, 1);
+    assert.equal(syncFull.reminders[0].remind_at, tEarly);
+    cached = await loadCachedWorkspace();
+    assert.equal(cached.reminders.length, 1);
+    assert.equal(cached.reminders[0].item_id, "it-sync-1");
+
+    // Truncated local-sync merges instead of wiping existing cached items not in batch
+    const tExtra = new Date(Date.now() + 10800_000).toISOString();
+    localSyncPayload = {
+      ios_remote_push_active: false,
+      max_slots: 64,
+      total_active_rules: 2,
+      notifications: [
+        { reminder_id: "rem-1", item_id: "it-1", occurrence_at: tExtra, schedule_type: "once", title: "Extra" },
+      ],
+      overdue: [],
+      truncated: true,
+    };
+    await syncRemindersFromServer();
+    cached = await loadCachedWorkspace();
+    assert.ok(cached.reminders.some((r) => r.item_id === "it-sync-1"), "truncated local-sync must preserve unrelated reminders");
+    assert.ok(cached.reminders.some((r) => r.item_id === "it-1"), "truncated local-sync must merge incoming reminders");
+
+    const delRes = await deleteReminder("it-1");
+    assert.equal(delRes.ok, true);
+    cached = await loadCachedWorkspace();
+    assert.equal(cached.reminders.some((r) => r.item_id === "it-1"), false, "deleteReminder must remove item from cache");
+  } finally {
+    globalThis.fetch = origFetch;
+    await clearSession();
+    __setStorageBackendsForTests(null);
+  }
+
+  // 3) Static source assertions for Round 6 mobile UI fixes
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /function handleShiftReminderMonth/);
+  assert.match(detailSrc, /actionSeqRef\.current \+= 1[\s\S]{0,80}setVideoLoading\(false\)/);
+  assert.match(detailSrc, /activeIdRef\.current !== targetId/);
+
+  const indexSrc = readFileSync(resolve(testDir, "../../app/(tabs)/index.tsx"), "utf8");
+  assert.match(indexSrc, /function closeQuickSaveModal\(\)[\s\S]{0,80}saveSeqRef\.current \+= 1/);
+  assert.match(indexSrc, /บันทึกลิงก์แล้ว แต่ตั้งเตือนไม่สำเร็จ/);
+
+  const profileSrc = readFileSync(resolve(testDir, "../../app/(tabs)/profile.tsx"), "utf8");
+  assert.match(profileSrc, /disabled=\{exportFilteredItems\.length === 0\}/);
+  assert.match(profileSrc, /Platform\.OS === "ios"[\s\S]{0,180}exportTimerRef/);
+
+  const foldersTabSrc = readFileSync(resolve(testDir, "../../app/(tabs)/folders.tsx"), "utf8");
+  assert.match(foldersTabSrc, /resolveFolderCoverUrl\(coverDraft\) \|\| coverDraft/);
+});
+
+test("28. Round 7 CHRIS fixes: ios_remote_push_active preserves future reminders & runGuardedBusyAction honors seqRef staleness", async () => {
+  const { runGuardedBusyAction } = await import("../actionGuards.ts");
+  const { syncRemindersFromServer } = await import("../api.ts");
+  const {
+    __setStorageBackendsForTests,
+    clearSession,
+    loadCachedWorkspace,
+    saveCachedWorkspace,
+    saveSession,
+  } = await import("../storage.ts");
+
+  const mem = new Map();
+  const memBackend = {
+    getItem: async (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: async (k, v) => { mem.set(k, String(v)); },
+    removeItem: async (k) => { mem.delete(k); },
+  };
+  __setStorageBackendsForTests({ standard: memBackend, secure: memBackend });
+  const origFetch = globalThis.fetch;
+  const makeJwt = (sub) => {
+    const body = btoa(JSON.stringify({ sub })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `eyJhbGciOiJIUzI1NiJ9.${body}.sig`;
+  };
+
+  try {
+    await clearSession();
+    await saveSession({
+      access_token: makeJwt("mob-r7-u1"),
+      refresh_token: "",
+      user: { id: "mob-r7-u1", email: "r7@sherlink.app" },
+    });
+    const futureIso = new Date(Date.now() + 86400_000).toISOString();
+    await saveCachedWorkspace({
+      user_id: "mob-r7-u1",
+      items: [{ id: "it-ios-1", url: "https://example.com/ios", title: "iOS Remote" }],
+      folders: [],
+      reminders: [{ id: "rem-ios-1", item_id: "it-ios-1", remind_at: futureIso, is_enabled: true }],
+    });
+
+    const fetchedUrls = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      fetchedUrls.push(u);
+      if (u.includes("/api/reminders/local-sync")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ios_remote_push_active: true,
+            max_slots: 64,
+            total_active_rules: 1,
+            notifications: [],
+            overdue: [],
+            truncated: false,
+          }),
+        };
+      }
+      if (u.endsWith("/api/reminders")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            reminders: [{ id: "rem-ios-1", item_id: "it-ios-1", remind_at: futureIso, is_enabled: true }],
+          }),
+        };
+      }
+      return { ok: true, status: 200, text: async () => "{}" };
+    };
+
+    const syncRemote = await syncRemindersFromServer();
+    assert.equal(syncRemote.iosRemoteActive, true);
+    assert.equal(syncRemote.reminders.length, 1);
+    assert.equal(syncRemote.reminders[0].item_id, "it-ios-1");
+    assert.ok(fetchedUrls.some((u) => u.endsWith("/api/reminders")), "iosRemoteActive must refresh from /api/reminders instead of wiping cache");
+    const cachedAfter = await loadCachedWorkspace();
+    assert.equal(cachedAfter.reminders.length, 1, "Future reminder must remain cached when ios_remote_push_active is true");
+
+    // runGuardedBusyAction marks isStale() true & aborts when seqRef.current changes mid-flight (even w/ same authGen)
+    const seqRef = { current: 0 };
+    let busy = false;
+    let resolveInFlight = null;
+    let mutatedAfterCancel = false;
+    const inflightTask = runGuardedBusyAction(
+      seqRef,
+      (b) => { busy = b; },
+      async (isStale) => {
+        await new Promise((r) => { resolveInFlight = r; });
+        if (isStale()) return "aborted";
+        mutatedAfterCancel = true;
+        return "committed";
+      },
+    );
+    assert.equal(busy, true);
+    seqRef.current += 1; // Simulate modal close / A->B->A item switch
+    resolveInFlight();
+    const res = await inflightTask;
+    assert.equal(res.aborted, true, "seqRef bump mid-flight must mark runGuardedBusyAction aborted");
+    assert.equal(mutatedAfterCancel, false, "Stale action must not mutate post-await state after seqRef bump");
+  } finally {
+    globalThis.fetch = origFetch;
+    await clearSession();
+    __setStorageBackendsForTests(null);
+  }
+
+  // Static screen assertions for Round 7 fixes
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const favSrc = readFileSync(resolve(testDir, "../../app/(tabs)/favorites.tsx"), "utf8");
+  assert.match(favSrc, /!syncRes\.data\.ios_remote_push_active/);
+
+  const indexSrc = readFileSync(resolve(testDir, "../../app/(tabs)/index.tsx"), "utf8");
+  assert.match(indexSrc, /function showPostModalAlert/);
+  assert.match(indexSrc, /postModalAlertTimerRef/);
+  assert.match(indexSrc, /function closeQuickSaveModal\(\)[\s\S]{0,120}previewSeqRef\.current \+= 1/);
+
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /const playSeq = actionSeqRef\.current/);
+  assert.match(detailSrc, /!mountedRef\.current \|\|[\s\S]{0,120}actionSeqRef\.current !== playSeq/);
+  assert.match(detailSrc, /resolveInlinePlayerSource\((?:derivedVideo\.embedUrl|activeEmbedUrl), directMp4\)/);
+  assert.match(detailSrc, /<WebView[\s\S]{0,400}allowsInlineMediaPlayback/);
+
+  const { resolveInlinePlayerSource } = await import("../itemHelpers.ts");
+  const ytPlayer = resolveInlinePlayerSource("https://www.youtube.com/embed/oGllKRE1oFA");
+  assert.equal(ytPlayer?.kind, "html");
+  assert.ok(ytPlayer?.html.includes("https://www.youtube.com/embed/oGllKRE1oFA?autoplay=1&amp;playsinline=1"));
+  const igDirectPlayer = resolveInlinePlayerSource(
+    "https://www.instagram.com/reel/DYowlO2v1ww/embed",
+    "https://scontent.cdninstagram.com/v/t66.30100-16/1000_n.mp4",
+  );
+  assert.equal(igDirectPlayer?.kind, "html");
+  assert.ok(igDirectPlayer?.html.includes("<video src=\"https://scontent.cdninstagram.com/v/t66.30100-16/1000_n.mp4\""));
+  const ttPlayer = resolveInlinePlayerSource("https://www.tiktok.com/embed/v2/7703529186639547656");
+  assert.equal(ttPlayer?.kind, "html");
+  assert.ok(
+    ttPlayer?.html.includes(
+      "https://www.tiktok.com/player/v1/7703529186639547656?autoplay=1&amp;music_info=0&amp;description=0&amp;rel=0",
+    ),
+  );
+});
+
+test("29. Shared iOS Keychain bidirectional sync + Share Extension Google OAuth guards", async () => {
+  const {
+    __setSharedAuthBackendForTests,
+    __setStorageBackendsForTests,
+    clearSession,
+    loadCachedWorkspace,
+    loadSession,
+    saveCachedWorkspace,
+    saveSession,
+    syncSessionFromSharedAuth,
+  } = await import("../storage.ts");
+
+  const memStd = new Map();
+  const memSec = new Map();
+  const makeBackend = (map) => ({
+    async getItem(k) { return map.has(k) ? map.get(k) : null; },
+    async setItem(k, v) { map.set(k, v); },
+    async removeItem(k) { map.delete(k); },
+  });
+
+  let sharedState = { status: "empty", session: null };
+  let saveCalls = 0;
+  let logoutCalls = 0;
+  const mockShared = {
+    async getSessionState() { return sharedState; },
+    async saveSession(sess) {
+      saveCalls += 1;
+      sharedState = { status: "session", session: sess };
+    },
+    async markLoggedOut() {
+      logoutCalls += 1;
+      sharedState = { status: "logged_out", session: null };
+    },
+  };
+
+  __setStorageBackendsForTests({ standard: makeBackend(memStd), secure: makeBackend(memSec) });
+  __setSharedAuthBackendForTests(mockShared);
+
+  try {
+    // 1. Upgrade migration: existing local session migrates to shared Keychain when shared is empty
+    const legacySess = {
+      access_token: "acc-legacy",
+      refresh_token: "ref-legacy",
+      user: { id: "user-legacy", email: "legacy@example.com" },
+    };
+    memSec.set("jsi_mobile_session", JSON.stringify(legacySess));
+    const migrated = await loadSession();
+    assert.equal(migrated?.user?.id, "user-legacy");
+    assert.equal(sharedState.status, "session");
+    assert.equal(sharedState.session?.access_token, "acc-legacy");
+    assert.equal(saveCalls, 1);
+
+    // 2. Main App clearSession marks shared Keychain logged_out
+    await clearSession();
+    assert.equal(sharedState.status, "logged_out");
+    assert.equal(logoutCalls, 1);
+    assert.equal(await loadSession(), null);
+
+    // 3. Login in Share Sheet -> Main App picks it up on foreground sync without re-login
+    sharedState = {
+      status: "session",
+      session: {
+        access_token: "acc-share-google",
+        refresh_token: "ref-share-google",
+        user: { id: "user-g1", email: "g1@gmail.com", display_name: "G1" },
+      },
+    };
+    const syncIn = await syncSessionFromSharedAuth();
+    assert.equal(syncIn.changed, true);
+    assert.equal(syncIn.signedOut, false);
+    assert.equal(syncIn.session?.user?.id, "user-g1");
+    assert.equal((await loadSession())?.access_token, "acc-share-google");
+
+    await saveCachedWorkspace({
+      user_id: "user-g1",
+      items: [{ id: "item-g1", url: "https://example.com/1" }],
+      folders: [],
+      reminders: [],
+    });
+
+    // 4. Account switch in Share Sheet -> Main App clears User A cache & adopts User B
+    sharedState = {
+      status: "session",
+      session: {
+        access_token: "acc-share-b",
+        refresh_token: "ref-share-b",
+        user: { id: "user-b", email: "b@gmail.com" },
+      },
+    };
+    const syncSwitch = await syncSessionFromSharedAuth();
+    assert.equal(syncSwitch.changed, true);
+    assert.equal(syncSwitch.switchedAccount, true);
+    assert.equal(syncSwitch.session?.user?.id, "user-b");
+    const wsAfterSwitch = await loadCachedWorkspace();
+    assert.equal(wsAfterSwitch.items.length, 0, "Previous user's workspace cache must be cleared on shared account switch");
+
+    // 5. Sign out in Share Sheet -> Main App detects logged_out on foreground resume
+    sharedState = { status: "logged_out", session: null };
+    const syncOut = await syncSessionFromSharedAuth();
+    assert.equal(syncOut.changed, true);
+    assert.equal(syncOut.signedOut, true);
+    assert.equal(await loadSession(), null);
+
+    // 6. Login in Main App -> mirrors to shared Keychain for Share Sheet
+    await saveSession({
+      access_token: "acc-main-2",
+      refresh_token: "ref-main-2",
+      user: { id: "user-main-2", email: "main2@example.com" },
+    });
+    assert.equal(sharedState.status, "session");
+    assert.equal(sharedState.session?.access_token, "acc-main-2");
+  } finally {
+    __setSharedAuthBackendForTests(undefined);
+    __setStorageBackendsForTests(null);
+  }
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const appEnt = readFileSync(resolve(testDir, "../../ios/SharelyJustSaveIt/SharelyJustSaveIt.entitlements"), "utf8");
+  const extEnt = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/SherlinkShareExtension.entitlements"), "utf8");
+  assert.equal(appEnt.includes("aps-environment"), false);
+  assert.ok(appEnt.includes("$(AppIdentifierPrefix)com.chanisa.justsaveit.shared"));
+  assert.ok(extEnt.includes("$(AppIdentifierPrefix)com.chanisa.justsaveit.shared"));
+
+  const shareClientSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareApiClient.swift"), "utf8");
+  assert.match(shareClientSrc, /ASWebAuthenticationSession/);
+  assert.match(shareClientSrc, /func loginWithGoogle/);
+  assert.match(shareClientSrc, /grant_type=pkce/);
+
+  const shareViewSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareSheetView.swift"), "utf8");
+  assert.match(shareViewSrc, /ดำเนินการต่อด้วย Google/);
+  assert.match(shareViewSrc, /signInWithGoogle/);
+
+  const layoutSrc = readFileSync(resolve(testDir, "../../app/_layout.tsx"), "utf8");
+  assert.match(layoutSrc, /AppState\.addEventListener\("change"/);
+  assert.match(layoutSrc, /syncSessionFromSharedAuth/);
+
+  const storageSrc = readFileSync(resolve(testDir, "../storage.ts"), "utf8");
+  const notifSrc = readFileSync(resolve(testDir, "../notifications.ts"), "utf8");
+  assert.equal(/import\(\s*["']react-native["']\s*\)/.test(storageSrc), false, "storage.ts must not dynamic-import react-native");
+  assert.equal(/import\(\s*["']react-native["']\s*\)/.test(notifSrc), false, "notifications.ts must not dynamic-import react-native");
+});
+
+test("30) TikTok canonical video embed resolution, lookaside cover preference, and inline WebView guards", async () => {
+  const { deriveVideoEmbedInfo, resolveMobileThumbUrl } = await import("../itemHelpers.ts");
+
+  const ttFromCanonical = deriveVideoEmbedInfo({
+    url: "https://vt.tiktok.com/ZSmabcd12/",
+    canonical_url: "https://www.tiktok.com/@creator/video/7481234567890123456",
+  });
+  assert.equal(ttFromCanonical.platform, "TikTok");
+  assert.equal(ttFromCanonical.isVertical, true);
+  assert.equal(
+    ttFromCanonical.embedUrl,
+    "https://www.tiktok.com/embed/v2/7481234567890123456",
+  );
+  const { resolveInlinePlayerSource } = await import("../itemHelpers.ts");
+  const ttIframe = resolveInlinePlayerSource(ttFromCanonical.embedUrl);
+  assert.equal(ttIframe?.kind, "html");
+  assert.ok(ttIframe?.html.includes("https://www.tiktok.com/player/v1/7481234567890123456"));
+
+  const preferredFbThumb = resolveMobileThumbUrl({
+    thumbnail_url: "https://lookaside.fbsbx.com/lookaside/crawler/media/?media_id=1467294488863132",
+    media_items: [
+      "https://lookaside.fbsbx.com/lookaside/crawler/media/?media_id=1467294488863132",
+      "https://example.supabase.co/storage/v1/object/public/covers/fb_cover.webp",
+    ],
+  });
+  assert.equal(
+    preferredFbThumb,
+    "https://example.supabase.co/storage/v1/object/public/covers/fb_cover.webp",
+  );
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /originWhitelist=\{\["\*"\]\}/);
+  assert.match(detailSrc, /onShouldStartLoadWithRequest=/);
+  assert.match(detailSrc, /isTikTokVideoTarget/);
+  assert.match(detailSrc, /isTtVideo && !loaded\.embed_url/);
+  assert.match(detailSrc, /containerStyle=\{styles\.webViewContainer\}/);
+  assert.match(
+    detailSrc,
+    /webViewContainer:\s*\{[\s\S]*width:\s*"100%"[\s\S]*alignSelf:\s*"stretch"/,
+  );
+});
+
+test("31) VideoPreviewMode storage defaults to inline, persists & notifies subscribers, and wires Profile + Detail toggle", async () => {
+  const {
+    __setStorageBackendsForTests,
+    loadVideoPreviewMode,
+    saveVideoPreviewMode,
+    subscribeVideoPreviewMode,
+  } = await import("../storage.ts");
+
+  const mem = new Map();
+  const memBackend = {
+    getItem: async (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: async (k, v) => { mem.set(k, String(v)); },
+    removeItem: async (k) => { mem.delete(k); },
+  };
+  __setStorageBackendsForTests({ standard: memBackend, secure: memBackend });
+
+  try {
+    assert.equal(await loadVideoPreviewMode(), "inline");
+
+    mem.set("jsi_mobile_video_preview_mode", "unexpected-value");
+    assert.equal(await loadVideoPreviewMode(), "inline");
+
+    const observed = [];
+    const unsub = subscribeVideoPreviewMode((mode) => observed.push(mode));
+    await saveVideoPreviewMode("sheet");
+    assert.equal(await loadVideoPreviewMode(), "sheet");
+    await saveVideoPreviewMode("inline");
+    assert.equal(await loadVideoPreviewMode(), "inline");
+    unsub();
+
+    await saveVideoPreviewMode("sheet");
+    assert.deepEqual(observed, ["sheet", "inline"]);
+  } finally {
+    __setStorageBackendsForTests(null);
+  }
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const profileSrc = readFileSync(resolve(testDir, "../../app/(tabs)/profile.tsx"), "utf8");
+  assert.match(profileSrc, /VIDEO_PREVIEW_MODE_OPTIONS/);
+  assert.match(profileSrc, /โหมดพรีวิววิดีโอ/);
+  assert.match(profileSrc, /saveVideoPreviewMode/);
+  assert.match(profileSrc, /subscribeVideoPreviewMode/);
+
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /WebBrowser\.openBrowserAsync/);
+  assert.match(detailSrc, /resolveMobilePlayUrl/);
+  assert.match(detailSrc, /handleToggleVideoPreviewMode/);
+  assert.match(detailSrc, /videoPreviewMode === "sheet"/);
+  // FIX-02: mode switcher is accessible outside canPlayVideo and privateBox has direct Safari Sheet CTA
+  assert.match(detailSrc, /styles\.previewModeRow/);
+  assert.match(detailSrc, /เปิดด้วย Safari Sheet/);
+  assert.match(detailSrc, /openInSafariSheetDirect/);
+
+  // FIX-01: Lemon8 platform inference & display label
+  const { inferMobilePlatform, formatMobilePlatformLabel } = await import("../itemHelpers.ts");
+  assert.equal(inferMobilePlatform({ url: "https://www.lemon8-app.com/@creator/7332020887006544385" }), "lemon8");
+  assert.equal(
+    formatMobilePlatformLabel({ platform: "lemon8", url: "https://www.lemon8-app.com/@creator/7332020887006544385" }),
+    "Lemon8",
+  );
+});
+
+test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post warnings, iOS Share Extension deduplicated, and folder pinning", async () => {
+  const {
+    canEditMobileItemTitle,
+    canPinMobileItem,
+    formatCardDisplayTitle,
+    formatPostDetailTitleAndDesc,
+    normalizeUrlForDuplicateCheck,
+    findDuplicateLinkItem,
+    sortFolderItemsPinnedFirst,
+  } = await import("../itemHelpers.ts");
+
+  // HIGH #1: Short user-edited title on long IG/FB/TikTok caption post is NOT overwritten
+  const editedMobItem = {
+    id: "m-edited",
+    url: "https://www.instagram.com/reel/CafeAri99/",
+    platform: "instagram",
+    title: "ร้านชาเขียวอารีย์",
+    description:
+      "พาไปนั่งชิลล์คาเฟ่เปิดใหม่ย่านอารีย์ แสงธรรมชาติสวยมาก มีทั้งเมนู Dirty Coffee สูตรเฉพาะของร้านและเค้กโฮมเมด เปิดทุกวัน 08:30-18:00 น.",
+  };
+  assert.equal(formatCardDisplayTitle(editedMobItem), "ร้านชาเขียวอารีย์");
+  assert.equal(formatPostDetailTitleAndDesc(editedMobItem).displayTitle, "ร้านชาเขียวอารีย์");
+
+  // MEDIUM #3: canPinMobileItem guards uncategorized & viewer roles
+  assert.equal(canPinMobileItem({ folder_id: null }, []), false);
+  assert.equal(canPinMobileItem({ folder_id: "f-v" }, [{ id: "f-v", role: "viewer" }]), false);
+  assert.equal(canPinMobileItem({ folder_id: "f-e" }, [{ id: "f-e", role: "editor" }]), true);
+
+  // FEAT-04: URL normalization & duplicate matching
+  assert.equal(
+    normalizeUrlForDuplicateCheck("https://www.instagram.com/p/Cafe123/?utm_source=ig_web&fbclid=xyz#top"),
+    "https://www.instagram.com/p/Cafe123",
+  );
+  const sampleItems = [
+    {
+      id: "m-1",
+      url: "https://www.instagram.com/p/Cafe123/",
+      canonical_url: "https://www.instagram.com/p/Cafe123",
+      title: "คาเฟ่เดิม",
+      folder_id: "fld-1",
+      is_pinned: false,
+      pinned_at: null,
+    },
+    {
+      id: "m-2",
+      url: "https://www.tiktok.com/@demo/video/888",
+      title: "คลิปปักหมุดเก่ากว่า",
+      folder_id: "fld-1",
+      is_pinned: true,
+      pinned_at: "2026-12-09T09:00:00.000Z",
+    },
+    {
+      id: "m-3",
+      url: "https://www.tiktok.com/@demo/video/999",
+      title: "คลิปปักหมุดใหม่กว่า",
+      folder_id: "fld-1",
+      is_pinned: true,
+      pinned_at: "2026-12-09T11:00:00.000Z",
+    },
+  ];
+  const dup = findDuplicateLinkItem("https://www.instagram.com/p/Cafe123/?igsh=abc", sampleItems);
+  assert.equal(dup?.id, "m-1");
+  assert.equal(findDuplicateLinkItem("https://example.com/new-post", sampleItems), null);
+
+  // Viewer cannot edit title in shared folder unless item owner
+  assert.equal(canEditMobileItemTitle({ folder_id: "fld-v", owner_id: "alice" }, [{ id: "fld-v", role: "viewer" }], "bob"), false);
+  assert.equal(canEditMobileItemTitle({ folder_id: "fld-v", owner_id: "bob" }, [{ id: "fld-v", role: "viewer" }], "bob"), true);
+  assert.equal(canEditMobileItemTitle({ folder_id: "fld-e", owner_id: "alice" }, [{ id: "fld-e", role: "editor" }], "bob"), true);
+  assert.equal(canEditMobileItemTitle({ folder_id: null, owner_id: "alice" }, [], "alice"), true);
+
+  // FEAT-03: Pinned sorting puts newest pinned first, then unpinned in original order
+  const sorted = sortFolderItemsPinnedFirst(sampleItems);
+  assert.deepEqual(sorted.map((x) => x.id), ["m-3", "m-2", "m-1"]);
+
+  // Screen & iOS Share Extension contract checks
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /handleSaveTitle/);
+  assert.match(detailSrc, /canEditMobileItemTitle/);
+  assert.match(detailSrc, /titleModalOpen/);
+  assert.match(detailSrc, /patchLinkItem\(targetId, \{ title: trimmed \}\)/);
+  assert.match(detailSrc, /handleTogglePin/);
+  assert.match(detailSrc, /pinInFlightRef/);
+  assert.match(detailSrc, /canPinMobileItem/);
+  assert.match(detailSrc, /patchLinkItem\(targetId, \{ is_pinned: nextPinned \}\)/);
+
+  const folderSrc = readFileSync(resolve(testDir, "../../app/folder/[id].tsx"), "utf8");
+  assert.match(folderSrc, /sortFolderItemsPinnedFirst/);
+  assert.match(folderSrc, /togglePin/);
+  assert.match(folderSrc, /pinnedPill/);
+  assert.match(folderSrc, /ย้ายไปโฟลเดอร์อื่น/);
+  assert.match(folderSrc, /ลบโพสต์/);
+  assert.match(folderSrc, /\{!isVirtualInbox \? \(\s*<View style=\{styles\.sharedBar\}>/);
+
+  const homeSrc = readFileSync(resolve(testDir, "../../app/(tabs)/index.tsx"), "utf8");
+  assert.match(homeSrc, /findDuplicateLinkItem/);
+  assert.match(homeSrc, /ลิงก์นี้เคยบันทึกไว้แล้ว/);
+  assert.match(homeSrc, /wasDeduplicated/);
+  assert.match(homeSrc, /ลิงก์นี้บันทึกไว้แล้ว/);
+
+  const iosModelsSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareModels.swift"), "utf8");
+  const iosViewSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareSheetView.swift"), "utf8");
+  assert.match(iosModelsSrc, /let deduplicated: Bool\?/);
+  assert.match(iosViewSrc, /didSaveDeduplicated/);
+  assert.match(iosViewSrc, /ลิงก์นี้บันทึกไว้แล้ว/);
+});
+

@@ -19,12 +19,16 @@ services:
         value: "false"
       - key: FREE_TIER_MONTHLY_AI_LIMIT
         value: "50"
+      - key: ALLOW_META_CRAWLER_UA
+        value: "true"
       - key: GEMINI_MODEL
         value: gemini-3.1-flash-lite
       - key: GROQ_MODEL
         value: openai/gpt-oss-20b
       - key: SUPABASE_STORAGE_BUCKET
         value: thumbnails
+      - key: COVER_PRESERVE_ORIGINAL
+        value: "true"
       - key: CORS_ALLOW_ORIGINS
         value: "https://just-save-it-web.onrender.com"
       - key: CORS_ALLOW_ORIGIN_REGEX
@@ -62,7 +66,7 @@ services:
         *.*) RESOLVED_HOST="$BACKEND_HOST" ;;
         *) RESOLVED_HOST="${BACKEND_HOST}.onrender.com" ;;
       esac
-      printf 'window.SHARELY_CONFIG = { apiBaseUrl: "https://%s" };\n' "$RESOLVED_HOST" > config.js
+      printf 'window.SHERLINK_CONFIG = { apiBaseUrl: "https://%s" };\nwindow.SHARELY_CONFIG = window.SHERLINK_CONFIG;\n' "$RESOLVED_HOST" > config.js
     routes:
       - type: rewrite
         source: /*

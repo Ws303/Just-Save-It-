@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Sharely — Just Save It",
+    "name": "Sherlink",
     "slug": "just-save-it",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -58,19 +58,28 @@
     },
     "web": {
       "bundler": "metro",
-      "output": "single",
+      "output": "static",
       "favicon": "./assets/icon.png"
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "อนุญาตให้ Sherlink เข้าถึงคลังรูปภาพเพื่อใช้เป็นปกโฟลเดอร์"
+        }
+      ],
+      [
         "expo-notifications",
         {
           "color": "#BA0E1A"
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "./plugins/withAndroidShareIntent",
+      "expo-asset",
+      "expo-font"
     ],
     "extra": {
       "apiBaseUrl": "https://just-save-it-api.onrender.com",

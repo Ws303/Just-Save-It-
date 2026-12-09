@@ -1,16 +1,21 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Share,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import {
   isPostClearSafeToNavigate,
@@ -18,56 +23,120 @@ import {
   shouldNavigateAfterLogout,
 } from "../../src/actionGuards";
 import {
-  createMcpToken,
+  deactivatePushDevice,
   deleteMyAccount,
-  exportWorkspaceJson,
   fetchWorkspace,
   flushOfflineQueue,
   getOfflineQueueCount,
-  listMcpTokens,
   logoutAccount,
   registerPushDevice,
-  revokeMcpToken,
-  type McpTokenRecord,
+  sendPasswordResetEmail,
+  submitBetaFeedback,
+  syncRemindersFromServer,
+  updateProfileDisplayName,
 } from "../../src/api";
-import { registerMobilePushToken, syncLocalRemindersWithOs } from "../../src/notifications";
 import {
-  buildBoundedExportPayloadJson,
+  APPEARANCE_MODE_OPTIONS,
+  type AppInkPalette,
+  type AppTheme,
+} from "../../src/figmaTheme";
+import { useAppColors } from "../../src/useAppColors";
+import { cancelAllLocalRemindersSafe, registerMobilePushToken } from "../../src/notifications";
+import {
+  buildBoundedCsvExport,
+  clearRegisteredPushDevice,
   getAuthGeneration,
   getDebugBannerEnabled,
   getMemoryCachedWorkspace,
-  getThemePageBg,
   loadCachedWorkspace,
+  loadRegisteredPushDevice,
   loadSession,
-  loadThemeMode,
+  loadVideoPreviewMode,
   saveThemeMode,
+  saveVideoPreviewMode,
   setDebugBannerEnabled,
   subscribeDebugBanner,
-  type AppThemeMode,
+  subscribeVideoPreviewMode,
+  type MobileFolderItem,
+  type MobileLinkItem,
+  type VideoPreviewMode,
 } from "../../src/storage";
+
+const VIDEO_PREVIEW_MODE_OPTIONS: Array<{
+  id: VideoPreviewMode;
+  name: string;
+  subtitle: string;
+  icon: "play-circle-outline" | "browsers-outline";
+}> = [
+  {
+    id: "inline",
+    name: "เล่นในแอป (ค่าเริ่มต้น)",
+    subtitle: "ดูคลิปในหน้ารายละเอียด พร้อมอ่านคำอธิบายและจดโน้ตต่อเนื่องได้ทันที",
+    icon: "play-circle-outline",
+  },
+  {
+    id: "sheet",
+    name: "เด้งหน้าต่าง Safari Sheet",
+    subtitle: "เปิดผ่าน Safari เต็มจอ เสถียรกับคลิปห้ามฝัง และใช้บัญชีที่ล็อกอินไว้ได้",
+    icon: "browsers-outline",
+  },
+];
 
 export default function ProfileScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const initialCache = getMemoryCachedWorkspace();
+
+  const { themeMode, isDark, ink, theme } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
+  const [videoPreviewMode, setVideoPreviewMode] = useState<VideoPreviewMode>("inline");
+
   const [name, setName] = useState("ผู้ใช้งาน");
   const [email, setEmail] = useState("");
-  const [itemCount, setItemCount] = useState<number>(() => initialCache?.items?.length || 0);
-  const [folderCount, setFolderCount] = useState<number>(() => initialCache?.folders?.length || 0);
+  const [cachedItems, setCachedItems] = useState<MobileLinkItem[]>(() => initialCache?.items || []);
+  const [cachedFolders, setCachedFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
   const [queueCount, setQueueCount] = useState(0);
-  const [themeMode, setThemeMode] = useState<AppThemeMode>("cream");
   const [debugBannerOn, setDebugBannerOn] = useState<boolean>(getDebugBannerEnabled);
-  const [pushStatus, setPushStatus] = useState("ยังไม่ได้ลงทะเบียนอุปกรณ์นี้");
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushStatus, setPushStatus] = useState("รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้");
 
-  const [tokens, setTokens] = useState<McpTokenRecord[]>([]);
-  const [newTokenName, setNewTokenName] = useState("");
-  const [latestRawToken, setLatestRawToken] = useState("");
-
-  const [pdpaOpen, setPdpaOpen] = useState(false);
+  const [nicknameOpen, setNicknameOpen] = useState(false);
+  const [nicknameDraft, setNicknameDraft] = useState("");
+  const [displayModalOpen, setDisplayModalOpen] = useState(false);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [supportTopic, setSupportTopic] = useState("");
+  const [supportDetail, setSupportDetail] = useState("");
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportFolderId, setExportFolderId] = useState<string>("all");
+  const [exportUnreadOnly, setExportUnreadOnly] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePhrase, setDeletePhrase] = useState("");
   const [busyAction, setBusyAction] = useState("");
   const actionSeqRef = useRef(0);
   const deleteInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const exportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (exportTimerRef.current) {
+        clearTimeout(exportTimerRef.current);
+        exportTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    void loadVideoPreviewMode().then(setVideoPreviewMode).catch(() => {});
+    const unsubPreview = subscribeVideoPreviewMode((next) => setVideoPreviewMode(next));
+    return () => {
+      unsubPreview();
+    };
+  }, []);
 
   const loadProfile = useCallback(async () => {
     const startGen = getAuthGeneration();
@@ -79,30 +148,39 @@ export default function ProfileScreen() {
 
     const cached = await loadCachedWorkspace();
     if (getAuthGeneration() !== startGen) return;
-    if (cached.items.length > 0 || cached.folders.length > 0) {
-      setItemCount((prev) => (prev > 0 ? prev : cached.items.length));
-      setFolderCount((prev) => (prev > 0 ? prev : cached.folders.length));
+    if (cached.items.length > 0) {
+      setCachedItems((prev) => (prev.length ? prev : cached.items));
+    }
+    if (cached.folders.length > 0) {
+      setCachedFolders((prev) => (prev.length ? prev : cached.folders));
     }
 
-    const [ws, qCount, savedTheme, tokRes] = await Promise.all([
+    const [ws, qCount, savedPreviewMode, savedPush] = await Promise.all([
       fetchWorkspace(),
       getOfflineQueueCount(),
-      loadThemeMode(),
-      listMcpTokens(),
+      loadVideoPreviewMode(),
+      loadRegisteredPushDevice().catch(() => null),
     ]);
     if (getAuthGeneration() !== startGen) return;
-    setThemeMode(savedTheme);
+    setVideoPreviewMode(savedPreviewMode);
     setQueueCount(qCount);
-    setItemCount(ws.items.length);
-    setFolderCount(ws.folders.length);
+    setCachedItems(ws.items);
+    setCachedFolders(ws.folders);
+    setPushEnabled(Boolean(savedPush));
+    setPushStatus(
+      savedPush
+        ? savedPush.delivery_mode === "remote"
+          ? `เปิดใช้แจ้งเตือน (${savedPush.platform}) แล้ว`
+          : "เปิดใช้ซิงก์แจ้งเตือนบนเครื่องนี้แล้ว"
+        : "รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้",
+    );
     setName(
       (typeof ws.me?.display_name === "string" && ws.me.display_name) ||
         (typeof ws.me?.email === "string" && ws.me.email.split("@")[0]) ||
         sess.user?.display_name ||
-        "ผู้ใช้งาน Sharely",
+        "ผู้ใช้งาน Sherlink",
     );
     setEmail(typeof ws.me?.email === "string" ? ws.me.email : sess.user?.email || "");
-    setTokens(Array.isArray(tokRes.data?.tokens) ? tokRes.data.tokens : []);
   }, []);
 
   useFocusEffect(
@@ -113,11 +191,6 @@ export default function ProfileScreen() {
     }, [loadProfile]),
   );
 
-  async function handleThemeChange(mode: AppThemeMode) {
-    setThemeMode(mode);
-    await saveThemeMode(mode);
-  }
-
   async function handleEnablePush() {
     await runGuardedBusyAction(
       actionSeqRef,
@@ -126,10 +199,12 @@ export default function ProfileScreen() {
         const reg = await registerMobilePushToken();
         if (isStale()) return;
         if (!reg.granted) {
+          setPushEnabled(false);
           setPushStatus("ไม่ได้รับสิทธิ์แจ้งเตือนจากระบบ");
           Alert.alert("แจ้งเตือนถูกปิดไว้", "กรุณาอนุญาตการแจ้งเตือนในการตั้งค่าโทรศัพท์");
           return;
         }
+        setPushEnabled(true);
         const apiRes = await registerPushDevice({
           platform: reg.platform,
           delivery_mode: reg.delivery_mode,
@@ -138,17 +213,42 @@ export default function ProfileScreen() {
         if (isStale()) return;
         const ws = await fetchWorkspace();
         if (isStale()) return;
-        const synced = await syncLocalRemindersWithOs(ws.reminders);
+        const syncRes = await syncRemindersFromServer(ws.reminders);
         if (isStale()) return;
+        const synced = syncRes.syncedCount;
         if (apiRes.ok) {
           setPushStatus(
             reg.delivery_mode === "remote"
-              ? `เชื่อมต่อ Remote Push (${reg.platform}) แล้ว`
-              : `เชื่อมต่อ Local Sync (iOS/Fallback • ซิงก์ ${synced} รายการ)`,
+              ? `เปิดใช้แจ้งเตือน (${reg.platform}) แล้ว`
+              : `ซิงก์ปฏิทินแจ้งเตือนบนเครื่องแล้ว (${synced} รายการ)`,
           );
         } else {
           setPushStatus(`ซิงก์ออฟไลน์แล้ว (${synced} รายการ)`);
         }
+      },
+    );
+  }
+
+  async function handleDisablePush() {
+    await runGuardedBusyAction(
+      actionSeqRef,
+      (busy) => setBusyAction(busy ? "push" : ""),
+      async (isStale) => {
+        const registered = await loadRegisteredPushDevice().catch(() => null);
+        if (registered) {
+          await deactivatePushDevice({
+            platform: registered.platform,
+            push_token: registered.push_token,
+          }).catch(() => {});
+        }
+        if (isStale()) return;
+        await Promise.allSettled([
+          clearRegisteredPushDevice(),
+          cancelAllLocalRemindersSafe(),
+        ]);
+        if (isStale()) return;
+        setPushEnabled(false);
+        setPushStatus("ปิดการแจ้งเตือนบนอุปกรณ์นี้แล้ว");
       },
     );
   }
@@ -167,77 +267,139 @@ export default function ProfileScreen() {
     );
   }
 
-  async function handleCreateToken() {
+  async function handleSaveNickname() {
+    const clean = nicknameDraft.trim();
+    if (!clean) {
+      Alert.alert("กรุณากรอกชื่อเล่น");
+      return;
+    }
     await runGuardedBusyAction(
       actionSeqRef,
-      (busy) => setBusyAction(busy ? "token" : ""),
+      (busy) => setBusyAction(busy ? "nickname" : ""),
       async (isStale) => {
-        const res = await createMcpToken(newTokenName || "Expo Mobile Token");
+        const res = await updateProfileDisplayName(clean);
         if (isStale()) return;
-        if (!res.ok || !res.data) {
-          Alert.alert("สร้าง Token ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        if (!res.ok) {
+          Alert.alert("แก้ไขชื่อไม่สำเร็จ", res.error || "กรุณาลองใหม่");
           return;
         }
-        setNewTokenName("");
-        if (res.data.token) {
-          setLatestRawToken(res.data.token);
-        }
-        void loadProfile();
+        setName(clean);
+        setNicknameOpen(false);
       },
     );
   }
 
-  async function handleRevokeToken(id: string) {
-    const startGen = getAuthGeneration();
-    const res = await revokeMcpToken(id);
-    if (getAuthGeneration() !== startGen) return;
-    if (res.ok) {
-      setTokens((prev) => prev.filter((t) => t.id !== id));
-    }
-  }
-
-  async function handleExportJson() {
-    let savedStartGen = getAuthGeneration();
-    const guarded = await runGuardedBusyAction(
-      actionSeqRef,
-      (busy) => setBusyAction(busy ? "export" : ""),
-      async (_isStale, startGen) => {
-        savedStartGen = startGen;
-        return exportWorkspaceJson();
-      },
-    );
-    if (guarded.aborted || !guarded.result) return;
-    const res = guarded.result;
-    if (!res.ok || !res.data) {
-      Alert.alert("ส่งออกข้อมูลไม่สำเร็จ", res.error || "กรุณาลองใหม่");
-      return;
-    }
-    const bounded = buildBoundedExportPayloadJson(res.data as Record<string, unknown>);
-    if (bounded.truncated) {
-      Alert.alert(
-        "ขนาดข้อมูลส่งออกเกินขีดจำกัดแชร์บนมือถือ",
-        `ตัดรายการเหลือ ${bounded.exportedItems} จาก ${bounded.totalItems} รายการ เพื่อหลีกเลี่ยงขีดจำกัด Android Binder (ดาวน์โหลดฉบับเต็มได้ที่ WebApp)`,
-        [
-          { text: "ยกเลิก", style: "cancel" },
-          {
-            text: "แชร์ฉบับย่อ",
-            onPress: () => {
-              if (getAuthGeneration() !== savedStartGen) return;
-              void Share.share({
-                title: "just-save-it-export.json",
-                message: bounded.jsonString,
-              });
-            },
-          },
-        ],
-      );
-      return;
-    }
-    if (getAuthGeneration() !== savedStartGen) return;
-    await Share.share({
-      title: "just-save-it-export.json",
-      message: bounded.jsonString,
+  const exportFilteredItems = useMemo(() => {
+    return cachedItems.filter((it) => {
+      if (exportFolderId !== "all" && it.folder_id !== exportFolderId) return false;
+      if (exportUnreadOnly) {
+        const s = String(it.status || "inbox").toLowerCase();
+        if (s === "done" || s === "read" || s === "archived") return false;
+      }
+      return true;
     });
+  }, [cachedItems, exportFolderId, exportUnreadOnly]);
+
+  async function runCsvShare(csv: string) {
+    try {
+      await Share.share({
+        title: "sherlink-links-export.csv",
+        message: csv,
+      });
+    } catch {
+      Alert.alert("ส่งออกไม่สำเร็จ", "ไม่สามารถเปิดหน้าต่างแชร์ไฟล์ CSV ได้");
+    }
+  }
+
+  function handleExportCsv() {
+    if (exportFilteredItems.length === 0) {
+      Alert.alert("ไม่มีรายการที่จะส่งออก", "ลองเปลี่ยนโฟลเดอร์หรือปิดตัวกรองเฉพาะที่ยังไม่ได้ดู");
+      return;
+    }
+    const { csv, truncated, exportedCount, totalCount } = buildBoundedCsvExport(exportFilteredItems);
+    setExportModalOpen(false);
+    const presentExport = () => {
+      if (!mountedRef.current) return;
+      if (truncated) {
+        Alert.alert(
+          "ตัดทอนข้อมูลบางส่วน",
+          `ส่งออกได้ ${exportedCount} จาก ${totalCount} รายการ เพื่อไม่ให้เกินขีดจำกัดขนาดแชร์ของ Android`,
+          [
+            { text: "ยกเลิก", style: "cancel" },
+            {
+              text: "ส่งออกต่อ",
+              onPress: () => {
+                void runCsvShare(csv);
+              },
+            },
+          ],
+        );
+        return;
+      }
+      void runCsvShare(csv);
+    };
+
+    if (Platform.OS === "ios") {
+      if (exportTimerRef.current) clearTimeout(exportTimerRef.current);
+      exportTimerRef.current = setTimeout(() => {
+        exportTimerRef.current = null;
+        presentExport();
+      }, 320);
+      return;
+    }
+    presentExport();
+  }
+
+  async function handleSendPasswordReset() {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      Alert.alert("ไม่พบอีเมลบัญชี", "กรุณาตรวจสอบว่าเข้าสู่ระบบด้วยอีเมลแล้ว");
+      return;
+    }
+    await runGuardedBusyAction(
+      actionSeqRef,
+      (busy) => setBusyAction(busy ? "reset" : ""),
+      async (isStale) => {
+        const res = await sendPasswordResetEmail(cleanEmail);
+        if (isStale()) return;
+        if (!res.ok) {
+          Alert.alert("ส่งลิงก์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          return;
+        }
+        Alert.alert("ส่งลิงก์แล้ว", `กรุณาตรวจสอบกล่องจดหมายของ ${cleanEmail} เพื่อตั้งหรือเปลี่ยนรหัสผ่าน`);
+      },
+    );
+  }
+
+  async function handleSubmitFeedback() {
+    const topic = supportTopic.trim();
+    const detail = supportDetail.trim();
+    if ([topic, detail].filter(Boolean).join(" ").trim().length < 3) {
+      Alert.alert("กรุณากรอกรายละเอียด", "โปรดระบุหัวข้อหรือรายละเอียดอย่างน้อย 3 ตัวอักษร");
+      return;
+    }
+    await runGuardedBusyAction(
+      actionSeqRef,
+      (busy) => setBusyAction(busy ? "feedback" : ""),
+      async (isStale) => {
+        const res = await submitBetaFeedback({
+          topic,
+          detail,
+          category: "bug",
+          pageContext: "mobile_profile",
+          contactEmail: email.trim() || null,
+        });
+        if (isStale()) return;
+        if (!res.ok) {
+          Alert.alert("ส่งรายงานไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          return;
+        }
+        setSupportTopic("");
+        setSupportDetail("");
+        setHelpModalOpen(false);
+        Alert.alert("ส่งรายงานแล้ว", "ขอบคุณสำหรับข้อเสนอแนะ ทีมงานได้รับข้อมูลเรียบร้อยแล้ว");
+      },
+    );
   }
 
   async function handleDeleteAccount() {
@@ -273,155 +435,556 @@ export default function ProfileScreen() {
     router.replace("/login");
   }
 
-  const isDark = themeMode === "dark";
-  const pageBg = getThemePageBg(themeMode);
-  const cardBg = isDark ? "#292524" : "#FDFBF7";
-  const textPrimary = isDark ? "#FAFAF9" : "#1C1917";
-
   return (
-    <ScrollView style={[styles.root, { backgroundColor: pageBg }]} contentContainerStyle={styles.content}>
-      <View style={[styles.profileCard, { backgroundColor: cardBg }]}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{name.slice(0, 1).toUpperCase()}</Text>
-        </View>
-        <Text style={[styles.nameText, { color: textPrimary }]}>{name}</Text>
-        <Text style={styles.emailText}>{email || "Cloud Authenticated"}</Text>
-        <View style={styles.statsRow}>
-          <View style={styles.statBox}>
-            <Text style={styles.statValue}>{itemCount}</Text>
-            <Text style={styles.statLabel}>ลิงก์</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={styles.statValue}>{folderCount}</Text>
-            <Text style={styles.statLabel}>โฟลเดอร์</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={styles.statValue}>{queueCount}</Text>
-            <Text style={styles.statLabel}>ค้างซิงก์</Text>
-          </View>
-        </View>
-      </View>
+    <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: 112 + insets.bottom },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        <Text style={[styles.pageHeading, { color: ink.inkPrimary }]}>โปรไฟล์</Text>
 
-      <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
-        <Text style={[styles.sectionTitle, { color: textPrimary }]}>ธีมการแสดงผล</Text>
-        <View style={styles.chipRow}>
-          {(
-            [
-              { id: "cream", label: "ครีม (Figma)" },
-              { id: "white", label: "ขาวสว่าง" },
-              { id: "dark", label: "โหมดมืด" },
-            ] as const
-          ).map((t) => (
-            <Pressable
-              key={t.id}
-              style={[styles.chip, themeMode === t.id && styles.chipActive]}
-              onPress={() => void handleThemeChange(t.id)}
-            >
-              <Text style={[styles.chipText, themeMode === t.id && styles.chipTextActive]}>{t.label}</Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
-
-      <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
-        <Text style={[styles.sectionTitle, { color: textPrimary }]}>แจ้งเตือน & ซิงก์ออฟไลน์</Text>
-        <Text style={styles.helperText}>{pushStatus}</Text>
-        <Pressable style={styles.rowBtn} onPress={() => void handleEnablePush()}>
-          {busyAction === "push" ? (
-            <ActivityIndicator color="#9B2C2C" />
-          ) : (
-            <Text style={styles.rowBtnText}>🔔 เปิดใช้ / ซิงก์การแจ้งเตือนอุปกรณ์นี้</Text>
-          )}
-        </Pressable>
-        <Pressable style={styles.rowBtn} onPress={() => void handleFlushQueue()}>
-          <Text style={styles.rowBtnText}>🔄 ซิงก์ Offline Queue ตอนนี้ ({queueCount})</Text>
-        </Pressable>
-      </View>
-
-      <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
-        <Text style={[styles.sectionTitle, { color: textPrimary }]}>MCP API Tokens</Text>
-        <View style={styles.tokenInputRow}>
-          <TextInput
-            style={styles.tokenInput}
-            placeholder="ชื่อ Token (เช่น Claude / Cursor)"
-            placeholderTextColor="#A8A29E"
-            value={newTokenName}
-            onChangeText={setNewTokenName}
-          />
-          <Pressable style={styles.smallPrimaryBtn} onPress={() => void handleCreateToken()}>
-            <Text style={styles.smallPrimaryBtnText}>สร้าง</Text>
+        {/* Horizontal Profile Card */}
+        <View style={styles.settingsCard}>
+          <Pressable
+            style={styles.profileRow}
+            onPress={() => {
+              setNicknameDraft(name);
+              setNicknameOpen(true);
+            }}
+          >
+            <View style={styles.profileLeft}>
+              <View style={[styles.avatarLg, { backgroundColor: theme.accent }]}>
+                <Text style={styles.avatarLgText}>{name.slice(0, 1).toUpperCase()}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.profileName} numberOfLines={1}>
+                  {name}
+                </Text>
+                <Text style={styles.profileEmail} numberOfLines={1}>
+                  {email || "Cloud Authenticated"}
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
           </Pressable>
         </View>
-        {latestRawToken ? (
-          <View style={styles.tokenSecretBox}>
-            <Text style={styles.tokenSecretLabel}>Token ใหม่ (คัดลอกเก็บไว้ตอนนี้):</Text>
-            <Text selectable style={styles.tokenSecretValue}>
-              {latestRawToken}
-            </Text>
-          </View>
-        ) : null}
-        {tokens.map((tok) => (
-          <View key={tok.id} style={styles.tokenRow}>
-            <View>
-              <Text style={[styles.tokenName, { color: textPrimary }]}>{tok.name || "API Token"}</Text>
-              <Text style={styles.tokenMeta}>
-                {tok.token_prefix || tok.prefix ? `${tok.token_prefix || tok.prefix}•••` : tok.id}
-              </Text>
+
+        {/* Settings Group */}
+        <View style={styles.groupBlock}>
+          <Text style={styles.groupTitle}>การตั้งค่า</Text>
+          <View style={styles.settingsCard}>
+            <View style={[styles.settingsRow, styles.rowDivider]}>
+              <View style={styles.rowLeft}>
+                <Ionicons name="notifications-outline" size={20} color={ink.inkSecondary} />
+                <View style={styles.rowTexts}>
+                  <Text style={styles.rowTitle}>การแจ้งเตือน</Text>
+                  <Text style={styles.rowHint}>{pushStatus}</Text>
+                </View>
+              </View>
+              {busyAction === "push" ? (
+                <ActivityIndicator color={theme.accent} />
+              ) : (
+                <Switch
+                  value={pushEnabled}
+                  onValueChange={(nextValue) =>
+                    void (nextValue ? handleEnablePush() : handleDisablePush())
+                  }
+                  trackColor={{ false: ink.borderInput, true: theme.accent }}
+                  thumbColor="#FFFFFF"
+                />
+              )}
             </View>
-            <Pressable style={styles.revokeBtn} onPress={() => void handleRevokeToken(tok.id)}>
-              <Text style={styles.revokeBtnText}>เพิกถอน</Text>
+
+            <Pressable
+              style={[styles.settingsRow, styles.rowDivider]}
+              onPress={() => router.push("/(tabs)/ai")}
+            >
+              <View style={styles.rowLeft}>
+                <MaterialCommunityIcons
+                  name="robot-outline"
+                  size={20}
+                  color={ink.inkSecondary}
+                />
+                <View style={styles.rowTexts}>
+                  <Text style={styles.rowTitle}>การเชื่อมต่อ AI</Text>
+                  <Text style={styles.rowHint}>จัดการผู้ให้บริการ โมเดล และ API Key</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
+            </Pressable>
+
+            <Pressable
+              style={[styles.settingsRow, styles.rowDivider]}
+              onPress={() => setDisplayModalOpen(true)}
+            >
+              <View style={styles.rowLeft}>
+                <Ionicons name="color-palette-outline" size={20} color={ink.inkSecondary} />
+                <View style={styles.rowTexts}>
+                  <Text style={styles.rowTitle}>การแสดงผล</Text>
+                  <Text style={styles.rowHint}>
+                    {isDark ? "Dark Mode" : "Light Mode"} · {videoPreviewMode === "sheet" ? "Safari Sheet" : "เล่นในแอป"}
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
+            </Pressable>
+
+            <Pressable style={styles.settingsRow} onPress={() => setSecurityModalOpen(true)}>
+              <View style={styles.rowLeft}>
+                <Ionicons name="shield-checkmark-outline" size={20} color={ink.inkSecondary} />
+                <View style={styles.rowTexts}>
+                  <Text style={styles.rowTitle}>บัญชีและความปลอดภัย</Text>
+                  <Text style={styles.rowHint}>ซิงก์คิวออฟไลน์และการจัดการบัญชี</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
             </Pressable>
           </View>
-        ))}
-      </View>
+        </View>
 
-      <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
-        <Text style={[styles.sectionTitle, { color: textPrimary }]}>PDPA & ข้อมูลส่วนตัว</Text>
-        <Pressable style={styles.rowBtn} onPress={() => void handleExportJson()}>
-          <Text style={styles.rowBtnText}>📦 ส่งออกข้อมูลทั้งหมดเป็น JSON</Text>
+        {/* Other Group */}
+        <View style={styles.groupBlock}>
+          <Text style={styles.groupTitle}>อื่น ๆ</Text>
+          <View style={styles.settingsCard}>
+            <Pressable
+              style={[styles.settingsRow, styles.rowDivider]}
+              onPress={() => setHelpModalOpen(true)}
+            >
+              <View style={styles.rowLeft}>
+                <Ionicons name="help-circle-outline" size={20} color={ink.inkSecondary} />
+                <View style={styles.rowTexts}>
+                  <Text style={styles.rowTitle}>ศูนย์ช่วยเหลือและแจ้งปัญหา</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
+            </Pressable>
+
+            <Pressable style={styles.settingsRow} onPress={() => setExportModalOpen(true)}>
+              <View style={styles.rowLeft}>
+                <Ionicons name="download-outline" size={20} color={ink.inkSecondary} />
+                <View style={styles.rowTexts}>
+                  <Text style={styles.rowTitle}>ส่งออกข้อมูลที่บันทึกไว้</Text>
+                  <Text style={styles.rowHint}>รายการลิงก์ทั้งหมดเป็นไฟล์ CSV ({cachedItems.length} รายการ)</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Logout Pill */}
+        <Pressable style={styles.logoutBtn} onPress={() => setLogoutConfirmOpen(true)}>
+          <Ionicons name="log-out-outline" size={18} color={ink.dangerText} />
+          <Text style={styles.logoutBtnText}>ออกจากระบบ</Text>
         </Pressable>
-        <Pressable style={styles.rowBtn} onPress={() => setPdpaOpen(true)}>
-          <Text style={styles.rowBtnText}>🛡️ นโยบายความเป็นส่วนตัว (PDPA)</Text>
-        </Pressable>
-        <Pressable
-          style={styles.rowBtn}
-          onPress={() => setDebugBannerEnabled(!debugBannerOn)}
+      </ScrollView>
+
+      {/* Edit Nickname Sheet */}
+      <Modal
+        visible={nicknameOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setNicknameOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
-          <Text style={styles.rowBtnText}>
-            🔍 {debugBannerOn ? "ปิด Deep Link / Auth Debug Banner" : "เปิด Deep Link / Auth Debug Banner"}
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.rowBtn, styles.dangerRowBtn]}
-          onPress={() => {
-            setDeletePhrase("");
-            setDeleteOpen(true);
-          }}
-        >
-          <Text style={styles.dangerRowText}>⚠️ ลบบัญชีผู้ใช้อย่างถาวร</Text>
-        </Pressable>
-      </View>
-
-      <Pressable style={styles.logoutBtn} onPress={() => void handleLogout()}>
-        <Text style={styles.logoutBtnText}>ออกจากระบบ</Text>
-      </Pressable>
-
-      <Modal visible={pdpaOpen} animationType="fade" transparent>
-        <View style={styles.backdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>🛡️ นโยบายความเป็นส่วนตัว (PDPA)</Text>
-            <Text style={styles.modalBody}>
-              Sharely จัดเก็บเฉพาะลิงก์ แท็ก โน้ต และข้อมูลโฟลเดอร์ที่คุณบันทึกไว้ภายใต้ Row-Level Security (RLS) แยกตามบัญชีผู้ใช้ 100% คุณสามารถส่งออกข้อมูล JSON หรือสั่งลบบัญชีอย่างถาวรได้ทุกเมื่อ
-            </Text>
-            <Pressable style={styles.confirmBtn} onPress={() => setPdpaOpen(false)}>
-              <Text style={styles.confirmBtnText}>ปิดหน้าต่าง</Text>
+            <Text style={styles.modalTitle}>แก้ไขชื่อเล่น</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="กรอกชื่อที่ต้องการแสดง"
+              placeholderTextColor={ink.inkSecondary}
+              value={nicknameDraft}
+              onChangeText={setNicknameDraft}
+            />
+            <View style={styles.modalActions}>
+              <Pressable style={styles.cancelBtn} onPress={() => setNicknameOpen(false)}>
+                <Text style={styles.cancelBtnText}>ยกเลิก</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.primaryModalBtn, { backgroundColor: theme.accent }]}
+                disabled={busyAction === "nickname"}
+                onPress={() => void handleSaveNickname()}
+              >
+                <Text style={styles.primaryModalBtnText}>
+                  {busyAction === "nickname" ? "กำลังบันทึก..." : "บันทึก"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Display / Theme Modal (128:360) */}
+      <Modal
+        visible={displayModalOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setDisplayModalOpen(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetCard, { maxHeight: "88%", paddingBottom: Math.max(20, insets.bottom + 12), backgroundColor: ink.bgApp }]}>
+            <View style={styles.sheetDragBar} />
+            <View style={styles.sheetHead}>
+              <Text style={[styles.modalTitle, { color: ink.inkPrimary }]}>การแสดงผล</Text>
+              <Pressable hitSlop={8} onPress={() => setDisplayModalOpen(false)}>
+                <Ionicons name="close" size={20} color={ink.inkSecondary} />
+              </Pressable>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+              <Text style={styles.subLabel}>โหมดพรีวิววิดีโอ</Text>
+              <View style={{ gap: 8 }}>
+                {VIDEO_PREVIEW_MODE_OPTIONS.map((opt) => {
+                  const active = videoPreviewMode === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      style={[
+                        styles.themeOptionCard,
+                        active && { borderColor: theme.accent, backgroundColor: theme.soft },
+                      ]}
+                      onPress={() => {
+                        setVideoPreviewMode(opt.id);
+                        void saveVideoPreviewMode(opt.id);
+                      }}
+                    >
+                      <View style={[styles.themeSwatchBadge, { backgroundColor: active ? ink.bgCard : ink.bgMuted }]}>
+                        <Ionicons
+                          name={opt.icon}
+                          size={20}
+                          color={active ? theme.accent : ink.inkSecondary}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.themeOptionName}>{opt.name}</Text>
+                        <Text style={styles.rowHint}>{opt.subtitle}</Text>
+                      </View>
+                      {active ? <Ionicons name="checkmark-circle" size={20} color={theme.accent} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={[styles.subLabel, { marginTop: 4, color: ink.inkSecondary }]}>ธีมสี</Text>
+              <View style={{ gap: 8 }}>
+                {APPEARANCE_MODE_OPTIONS.map((opt) => {
+                  const active = opt.id === "dark" ? isDark : !isDark;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      style={[
+                        styles.themeOptionCard,
+                        { backgroundColor: ink.bgMuted, borderColor: ink.borderLight },
+                        active && { borderColor: theme.accent, backgroundColor: theme.soft },
+                      ]}
+                      onPress={() => {
+                        void saveThemeMode(opt.id);
+                      }}
+                    >
+                      <View style={[styles.themeSwatchBadge, { backgroundColor: opt.softBg }]}>
+                        <View style={[styles.themeSwatchDot, { backgroundColor: opt.swatch }]} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.themeOptionName, { color: ink.inkPrimary }]}>{opt.name}</Text>
+                        <Text style={[styles.rowHint, { color: ink.inkSecondary }]}>{opt.subtitle}</Text>
+                      </View>
+                      {active ? <Ionicons name="checkmark-circle" size={20} color={theme.accent} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View style={[styles.themePreviewBox, { backgroundColor: theme.previewBg }]}>
+                <Text style={[styles.themePreviewHeading, { color: ink.inkPrimary }]}>ตัวอย่างการแสดงผล</Text>
+                <Text style={[styles.rowHint, { color: ink.inkSecondary }]}>
+                  {isDark ? "Dark Mode" : "Light Mode"}
+                </Text>
+                <Text style={[styles.themePreviewSample, { color: theme.swatch }]}>
+                  กลับมาดูลิงก์ที่บันทึกไว้
+                </Text>
+              </View>
+            </ScrollView>
+            <Pressable
+              style={[styles.fullDoneBtn, { backgroundColor: theme.accent }]}
+              onPress={() => setDisplayModalOpen(false)}
+            >
+              <Text style={styles.primaryModalBtnText}>เสร็จแล้ว</Text>
             </Pressable>
           </View>
         </View>
       </Modal>
 
-      <Modal visible={deleteOpen} animationType="fade" transparent>
+      {/* Account & Security Modal (128:407) */}
+      <Modal
+        visible={securityModalOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setSecurityModalOpen(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetCard, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
+            <View style={styles.sheetDragBar} />
+            <View style={styles.sheetHead}>
+              <Text style={styles.modalTitle}>บัญชีและความปลอดภัย</Text>
+              <Pressable hitSlop={8} onPress={() => setSecurityModalOpen(false)}>
+                <Ionicons name="close" size={20} color={ink.inkSecondary} />
+              </Pressable>
+            </View>
+
+            <Pressable
+              style={styles.actionTile}
+              disabled={busyAction === "reset"}
+              onPress={() => void handleSendPasswordReset()}
+            >
+              <Ionicons name="key-outline" size={18} color={ink.inkPrimary} />
+              <Text style={styles.actionTileText}>
+                {busyAction === "reset" ? "กำลังส่งลิงก์..." : "ส่งลิงก์ตั้งหรือเปลี่ยนรหัสผ่าน"}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.actionTile}
+              disabled={busyAction === "queue"}
+              onPress={() => void handleFlushQueue()}
+            >
+              <Ionicons name="sync-outline" size={18} color={ink.inkPrimary} />
+              <Text style={styles.actionTileText}>
+                {busyAction === "queue" ? "กำลังซิงก์..." : `ซิงก์ Offline Queue ตอนนี้ (${queueCount})`}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.actionTile}
+              onPress={() => setDebugBannerEnabled(!debugBannerOn)}
+            >
+              <Ionicons name="bug-outline" size={18} color={ink.inkPrimary} />
+              <Text style={styles.actionTileText}>
+                {debugBannerOn ? "ปิด Deep Link / Auth Debug Banner" : "เปิด Deep Link / Auth Debug Banner"}
+              </Text>
+            </Pressable>
+
+            <Text style={styles.monoMeta}>
+              user={email || "anonymous"} · items={cachedItems.length}
+            </Text>
+
+            <Pressable
+              style={[styles.actionTile, styles.dangerTile]}
+              onPress={() => {
+                setSecurityModalOpen(false);
+                setDeletePhrase("");
+                setDeleteOpen(true);
+              }}
+            >
+              <Ionicons name="trash-outline" size={18} color={ink.dangerText} />
+              <Text style={[styles.actionTileText, { color: ink.dangerText }]}>
+                ลบบัญชีผู้ใช้อย่างถาวร
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Help Center & Feedback Modal (128:429) */}
+      <Modal
+        visible={helpModalOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setHelpModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View style={[styles.modalCard, { maxHeight: "86%" }]}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <View style={styles.sheetHead}>
+                <Text style={styles.modalTitle}>ศูนย์ช่วยเหลือและแจ้งปัญหา</Text>
+                <Pressable hitSlop={8} onPress={() => setHelpModalOpen(false)}>
+                  <Ionicons name="close" size={20} color={ink.inkSecondary} />
+                </Pressable>
+              </View>
+              <Text style={[styles.modalBody, { marginTop: 8 }]}>
+                1. แชร์ลิงก์จาก Instagram, TikTok, YouTube หรือเบราว์เซอร์เข้ามาที่ Sherlink ผ่านเมนู Share ของ Android ได้ทันที
+              </Text>
+              <Text style={[styles.modalBody, { marginTop: 6 }]}>
+                2. หากลิงก์แสดงผลไม่ครบ กดเข้าไปหน้ารายละเอียดแล้วดึงรีเฟรช หรือตรวจสอบว่าเป็นโพสต์สาธารณะ
+              </Text>
+
+              <Text style={[styles.subLabel, { marginTop: 14, marginBottom: 6 }]}>แจ้งปัญหา / ข้อเสนอแนะ</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="หัวข้อปัญหาสั้น ๆ"
+                placeholderTextColor={ink.inkSecondary}
+                value={supportTopic}
+                onChangeText={setSupportTopic}
+              />
+              <TextInput
+                style={[styles.input, styles.feedbackArea, { marginTop: 8 }]}
+                placeholder="เล่าว่าเกิดอะไรขึ้น และเกิดในหน้าไหน..."
+                placeholderTextColor={ink.inkSecondary}
+                multiline
+                value={supportDetail}
+                onChangeText={setSupportDetail}
+              />
+              <View style={[styles.modalActions, { marginTop: 12 }]}>
+                <Pressable style={styles.cancelBtn} onPress={() => setHelpModalOpen(false)}>
+                  <Text style={styles.cancelBtnText}>ปิด</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.primaryModalBtn, { backgroundColor: theme.accent }, busyAction === "feedback" && { opacity: 0.7 }]}
+                  disabled={busyAction === "feedback"}
+                  onPress={() => void handleSubmitFeedback()}
+                >
+                  <Text style={styles.primaryModalBtnText}>
+                    {busyAction === "feedback" ? "กำลังส่ง..." : "ส่งรายงาน"}
+                  </Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Filtered CSV Export Sheet (128:465) */}
+      <Modal
+        visible={exportModalOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setExportModalOpen(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetCard, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
+            <View style={styles.sheetDragBar} />
+            <View style={styles.sheetHead}>
+              <Text style={styles.modalTitle}>ส่งออกข้อมูลที่บันทึกไว้</Text>
+              <Pressable hitSlop={8} onPress={() => setExportModalOpen(false)}>
+                <Ionicons name="close" size={20} color={ink.inkSecondary} />
+              </Pressable>
+            </View>
+            <Text style={styles.subLabel}>เลือกโฟลเดอร์</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View style={styles.exportChipRow}>
+                <Pressable
+                  style={[
+                    styles.exportChip,
+                    exportFolderId === "all" && { backgroundColor: theme.soft, borderColor: theme.accent },
+                  ]}
+                  onPress={() => setExportFolderId("all")}
+                >
+                  <Text
+                    style={[
+                      styles.exportChipText,
+                      exportFolderId === "all" && { color: theme.accentText, fontWeight: "700" },
+                    ]}
+                  >
+                    ทุกโฟลเดอร์
+                  </Text>
+                </Pressable>
+                {cachedFolders.map((f) => {
+                  const active = exportFolderId === f.id;
+                  return (
+                    <Pressable
+                      key={f.id}
+                      style={[
+                        styles.exportChip,
+                        active && { backgroundColor: theme.soft, borderColor: theme.accent },
+                      ]}
+                      onPress={() => setExportFolderId(f.id)}
+                    >
+                      <Text
+                        style={[
+                          styles.exportChipText,
+                          active && { color: theme.accentText, fontWeight: "700" },
+                        ]}
+                      >
+                        {f.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+
+            <View style={styles.exportToggleRow}>
+              <Text style={styles.rowTitle}>เฉพาะรายการที่ยังไม่ได้ดู</Text>
+              <Switch
+                value={exportUnreadOnly}
+                onValueChange={setExportUnreadOnly}
+                trackColor={{ false: ink.borderInput, true: theme.accent }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+
+            <Text style={styles.modalBody}>
+              จำนวนที่จะส่งออก ({exportFilteredItems.length} รายการ) · ไฟล์ CSV รวมชื่อโพสต์ URL โฟลเดอร์ แท็ก โน้ต และสรุป
+            </Text>
+
+            <View style={styles.exportBtnRow}>
+              <Pressable style={[styles.cancelBtn, { flex: 1, alignItems: "center", paddingVertical: 13 }]} onPress={() => setExportModalOpen(false)}>
+                <Text style={styles.cancelBtnText}>ยกเลิก</Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.fullDoneBtn,
+                  { flex: 1.4, backgroundColor: theme.accent },
+                  exportFilteredItems.length === 0 && { opacity: 0.45 },
+                ]}
+                disabled={exportFilteredItems.length === 0}
+                onPress={handleExportCsv}
+              >
+                <Text style={styles.primaryModalBtnText}>ส่งออก CSV</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Logout Confirm Dialog (124:433) */}
+      <Modal
+        visible={logoutConfirmOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setLogoutConfirmOpen(false)}
+      >
         <View style={styles.backdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>ออกจากระบบใช่ไหม?</Text>
+            <Text style={styles.modalBody}>
+              คุณสามารถเข้าสู่ระบบใหม่ด้วย {email || "บัญชีของคุณ"} ได้ทุกเมื่อ
+            </Text>
+            <View style={styles.modalActions}>
+              <Pressable style={styles.cancelBtn} onPress={() => setLogoutConfirmOpen(false)}>
+                <Text style={styles.cancelBtnText}>ยกเลิก</Text>
+              </Pressable>
+              <Pressable
+                style={styles.deleteConfirmBtn}
+                onPress={() => {
+                  setLogoutConfirmOpen(false);
+                  void handleLogout();
+                }}
+              >
+                <Text style={styles.primaryModalBtnText}>ออกจากระบบ</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Permanent Delete Confirm Modal */}
+      <Modal
+        visible={deleteOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setDeleteOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>ยืนยันการลบบัญชีถาวร</Text>
             <Text style={styles.modalBody}>
@@ -430,7 +993,7 @@ export default function ProfileScreen() {
             <TextInput
               style={styles.deleteInput}
               placeholder="พิมพ์ DELETE"
-              placeholderTextColor="#A8A29E"
+              placeholderTextColor={ink.inkSecondary}
               autoCapitalize="characters"
               value={deletePhrase}
               onChangeText={setDeletePhrase}
@@ -444,149 +1007,341 @@ export default function ProfileScreen() {
                 disabled={busyAction === "delete"}
                 onPress={() => void handleDeleteAccount()}
               >
-                <Text style={styles.confirmBtnText}>
+                <Text style={styles.primaryModalBtnText}>
                   {busyAction === "delete" ? "กำลังลบ..." : "ลบบัญชีถาวร"}
                 </Text>
               </Pressable>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
-    </ScrollView>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1 },
-  content: { padding: 16, gap: 14, paddingBottom: 36 },
-  profileCard: {
-    borderRadius: 20,
-    padding: 20,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#EAE4DB",
-  },
-  avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: "#9B2C2C",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 10,
-  },
-  avatarText: { color: "#FDFBF7", fontSize: 26, fontWeight: "800" },
-  nameText: { fontSize: 18, fontWeight: "800" },
-  emailText: { fontSize: 13, color: "#78716C", marginTop: 2 },
-  statsRow: { flexDirection: "row", gap: 24, marginTop: 16 },
-  statBox: { alignItems: "center" },
-  statValue: { fontSize: 18, fontWeight: "800", color: "#9B2C2C" },
-  statLabel: { fontSize: 12, color: "#78716C" },
-  sectionCard: {
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#EAE4DB",
-    gap: 10,
-  },
-  sectionTitle: { fontSize: 15, fontWeight: "800" },
-  helperText: { fontSize: 12, color: "#78716C" },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { backgroundColor: "#F3EFE6", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
-  chipActive: { backgroundColor: "#9B2C2C" },
-  chipText: { fontSize: 13, fontWeight: "600", color: "#44403C" },
-  chipTextActive: { color: "#FDFBF7" },
-  rowBtn: {
-    backgroundColor: "#F3EFE6",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  rowBtnText: { fontSize: 14, fontWeight: "600", color: "#1C1917" },
-  dangerRowBtn: { backgroundColor: "#FEF2F2" },
-  dangerRowText: { fontSize: 14, fontWeight: "700", color: "#B91C1C" },
-  tokenInputRow: { flexDirection: "row", gap: 8 },
-  tokenInput: {
-    flex: 1,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E7E0D5",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    color: "#1C1917",
-  },
-  smallPrimaryBtn: {
-    backgroundColor: "#9B2C2C",
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    justifyContent: "center",
-  },
-  smallPrimaryBtnText: { color: "#FDFBF7", fontWeight: "700" },
-  tokenSecretBox: {
-    backgroundColor: "#FEF2F2",
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: "#FECACA",
-  },
-  tokenSecretLabel: { fontSize: 12, fontWeight: "700", color: "#9B2C2C", marginBottom: 4 },
-  tokenSecretValue: { fontSize: 12, color: "#1C1917", fontFamily: "monospace" },
-  tokenRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 6,
-    borderTopWidth: 1,
-    borderTopColor: "#EAE4DB",
-  },
-  tokenName: { fontSize: 13, fontWeight: "700" },
-  tokenMeta: { fontSize: 11, color: "#78716C" },
-  revokeBtn: {
-    backgroundColor: "#FEF2F2",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  revokeBtnText: { color: "#9B2C2C", fontSize: 12, fontWeight: "700" },
-  logoutBtn: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#D6CFC4",
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: "center",
-  },
-  logoutBtnText: { color: "#9B2C2C", fontWeight: "800", fontSize: 15 },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 20 },
-  modalCard: { backgroundColor: "#FDFBF7", borderRadius: 20, padding: 20, gap: 12 },
-  modalTitle: { fontSize: 17, fontWeight: "800", color: "#1C1917" },
-  modalBody: { fontSize: 14, color: "#44403C", lineHeight: 20 },
-  deleteInput: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#FCA5A5",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: "#1C1917",
-  },
-  modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 10 },
-  cancelBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, backgroundColor: "#F3EFE6" },
-  cancelBtnText: { color: "#44403C", fontWeight: "600" },
-  confirmBtn: {
-    backgroundColor: "#9B2C2C",
-    borderRadius: 12,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  deleteConfirmBtn: {
-    backgroundColor: "#B91C1C",
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  confirmBtnText: { color: "#FDFBF7", fontWeight: "700" },
-});
+const createStyles = (ink: AppInkPalette, theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    content: {
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      gap: 16,
+    },
+    pageHeading: {
+      fontSize: 26,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+      letterSpacing: -0.4,
+    },
+    settingsCard: {
+      backgroundColor: ink.bgCard,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      overflow: "hidden",
+    },
+    profileRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      padding: 16,
+      gap: 12,
+    },
+    profileLeft: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+    },
+    avatarLg: {
+      width: 54,
+      height: 54,
+      borderRadius: 27,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    avatarLgText: {
+      color: "#FFFFFF",
+      fontSize: 22,
+      fontWeight: "800",
+    },
+    profileName: {
+      fontSize: 19,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    profileEmail: {
+      fontSize: 13.5,
+      color: ink.inkSecondary,
+      marginTop: 2,
+    },
+    groupBlock: {
+      gap: 8,
+    },
+    groupTitle: {
+      fontSize: 15.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    settingsRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 14,
+      paddingVertical: 14,
+      gap: 10,
+    },
+    rowDivider: {
+      borderBottomWidth: 1,
+      borderBottomColor: ink.borderLight,
+    },
+    rowLeft: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+    },
+    rowTexts: {
+      flex: 1,
+      gap: 2,
+    },
+    rowTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    rowHint: {
+      fontSize: 12,
+      color: ink.inkSecondary,
+    },
+    logoutBtn: {
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: ink.dangerBg,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+    },
+    logoutBtnText: {
+      color: ink.dangerText,
+      fontWeight: "700",
+      fontSize: 15,
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.45)",
+      justifyContent: "center",
+      padding: 20,
+    },
+    modalCard: {
+      backgroundColor: ink.bgElevated,
+      borderRadius: 20,
+      borderWidth: isDark ? 1 : 0,
+      borderColor: ink.borderCard,
+      padding: 20,
+      gap: 12,
+    },
+    modalTitle: {
+      fontSize: 18,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    modalBody: {
+      fontSize: 13.5,
+      color: ink.inkSecondary,
+      lineHeight: 20,
+    },
+    input: {
+      height: 46,
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      fontSize: 15,
+      color: ink.inkStrong,
+    },
+    deleteInput: {
+      height: 46,
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      fontSize: 15,
+      color: ink.inkStrong,
+    },
+    modalActions: {
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      gap: 10,
+      marginTop: 4,
+    },
+    cancelBtn: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 999,
+      backgroundColor: ink.bgChip,
+    },
+    cancelBtnText: {
+      color: ink.inkPrimary,
+      fontWeight: "600",
+    },
+    primaryModalBtn: {
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 999,
+      alignItems: "center",
+    },
+    primaryModalBtnText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 14,
+    },
+    deleteConfirmBtn: {
+      backgroundColor: theme.accentStrong,
+      borderRadius: 999,
+      paddingHorizontal: 18,
+      paddingVertical: 10,
+      alignItems: "center",
+    },
+    sheetBackdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.43)",
+      justifyContent: "flex-end",
+    },
+    sheetCard: {
+      backgroundColor: ink.bgElevated,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+      gap: 12,
+    },
+    sheetDragBar: {
+      alignSelf: "center",
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: ink.borderInput,
+    },
+    sheetHead: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+    },
+    subLabel: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    themeOptionCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      padding: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+    },
+    themeSwatchBadge: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    themeSwatchDot: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+    },
+    themeOptionName: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    themePreviewBox: {
+      borderRadius: 14,
+      padding: 14,
+      gap: 3,
+    },
+    themePreviewHeading: {
+      fontSize: 14.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    themePreviewSample: {
+      fontSize: 14,
+      fontWeight: "700",
+      marginTop: 4,
+    },
+    fullDoneBtn: {
+      height: 48,
+      borderRadius: 24,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    actionTile: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      backgroundColor: ink.bgMuted,
+      padding: 13,
+      borderRadius: 12,
+    },
+    dangerTile: {
+      backgroundColor: ink.dangerBg,
+    },
+    actionTileText: {
+      fontSize: 14,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    monoMeta: {
+      fontSize: 11.5,
+      color: ink.inkSecondary,
+      fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }),
+    },
+    feedbackArea: {
+      height: 88,
+      paddingTop: 10,
+      textAlignVertical: "top",
+    },
+    exportChipRow: {
+      flexDirection: "row",
+      gap: 8,
+      paddingVertical: 2,
+    },
+    exportChip: {
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+      borderRadius: 999,
+    },
+    exportChipText: {
+      fontSize: 12.5,
+      fontWeight: "600",
+      color: ink.inkStrong,
+    },
+    exportToggleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingVertical: 4,
+    },
+    exportBtnRow: {
+      flexDirection: "row",
+      gap: 10,
+      marginTop: 4,
+    },
+  });

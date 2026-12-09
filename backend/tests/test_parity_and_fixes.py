@@ -1107,7 +1107,7 @@ async def test_cycle3_me_transient_503_cached_yt_upgrade_and_async_oauth_offload
             "platform": "youtube",
             "description": "Rich verified video breakdown from cached donor",
             "enrich_status": "unfurled",
-            "unfurled_at": "2026-11-15T10:00:00+00:00",
+            "unfurled_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
         }
     ).eq("id", donor["id"]).execute()
 
@@ -1194,7 +1194,7 @@ async def test_cycle4_yt_upgrade_when_initial_platform_web(isolated_db):
             "platform": "youtube",
             "description": "Rich cached full YT notes",
             "enrich_status": "unfurled",
-            "unfurled_at": "2026-11-16T01:00:00+00:00",
+            "unfurled_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
         }
     ).eq("id", donor["id"]).execute()
 
@@ -1540,3 +1540,312 @@ def test_cycle18_tag_rename_409_and_delete_local_user_purge(isolated_db, monkeyp
     finally:
         auth_dep._DELETED_USER_IDS.discard(uid)
         auth_service.purge_local_user(uid)
+
+
+@pytest.mark.asyncio
+async def test_sherlink_discord_invites_folder_cover_upload_and_ai_preserves_description(isolated_db, monkeypatch):
+    """Sherlink Batch 1: Discord-style invites, custom WebP folder cover upload, and AI summary leaving description intact."""
+    import base64
+    from io import BytesIO
+    from PIL import Image
+    from Ai.schemas import AISummaryOutput, SummarizeRequest
+    from Ai.summarizer_service import summarize_item_once
+
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("ALLOW_DEV_AUTH_BYPASS", "true")
+
+    owner_id = "11111111-1111-4111-8111-111111111111"
+    member_id = "22222222-2222-4222-8222-222222222222"
+    isolated_db.tables["profiles"].append(
+        {"id": member_id, "email": "friend@example.com", "display_name": "เฟิร์น", "tier": "free"}
+    )
+
+    client = TestClient(app)
+    owner_hdr = {"X-User-Id": owner_id}
+    member_hdr = {"X-User-Id": member_id}
+
+    folder = create_folder_for_user(isolated_db, owner_id, FolderCreateRequest(name="รวมร้านเด็ด", emoji="☕"))
+    fid = folder["id"]
+
+    # 1. Discord-style invites: 30 min viewer + never-expires editor with max_uses=5
+    res_30m = client.post(
+        f"/api/folders/{fid}/invites",
+        json={"role": "viewer", "expires_in_minutes": 30, "max_uses": 5},
+        headers=owner_hdr,
+    )
+    assert res_30m.status_code == 201
+    b_30m = res_30m.json()
+    assert b_30m["role"] == "viewer"
+    assert b_30m["never_expires"] is False
+    assert b_30m["max_uses"] == 5
+    assert b_30m["expires_at"] is not None
+
+    res_never = client.post(
+        f"/api/folders/{fid}/invites",
+        json={"role": "editor", "expires_in_minutes": 0, "never_expires": True},
+        headers=owner_hdr,
+    )
+    assert res_never.status_code == 201
+    b_never = res_never.json()
+    assert b_never["role"] == "editor"
+    assert b_never["never_expires"] is True
+    assert b_never["expires_at"] is None
+
+    prev_never = client.get(f"/api/invites/{b_never['token']}").json()
+    assert prev_never["valid"] is True
+    assert prev_never["never_expires"] is True
+    assert prev_never["role"] == "editor"
+
+    # Member accepts never-expiring editor invite and shows display_name in members list
+    acc_res = client.post(f"/api/invites/{b_never['token']}/accept", headers=member_hdr)
+    assert acc_res.status_code == 200
+    assert acc_res.json()["role"] == "editor"
+
+    mem_res = client.get(f"/api/folders/{fid}/members", headers=owner_hdr)
+    assert mem_res.status_code == 200
+    mem_body = mem_res.json()
+    assert any(m.get("display_name") == "เฟิร์น" for m in mem_body["members"])
+    assert len(mem_body["active_invites"]) == 2
+    assert any(inv["token"] == b_never["token"] and inv["never_expires"] is True for inv in mem_body["active_invites"])
+
+    # Revoke 30m invite
+    rev_res = client.delete(f"/api/folders/{fid}/invites/{b_30m['token']}", headers=owner_hdr)
+    assert rev_res.status_code == 200
+    assert client.get(f"/api/invites/{b_30m['token']}").json()["valid"] is False
+
+    # 2. Custom folder cover upload (valid PNG -> WebP; SVG rejected 400; reset to None)
+    buf = BytesIO()
+    Image.new("RGB", (64, 64), color=(199, 45, 45)).save(buf, format="PNG")
+    png_data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    up_res = client.post(
+        "/api/folders/cover-upload",
+        json={"image_base64": png_data_uri, "folder_id": fid},
+        headers=owner_hdr,
+    )
+    assert up_res.status_code == 201
+    up_body = up_res.json()
+    assert up_body["content_type"] == "image/webp"
+    assert ".webp" in up_body["cover_url"]
+
+    listed_folders = list_folders_for_user(isolated_db, owner_id)
+    assert next(f for f in listed_folders if f["id"] == fid)["cover_url"] == up_body["cover_url"]
+
+    svg_data_uri = "data:image/svg+xml;base64," + base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>").decode("ascii")
+    bad_svg = client.post("/api/folders/cover-upload", json={"image_base64": svg_data_uri}, headers=owner_hdr)
+    assert bad_svg.status_code == 400
+
+    cleared = update_folder_for_user(isolated_db, owner_id, fid, FolderUpdateRequest(cover_url=None))
+    assert cleared["cover_url"] is None
+
+    # 3. AI Summarization leaves original description intact
+    orig_desc = "Full YouTube description with chapters 00:00 Intro\nhttps://example.com"
+    item = create_or_bump_item(
+        isolated_db,
+        owner_id,
+        ItemCreateRequest(url="https://www.youtube.com/watch?v=KeepDesc1234", title="Test Video", description=orig_desc),
+    )
+    with patch("Ai.summarizer_service.extract_text_for_ai", new=AsyncMock(return_value="Video transcript text")), patch(
+        "Ai.summarizer_service.generate_structured_summary",
+        new=AsyncMock(
+            return_value=(
+                AISummaryOutput(
+                    summary_th="• สรุปสั้นๆ จาก AI",
+                    suggested_tags=["#วิดีโอ"],
+                    content_type="video",
+                ),
+                "built-in:gemini-flash",
+            )
+        ),
+    ):
+        ai_res = await summarize_item_once(isolated_db, owner_id, SummarizeRequest(item_id=item["id"]))
+    assert ai_res.summary_th == "• สรุปสั้นๆ จาก AI"
+    row_after = isolated_db.table("items").select("*").eq("id", item["id"]).execute().data[0]
+    assert row_after["ai_summary"] == "• สรุปสั้นๆ จาก AI"
+    assert row_after["description"] == orig_desc
+
+
+def test_wave3_feat01_edit_title_and_feat03_folder_pinning(isolated_db):
+    """FEAT-01 updates title cleanly; FEAT-03 pins/unpins items, sorts pinned first in folder, and enforces editor role."""
+    from Database.repository import create_folder_for_user, create_or_bump_item
+    from Database.schemas import FolderCreateRequest, ItemCreateRequest
+    from main import app
+
+    owner_id = "usr-pin-owner"
+    editor_id = "usr-pin-editor"
+    viewer_id = "usr-pin-viewer"
+    for uid, name in (
+        (owner_id, "Owner"),
+        (editor_id, "Editor"),
+        (viewer_id, "Viewer"),
+    ):
+        isolated_db.tables["profiles"].append(
+            {"id": uid, "email": f"{uid}@example.com", "display_name": name, "tier": "free"}
+        )
+
+    folder = create_folder_for_user(isolated_db, owner_id, FolderCreateRequest(name="ปักหมุดคาเฟ่"))
+    fid = folder["id"]
+    isolated_db.tables["folder_members"].extend(
+        [
+            {"folder_id": fid, "user_id": editor_id, "role": "editor"},
+            {"folder_id": fid, "user_id": viewer_id, "role": "viewer"},
+        ]
+    )
+
+    first = create_or_bump_item(
+        isolated_db,
+        owner_id,
+        ItemCreateRequest(url="https://example.com/cafe-1", title="Cafe 1", folder_id=fid),
+    )
+    second = create_or_bump_item(
+        isolated_db,
+        owner_id,
+        ItemCreateRequest(url="https://example.com/cafe-2", title="Cafe 2", folder_id=fid),
+    )
+    isolated_db.table("items").update({"saved_at": "2026-12-09T10:00:00+00:00"}).eq("id", first["id"]).execute()
+    isolated_db.table("items").update({"saved_at": "2026-12-09T11:00:00+00:00"}).eq("id", second["id"]).execute()
+
+    client = TestClient(app)
+    owner_hdr = {"X-User-Id": owner_id}
+    editor_hdr = {"X-User-Id": editor_id}
+    viewer_hdr = {"X-User-Id": viewer_id}
+
+    # FEAT-01: Edit title via PATCH /api/items/{id} + reject blank/null title (422)
+    title_res = client.patch(f"/api/items/{first['id']}", json={"title": "ร้านกาแฟลับอารีย์"}, headers=owner_hdr)
+    assert title_res.status_code == 200
+    assert title_res.json()["title"] == "ร้านกาแฟลับอารีย์"
+    blank_title = client.patch(f"/api/items/{first['id']}", json={"title": "   "}, headers=owner_hdr)
+    assert blank_title.status_code == 422
+    null_title = client.patch(f"/api/items/{first['id']}", json={"title": None}, headers=owner_hdr)
+    assert null_title.status_code == 422
+
+    # FEAT-03: Viewer cannot pin item in shared folder
+    viewer_pin = client.patch(f"/api/items/{first['id']}", json={"is_pinned": True}, headers=viewer_hdr)
+    assert viewer_pin.status_code == 403
+
+    # FEAT-03: Editor can pin older item so it moves to the top of folder listing
+    pin_res = client.patch(f"/api/items/{first['id']}", json={"is_pinned": True}, headers=editor_hdr)
+    assert pin_res.status_code == 200
+    pin_body = pin_res.json()
+    assert pin_body["is_pinned"] is True
+    assert pin_body["pinned_at"] is not None
+
+    # Keyset cursor pagination across page 1 & page 2 with mixed pinned/unpinned items (HIGH #2)
+    third = create_or_bump_item(
+        isolated_db,
+        owner_id,
+        ItemCreateRequest(url="https://example.com/cafe-3", title="Cafe 3", folder_id=fid),
+    )
+    isolated_db.table("items").update({"saved_at": "2026-12-09T12:00:00+00:00"}).eq("id", third["id"]).execute()
+
+    page1 = client.get(f"/api/items?folder_id={fid}&limit=1", headers=owner_hdr).json()
+    assert [it["id"] for it in page1["items"]] == [first["id"]]
+    assert page1["next_cursor"]
+    page2 = client.get(
+        f"/api/items?folder_id={fid}&limit=2&cursor={page1['next_cursor']}",
+        headers=owner_hdr,
+    ).json()
+    assert [it["id"] for it in page2["items"]] == [third["id"], second["id"]]
+
+    listed = client.get(f"/api/items?folder_id={fid}", headers=owner_hdr)
+    assert listed.status_code == 200
+    items_out = listed.json()["items"]
+    assert [it["id"] for it in items_out] == [first["id"], third["id"], second["id"]]
+
+    # Moving out of folder clears stale is_pinned (even if explicit is_pinned: null), and pinning uncategorized item is rejected (422)
+    moved_out = client.patch(f"/api/items/{first['id']}", json={"folder_id": None, "is_pinned": None}, headers=owner_hdr)
+    assert moved_out.status_code == 200
+    assert moved_out.json()["is_pinned"] is False
+    assert moved_out.json()["pinned_at"] is None
+    uncat_pin = client.patch(f"/api/items/{first['id']}", json={"is_pinned": True}, headers=owner_hdr)
+    assert uncat_pin.status_code == 422
+    combo_pin = client.patch(
+        f"/api/items/{first['id']}",
+        json={"folder_id": None, "is_pinned": True},
+        headers=owner_hdr,
+    )
+    assert combo_pin.status_code == 422
+    client.patch(f"/api/items/{first['id']}", json={"folder_id": fid, "is_pinned": True}, headers=owner_hdr)
+
+    # Unpinning clears pinned_at and restores saved_at order
+    unpin_res = client.patch(f"/api/items/{first['id']}", json={"is_pinned": False}, headers=owner_hdr)
+    assert unpin_res.status_code == 200
+    assert unpin_res.json()["is_pinned"] is False
+    assert unpin_res.json()["pinned_at"] is None
+
+    listed_after = client.get(f"/api/items?folder_id={fid}", headers=owner_hdr)
+    assert [it["id"] for it in listed_after.json()["items"]] == [third["id"], second["id"], first["id"]]
+
+
+def test_folder_cursor_lookup_isolated_from_foreign_pinned_items(isolated_db):
+    """Passing another tenant's pinned item ID as cursor must not skip pinned items in target folder."""
+    from Database.repository import create_folder_for_user, create_or_bump_item
+    from Database.schemas import FolderCreateRequest, ItemCreateRequest
+    from main import app
+
+    owner_a = "usr-cursor-owner-a"
+    owner_b = "usr-cursor-owner-b"
+    for uid in (owner_a, owner_b):
+        isolated_db.tables["profiles"].append(
+            {"id": uid, "email": f"{uid}@example.com", "display_name": uid, "tier": "free"}
+        )
+
+    folder_a = create_folder_for_user(isolated_db, owner_a, FolderCreateRequest(name="Folder A"))
+    folder_b = create_folder_for_user(isolated_db, owner_b, FolderCreateRequest(name="Folder B"))
+
+    item_a = create_or_bump_item(
+        isolated_db,
+        owner_a,
+        ItemCreateRequest(url="https://example.com/a-pinned", title="A Pinned", folder_id=folder_a["id"], is_pinned=True),
+    )
+    item_a_unpinned = create_or_bump_item(
+        isolated_db,
+        owner_a,
+        ItemCreateRequest(url="https://example.com/a-unpinned", title="A Unpinned", folder_id=folder_a["id"]),
+    )
+    victim_b = create_or_bump_item(
+        isolated_db,
+        owner_b,
+        ItemCreateRequest(url="https://example.com/b-pinned", title="B Pinned", folder_id=folder_b["id"], is_pinned=True),
+    )
+    isolated_db.table("items").update(
+        {"saved_at": "2026-12-09T10:00:00+00:00", "pinned_at": "2026-12-09T10:00:00+00:00"}
+    ).eq("id", item_a["id"]).execute()
+    isolated_db.table("items").update(
+        {"saved_at": "2026-12-09T09:00:00+00:00"}
+    ).eq("id", item_a_unpinned["id"]).execute()
+    isolated_db.table("items").update(
+        {"saved_at": "2026-12-09T12:00:00+00:00", "pinned_at": "2026-12-09T12:00:00+00:00"}
+    ).eq("id", victim_b["id"]).execute()
+
+    client = TestClient(app)
+    res_foreign = client.get(
+        f"/api/items?folder_id={folder_a['id']}&cursor=2026-12-09T11:30:00+00:00|{victim_b['id']}",
+        headers={"X-User-Id": owner_a},
+    )
+    res_unknown = client.get(
+        f"/api/items?folder_id={folder_a['id']}&cursor=2026-12-09T11:30:00+00:00|nonexistent-id",
+        headers={"X-User-Id": owner_a},
+    )
+    assert res_foreign.status_code == 200
+    assert res_unknown.status_code == 200
+    # Foreign pinned item must behave identically to an unknown cursor ID (never expose victim_b.is_pinned/pinned_at)
+    assert [it["id"] for it in res_foreign.json()["items"]] == [item_a_unpinned["id"]]
+    assert [it["id"] for it in res_unknown.json()["items"]] == [item_a_unpinned["id"]]
+
+
+def test_schema_sql_parity_with_migrations_0010_and_0011():
+    """Verify backend/Database/schema.sql stays synced with migrations 0010 and 0011."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    schema_sql = (root / "backend" / "Database" / "schema.sql").read_text(encoding="utf-8")
+    mig_0011 = (root / "supabase" / "migrations" / "0011_item_pinning.sql").read_text(encoding="utf-8")
+
+    for token in ("is_pinned", "pinned_at", "idx_items_folder_pinned", "c.folder_id = p_folder_id"):
+        assert token in schema_sql
+        assert token in mig_0011
+
+    assert "alter column expires_at drop not null" in schema_sql
+    assert "v_invite.expires_at is not null and v_invite.expires_at <= now()" in schema_sql
+
+

@@ -6,11 +6,33 @@
  * - Spec 2B Reminder Bottom Sheet: 319:5142 + compact recurrence row (once / every_n_days)
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { getFolderById, getLinkById, buildMonthCalendarDays } from "../state/store.js";
+import {
+  getFolderById,
+  getLinkById,
+  buildMonthCalendarDays,
+  formatPlatformDisplayName,
+  findDuplicateLinkInCollection,
+} from "../state/store.js";
+
+export function renderDuplicateUrlWarningBanner(rawUrl, links = [], folders = []) {
+  const dup = findDuplicateLinkInCollection(rawUrl, links);
+  if (!dup) return "";
+  const folderName = (folders || []).find((f) => f.id === dup.folderId)?.name || "รวมไว้ดูทีหลัง";
+  const dupTitle = formatCardDisplayTitle(dup);
+  return `
+    <div class="dup-warning-box" role="status">
+      <div class="dup-warning-head">
+        ${icons.alertTriangle(15)}
+        <span>ลิงก์นี้เคยบันทึกไว้แล้ว</span>
+      </div>
+      <p class="dup-warning-body">พบในคลัง: ${escHtml(dupTitle)} · ${escHtml(folderName)} (หากกดบันทึกจะอัปเดตขึ้นมาอยู่ด้านบน)</p>
+    </div>
+  `;
+}
 
 const EMBED_ALLOWLIST_RULES = [
   { hosts: ["youtube.com", "www.youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"], exact: false, check: (p) => p.startsWith("/embed/") },
-  { hosts: ["tiktok.com", "www.tiktok.com"], exact: false, check: (p) => p.startsWith("/embed/") },
+  { hosts: ["tiktok.com", "www.tiktok.com"], exact: false, check: (p) => p.startsWith("/embed/") || p.startsWith("/player/v1/") },
   { hosts: ["player.vimeo.com"], exact: true, check: (p) => p.startsWith("/video/") },
   { hosts: ["open.spotify.com"], exact: true, check: (p) => p.startsWith("/embed/") },
   { hosts: ["platform.twitter.com"], exact: true, check: (p) => p.startsWith("/embed/") },
@@ -44,16 +66,698 @@ export function resolveAllowlistedEmbedUrl(rawUrl) {
   }
 }
 
-function getPreviewMediaImages(item) {
+/**
+ * Validate a direct HTTPS video stream URL strictly against Meta CDN media hosts.
+ */
+export function resolveAllowlistedDirectVideoUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    const allowed =
+      host === "cdninstagram.com" ||
+      host.endsWith(".cdninstagram.com") ||
+      host === "fbcdn.net" ||
+      host.endsWith(".fbcdn.net");
+    return allowed ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+const META_CROPPED_STP_RE = /[?&]stp=c\d+\.\d+\.\d+\.\d+/i;
+const META_DOWNSCALED_RE = /(?:[?&]stp=[^&]*cmp\d+|_s(?:640|480|320|240|150)x(?:640|480|320|240|150))/i;
+const META_ASSET_FILENAME_RE = /^\d+_\d+_\d+_[a-z]\.(?:jpg|jpeg|png|webp)$/i;
+const TIKTOK_ASSET_ID_RE = /\/tos-[^/]+\/([A-Za-z0-9_-]{12,})(?:~|$)/;
+
+function getPreviewAssetKey(url) {
+  const exact = url.split("#")[0];
+  try {
+    const parsed = new URL(exact);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname || "";
+    const base = (path.split("/").pop() || "").toLowerCase();
+    if (
+      host.includes("fbcdn.net") ||
+      host.includes("cdninstagram.com") ||
+      path.includes("/v/t")
+    ) {
+      if (META_ASSET_FILENAME_RE.test(base) || base.length >= 28) {
+        return `meta:${base}`;
+      }
+    }
+    if (host.includes("tiktokcdn") || host.includes("muscdn")) {
+      const m = path.match(TIKTOK_ASSET_ID_RE);
+      if (m) return `tt:${m[1]}`;
+    }
+    if (host === "pbs.twimg.com" && path.startsWith("/media/")) {
+      const twId = base.split(".")[0];
+      if (twId) return `twimg:${twId}`;
+    }
+    if (host === "preview.redd.it" || host === "i.redd.it") {
+      return `reddit:${path.toLowerCase()}`;
+    }
+  } catch {}
+  return `exact:${exact}`;
+}
+
+export function getPreviewMediaImages(item) {
   const list = Array.isArray(item?.mediaItems)
     ? item.mediaItems
     : Array.isArray(item?.media_items)
       ? item.media_items
       : [];
-  return list
+  const rawUrls = list
     .map((m) => (typeof m === "string" ? m : m?.media_url || m?.url || m?.thumbnail_url || ""))
     .map((u) => safeImgUrl(u))
     .filter(Boolean);
+
+  const deduped = [];
+  const posByAssetKey = new Map();
+  for (const url of rawUrls) {
+    const key = getPreviewAssetKey(url);
+    const isExact = key.startsWith("exact:");
+    const isCropped = META_CROPPED_STP_RE.test(url) || META_DOWNSCALED_RE.test(url);
+    if (posByAssetKey.has(key)) {
+      if (!isExact && !isCropped) {
+        const prevIdx = posByAssetKey.get(key);
+        const prevUrl = deduped[prevIdx];
+        if (META_CROPPED_STP_RE.test(prevUrl) || META_DOWNSCALED_RE.test(prevUrl)) {
+          deduped[prevIdx] = url;
+        }
+      }
+      continue;
+    }
+    posByAssetKey.set(key, deduped.length);
+    deduped.push(url);
+  }
+
+  // Legacy already-saved items may hold [uploaded_cover.webp, og_cropped_s640x640 / lookaside.fbsbx]
+  if (deduped.length >= 2 && /\/thumbnails\/[a-f0-9]{16,64}\.webp/i.test(deduped[0])) {
+    const filtered = [
+      deduped[0],
+      ...deduped
+        .slice(1)
+        .filter(
+          (u) =>
+            !(
+              (META_CROPPED_STP_RE.test(u) && /_s(?:640|480|320)x(?:640|480|320)/i.test(u)) ||
+              u.toLowerCase().includes("lookaside.fbsbx.com")
+            )
+        ),
+    ];
+    return filtered;
+  }
+  return deduped;
+}
+
+const FB_STATS_SEG_RE =
+  /(?:\d|แสน|ล้าน|พัน|หมื่น).*(?:ยอดดู|รับชม|ความรู้สึก|ถูกใจ|ความคิดเห็น|คอมเมนต์|แชร์|ผู้ติดตาม|คนกำลังพูดถึง|views?|reactions?|likes?|comments?|shares?|followers?)|(?:ยอดดู|รับชม|ความรู้สึก|ถูกใจ|ความคิดเห็น|คอมเมนต์|แชร์|ผู้ติดตาม|views?|reactions?|likes?|comments?|shares?).*(?:\d|แสน|ล้าน|พัน|หมื่น)/i;
+const FB_INLINE_STATS_TH_RE =
+  /(?:(?<=\.\s)|^)(?:ผู้ติดตาม|ถูกใจ)\s*[\d,.]+\s*(?:แสน|ล้าน|พัน|หมื่น)?\s*คน(?:\s*·\s*[\d,.]+\s*(?:แสน|ล้าน|พัน|หมื่น)?\s*คน[^\s.]*)*\.?\s*/gi;
+const FB_INLINE_STATS_EN_RE =
+  /(?:(?<=\.\s)|^)[\d,.]+[KMBkmb]?\s+(?:likes?|followers?)(?:\s*·\s*[\d,.]+[KMBkmb]?\s+(?:talking about this|were here|followers?))*\.?\s*/gi;
+const IG_OG_TITLE_RE = /^(.+?)\s+(?:on|บน)\s+Instagram:\s*["“”]?([\s\S]+?)["“”]?\s*$/i;
+const IG_OG_DESC_RE =
+  /^(?:[\d,.]+[KMBkmb]?\s*(?:likes?|comments?)|(?:ถูกใจ|ความคิดเห็น)\s*[^,-]+)(?:[\s,·•]+(?:[\d,.]+[KMBkmb]?\s*(?:likes?|comments?)|(?:ถูกใจ|ความคิดเห็น)\s*[^,-]+))*\s*-\s*([A-Za-z0-9._]+)(?:\s+(?:on|บน|เมื่อ)\s+[^:]+)?:\s*([\s\S]*?)\s*$/i;
+const IG_PROFILE_STATS_RE =
+  /^(?:ผู้ติดตาม\s*[^-]+|[\d,.]+[KMBkmb]?\s*Followers,\s*[\d,.]+[KMBkmb]?\s*Following,\s*[\d,.]+[KMBkmb]?\s*Posts)\s*-\s*/i;
+const IG_PROFILE_TITLE_RE =
+  /^(.+?)\s*\((@?[A-Za-z0-9._]+)\)\s*[•·]\s*(?:Instagram|รูปภาพและวิดีโอบน\s*Instagram|รูปและวิดีโอ\s*Instagram).*$/i;
+const IG_PROFILE_SEE_RE =
+  /^(?:ดูรูปภาพและวิดีโอบน\s*Instagram\s*จาก|See Instagram photos and videos from)\s+(.+?)(?:\s*\((@?[A-Za-z0-9._]+)\))?\s*(?::\s*([\s\S]*))?$/i;
+const TT_META_DESC_RE =
+  /^(?:[\d,.]+[KMBkmb]?\s*Likes?(?:,\s*[\d,.]+[KMBkmb]?\s*Comments?)?\.?\s*|ถูกใจ\s*[\d,.]+[KMBkmb]?\s*(?:แสน|ล้าน|พัน|หมื่น)?\s*ครั้ง(?:,\s*ความคิดเห็น\s*[\d,.]+[KMBkmb]?\s*(?:แสน|ล้าน|พัน|หมื่น)?\s*รายการ)?\.?\s*)(?:TikTok (?:video|photo) from\s+([^:]+):\s*["“”]?([\s\S]+?)["“”]?\s*$|(?:วิดีโอ|รูปภาพ|โพสต์)\s*TikTok\s*จาก\s+([^:]+):\s*["“”]?([\s\S]+?)["“”]?\s*$)?/i;
+const NOTIFICATION_PREFIX_RE = /^\(\d+\+?\)\s+/;
+const GENERIC_PLATFORM_TITLES = new Set([
+  "instagram",
+  "log in • instagram",
+  "login • instagram",
+  "เข้าสู่ระบบ • instagram",
+  "เข้าสู่ระบบ instagram",
+  "instagram photo",
+  "instagram video",
+  "instagram reel",
+  "instagram reels",
+  "facebook",
+  "facebook - log in or sign up",
+  "facebook - เข้าสู่ระบบหรือสมัครใช้งาน",
+  "log into facebook",
+  "log in to facebook",
+  "เข้าสู่ระบบ facebook",
+  "watch",
+  "facebook watch",
+  "reels",
+  "facebook reels",
+  "tiktok",
+  "tiktok - make your day",
+  "watch trending videos for you",
+  "watch trending videos for you | tiktok",
+  "explore - find your favourite videos on tiktok",
+  "discover | tiktok",
+  "เข้าสู่ระบบ | tiktok",
+  "youtube",
+  "- youtube",
+  "home - youtube",
+  "shorts - youtube",
+  "x",
+  "twitter",
+  "home / x",
+  "log in to x / x",
+  "explore / x",
+  "x (formerly twitter)",
+  "reddit",
+  "reddit - dive into anything",
+  "reddit - the heart of the internet",
+  "vimeo",
+  "spotify",
+  "spotify – web player",
+  "threads",
+  "pinterest",
+]);
+
+function stripBalancedCaptionQuotes(rawCap) {
+  const cap = String(rawCap || "").trim();
+  if ((cap.startsWith('"') && cap.endsWith('".')) || (cap.startsWith("“") && cap.endsWith("”."))) {
+    return cap.slice(1, -2).trim();
+  }
+  if ((cap.startsWith('"') && cap.endsWith('"')) || (cap.startsWith("“") && cap.endsWith("”"))) {
+    return cap.slice(1, -1).trim();
+  }
+  const dqCount = (cap.match(/"/g) || []).length;
+  const cdqCount = (cap.match(/”/g) || []).length;
+  if ((cap.endsWith('".') && dqCount % 2 === 1) || (cap.endsWith("”.") && cdqCount % 2 === 1)) {
+    return cap.slice(0, -2).trim();
+  }
+  return cap;
+}
+
+export function isGenericOrNoisyTitle(title, platformLower = "", rawUrl = "") {
+  const stripped = String(title || "").trim();
+  if (!stripped) return true;
+  const lowered = stripped.toLowerCase();
+  if (/^https?:\/\//i.test(stripped)) return true;
+  if (rawUrl) {
+    const rawTrim = String(rawUrl).trim().toLowerCase();
+    if (lowered === rawTrim) return true;
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      if (host && (lowered === host || lowered === host.replace(/^www\./, ""))) return true;
+    } catch {}
+  }
+  const noBadge = stripped.replace(NOTIFICATION_PREFIX_RE, "").trim();
+  const noBadgeLower = noBadge.toLowerCase();
+  if (GENERIC_PLATFORM_TITLES.has(lowered) || GENERIC_PLATFORM_TITLES.has(noBadgeLower)) return true;
+  if (NOTIFICATION_PREFIX_RE.test(stripped) && (/\s*[-–|]\s*YouTube$/i.test(stripped) || GENERIC_PLATFORM_TITLES.has(noBadgeLower))) {
+    return true;
+  }
+  if ((platformLower.includes("instagram") || /instagram\.com/i.test(rawUrl)) && /^@?[A-Za-z0-9._]+\s+(?:on|บน)\s+Instagram\s*$/i.test(noBadge)) {
+    return true;
+  }
+  if ((platformLower.includes("tiktok") || /tiktok\.com/i.test(rawUrl)) && (
+    /^(?:watch trending|discover|make your day|tiktok)\b.*\|\s*tiktok$/i.test(noBadgeLower) ||
+    /^(?:[^|\n]+\s+(?:on|บน)\s+tiktok|tiktok's creator profile|photo on tiktok)$/i.test(noBadgeLower)
+  )) {
+    return true;
+  }
+  return false;
+}
+
+function scrubGenericPlatformTitle(title, platformLower = "", rawUrl = "") {
+  const stripped = String(title || "").trim();
+  if (!stripped) return "";
+  if (!isGenericOrNoisyTitle(stripped, platformLower, rawUrl)) return stripped;
+  let cleaned = stripped.replace(NOTIFICATION_PREFIX_RE, "").trim();
+  if (platformLower.includes("youtube") || /youtube\.com|youtu\.be/i.test(rawUrl)) {
+    cleaned = cleaned.replace(/\s*[-–|]\s*YouTube\s*$/i, "").trim();
+  } else if (platformLower === "x" || /x\.com|twitter\.com/i.test(rawUrl)) {
+    cleaned = cleaned.replace(/\s*\/\s*(?:X|Twitter)\s*$/i, "").trim();
+  } else if (platformLower.includes("tiktok") || /tiktok\.com/i.test(rawUrl)) {
+    cleaned = cleaned.replace(/\s*\|\s*TikTok\s*$/i, "").trim();
+  } else if (platformLower.includes("facebook") || /facebook\.com|fb\.watch/i.test(rawUrl)) {
+    cleaned = cleaned.replace(/\s*\|\s*Facebook\s*$/i, "").trim();
+  }
+  if (!cleaned || isGenericOrNoisyTitle(cleaned, platformLower, rawUrl)) return "";
+  return cleaned;
+}
+
+function extractSocialUrlAuthor(rawUrl, platformLower) {
+  try {
+    const parsed = new URL(String(rawUrl || "").trim());
+    const segs = (parsed.pathname || "").split("/").filter(Boolean);
+    if (!segs.length) return "";
+    const first = segs[0];
+    if (platformLower.includes("tiktok") && first.startsWith("@")) return first;
+    if (
+      platformLower.includes("instagram") &&
+      !["p", "reel", "reels", "tv", "stories", "explore", "share", "accounts"].includes(first.toLowerCase())
+    ) {
+      return first.startsWith("@") ? first : `@${first}`;
+    }
+    if (
+      platformLower.includes("facebook") &&
+      ![
+        "watch",
+        "reel",
+        "reels",
+        "share",
+        "plugins",
+        "photo",
+        "photo.php",
+        "permalink.php",
+        "story.php",
+        "videos",
+        "groups",
+        "events",
+        "login",
+      ].includes(first.toLowerCase())
+    ) {
+      return first;
+    }
+  } catch {}
+  return "";
+}
+
+const IG_RESERVED_ROOT_PATHS = new Set([
+  "p",
+  "reel",
+  "reels",
+  "tv",
+  "share",
+  "stories",
+  "explore",
+  "direct",
+  "accounts",
+  "about",
+  "legal",
+  "developer",
+  "directory",
+]);
+const FB_FEED_PATHS = new Set([
+  "",
+  "/",
+  "/home.php",
+  "/watch",
+  "/reel",
+  "/reels",
+  "/marketplace",
+  "/gaming",
+  "/groups/feed",
+  "/bookmarks",
+  "/notifications",
+  "/messages",
+  "/friends",
+  "/saved",
+  "/memories",
+  "/settings",
+  "/login",
+  "/login.php",
+]);
+
+function isSocialProfileOrPageUrl(rawUrl, platformLower = "") {
+  try {
+    const parsed = new URL(String(rawUrl || "").trim());
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname || "/";
+    const normPath = path.replace(/\/+$/, "").toLowerCase() || "/";
+    const params = parsed.searchParams;
+    if (platformLower.includes("instagram") || host === "instagram.com" || host.endsWith(".instagram.com")) {
+      if (/^\/(?:[^/]+\/)?(?:p|reel|reels|tv|share)\/[A-Za-z0-9_-]+/i.test(path)) return false;
+      const m = path.match(/^\/([A-Za-z0-9._]+)\/?$/);
+      return Boolean(m && !IG_RESERVED_ROOT_PATHS.has(m[1].toLowerCase()));
+    }
+    if (platformLower.includes("tiktok") || host === "tiktok.com" || host.endsWith(".tiktok.com")) {
+      return /^\/@[A-Za-z0-9._-]+\/?$/i.test(path);
+    }
+    if (
+      (platformLower.includes("facebook") || host === "facebook.com" || host.endsWith(".facebook.com")) &&
+      host !== "fb.watch" &&
+      !host.endsWith(".fb.watch")
+    ) {
+      if (
+        /(?:^\/share\/(?:[pvr]\/)?[A-Za-z0-9_-]+|\/(?:posts|videos|photos|permalink)\/[^/]+|^\/(?:reel|reels)\/[^/]+|^\/(?:permalink|story|photo)\.php|^\/(?:watch|reel|reels|videos|video\.php)(?:\/|$)|pfbid[A-Za-z0-9]+)/i.test(
+          path
+        )
+      ) {
+        return false;
+      }
+      if (params.get("story_fbid") || params.get("fbid") || params.get("v") || params.get("multi_permalinks")) {
+        return false;
+      }
+      if (normPath === "/profile.php") return Boolean(params.get("id"));
+      if (FB_FEED_PATHS.has(normPath)) return false;
+      return normPath !== "/";
+    }
+  } catch {}
+  return false;
+}
+
+function normalizeCompareCaption(str, collapseSpaces = false) {
+  const cleaned = String(str || "")
+    .trim()
+    .replace(/^[\s"'“”‘’]+|[\s"'“”‘’….\-]+$/g, "");
+  return (collapseSpaces ? cleaned.replace(/\s+/g, "") : cleaned.replace(/\s+/g, " ")).toLowerCase();
+}
+
+function extractShortOpeningTitle(caption, maxChars = 58) {
+  const raw = String(caption || "");
+  if (!raw.trim()) return "";
+  let firstLine = "";
+  for (const ln of raw.split(/\r?\n/)) {
+    const cleaned = ln
+      .replace(/\*\*|__/g, "")
+      .trim()
+      .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "");
+    if (cleaned) {
+      firstLine = cleaned.replace(/\s+/g, " ");
+      break;
+    }
+  }
+  if (!firstLine) return "";
+
+  const sentMatch = firstLine.match(/^(.{8,}?[!?.])(?:\s+|$)/);
+  if (sentMatch && sentMatch[1].trim().length <= maxChars) {
+    return sentMatch[1].trim();
+  }
+  if (firstLine.length <= maxChars) {
+    return firstLine;
+  }
+  const windowStr = firstLine.slice(0, maxChars);
+  const spaceIdx = windowStr.lastIndexOf(" ");
+  if (spaceIdx >= 16) {
+    return `${windowStr.slice(0, spaceIdx).replace(/[\s,;:\-—–·•.]+$/, "")}…`;
+  }
+  return `${windowStr.replace(/[\s,;:\-—–·•.]+$/, "")}…`;
+}
+
+function combineAuthorDisplay(displayAuthor, handleAuthor) {
+  const disp = String(displayAuthor || "").trim();
+  const hnd = String(handleAuthor || "").trim();
+  if (disp && hnd) {
+    const normDisp = disp.replace(/^@/, "").toLowerCase();
+    const normHnd = hnd.replace(/^@/, "").toLowerCase();
+    if (normDisp === normHnd || normDisp.includes(normHnd)) return disp;
+    return `${disp} (${hnd.startsWith("@") ? hnd : `@${hnd}`})`;
+  }
+  return disp || hnd || "";
+}
+
+export function canPinItemInFolder(item, folders = []) {
+  const folderId = item?.folderId ?? item?.folder_id ?? null;
+  if (!folderId) return false;
+  const folder = (folders || []).find((f) => f && f.id === folderId);
+  if (folder?.role && String(folder.role).trim().toLowerCase() === "viewer") {
+    return false;
+  }
+  return true;
+}
+
+export function canEditItemTitle(item, folders = [], currentUserId = null) {
+  if (!item) return false;
+  const folderId = item?.folderId ?? item?.folder_id ?? null;
+  if (!folderId) return true;
+  const ownerId = item?.ownerId ?? item?.owner_id ?? null;
+  if (currentUserId && ownerId && String(ownerId) === String(currentUserId)) {
+    return true;
+  }
+  const folder = (folders || []).find((f) => f && f.id === folderId);
+  if (folder?.role && String(folder.role).trim().toLowerCase() === "viewer") {
+    return false;
+  }
+  return true;
+}
+
+export function formatCardDisplayTitle(item) {
+  return formatPostDetailTitleAndDesc(item).displayTitle || String(item?.title || item?.url || "").trim();
+}
+
+/**
+ * Strip view/reaction/comment counts from FB/IG/TikTok metadata and extract concise 1-line caption title across platforms.
+ */
+export function formatPostDetailTitleAndDesc(item) {
+  const rawTitle = String(item?.title || "").trim();
+  const rawDesc = String(item?.description || "").trim();
+  const rawUrl = String(item?.url || "").trim();
+  const effectiveUrl = String(item?.canonical_url || item?.canonicalUrl || rawUrl).trim();
+  const platLower = String(item?.platform || "").toLowerCase();
+  const isFb =
+    platLower.includes("facebook") || effectiveUrl.includes("facebook.com") || effectiveUrl.includes("fb.watch");
+  const isIg = platLower.includes("instagram") || effectiveUrl.includes("instagram.com");
+  const isTt = platLower.includes("tiktok") || effectiveUrl.includes("tiktok.com");
+  const isProfileOrPage = (isFb || isIg || isTt) && isSocialProfileOrPageUrl(effectiveUrl, platLower);
+
+  if (!isFb && !isIg && !isTt) {
+    const cleanedTitle = scrubGenericPlatformTitle(rawTitle, platLower, rawUrl);
+    const nonGenericTitle =
+      cleanedTitle ||
+      (rawDesc && !rawDesc.startsWith("By ") ? extractShortOpeningTitle(rawDesc) : "") ||
+      rawTitle ||
+      rawUrl;
+    const sameNonSocial =
+      rawDesc && normalizeCompareCaption(rawDesc) === normalizeCompareCaption(nonGenericTitle);
+    return {
+      displayTitle: nonGenericTitle,
+      displayDesc: sameNonSocial ? "" : rawDesc,
+    };
+  }
+
+  let t = rawTitle;
+  let d = rawDesc;
+  let displayAuthor = "";
+  let handleAuthor = "";
+
+  if (isFb) {
+    if (t.includes("|")) {
+      const parts = t
+        .split("|")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      while (parts.length > 1 && FB_STATS_SEG_RE.test(parts[0])) {
+        parts.shift();
+      }
+      if (parts.length > 1 && parts[parts.length - 1].toLowerCase() === "facebook") {
+        parts.pop();
+      }
+      if (parts.length >= 2) {
+        if (parts[0].length <= 45 && parts[1].length > parts[0].length) {
+          displayAuthor = parts[0];
+          t = parts.slice(1).join(" | ").trim() || displayAuthor;
+        } else {
+          displayAuthor = parts[parts.length - 1];
+          t = parts.slice(0, -1).join(" | ").trim() || displayAuthor;
+        }
+      } else if (parts.length === 1) {
+        t = parts[0];
+      }
+    } else if (FB_STATS_SEG_RE.test(t) && t.length < 80) {
+      t = "";
+    }
+    if (d) {
+      if (d.includes("|")) {
+        const dParts = d
+          .split("|")
+          .map((p) => p.trim())
+          .filter(Boolean);
+        while (dParts.length > 1 && FB_STATS_SEG_RE.test(dParts[0])) {
+          dParts.shift();
+        }
+        d = dParts.join(" | ").trim();
+      }
+      d = d.replace(FB_INLINE_STATS_TH_RE, "").replace(FB_INLINE_STATS_EN_RE, "").trim();
+      if (t && d.startsWith(`${t}. `)) {
+        d = d.slice(t.length + 2).trim();
+      } else if (t && d.startsWith(`${t} `) && t.length <= 45) {
+        d = d.slice(t.length).replace(/^[\s.\-·•]+/, "").trim();
+      }
+    }
+  } else if (isIg) {
+    const mProfT = t.match(IG_PROFILE_TITLE_RE);
+    const mSeeT = !mProfT ? t.match(IG_PROFILE_SEE_RE) : null;
+    const mTitle = !mProfT && !mSeeT ? t.match(IG_OG_TITLE_RE) : null;
+    if (mProfT) {
+      displayAuthor = mProfT[1].trim();
+      handleAuthor = `@${mProfT[2].trim().replace(/^@/, "")}`;
+      t = combineAuthorDisplay(displayAuthor, handleAuthor);
+    } else if (mSeeT) {
+      displayAuthor = mSeeT[1].trim();
+      if (mSeeT[2]) handleAuthor = `@${mSeeT[2].trim().replace(/^@/, "")}`;
+      t = combineAuthorDisplay(displayAuthor, handleAuthor);
+    } else if (mTitle) {
+      displayAuthor = mTitle[1].trim();
+      const cap = mTitle[2].trim();
+      t = cap ? `${displayAuthor}: ${cap}` : displayAuthor;
+    }
+    if (d) {
+      const mDesc = d.match(IG_OG_DESC_RE);
+      if (mDesc) {
+        handleAuthor = `@${mDesc[1].trim().replace(/^@/, "")}`;
+        d = stripBalancedCaptionQuotes(mDesc[2]);
+      } else {
+        const statsM = d.match(IG_PROFILE_STATS_RE);
+        const statsPrefix = statsM ? statsM[0].replace(/\s*-\s*$/, "").trim() : "";
+        const dAfterStats = d.replace(IG_PROFILE_STATS_RE, "").trim();
+        const mSeeD = dAfterStats.match(IG_PROFILE_SEE_RE);
+        if (mSeeD) {
+          if (!displayAuthor) displayAuthor = mSeeD[1].trim();
+          if (mSeeD[2] && !handleAuthor) handleAuthor = `@${mSeeD[2].trim().replace(/^@/, "")}`;
+          const trailingBio = stripBalancedCaptionQuotes(mSeeD[3] || "");
+          if (trailingBio && statsPrefix) {
+            d = `${statsPrefix} — ${trailingBio}`;
+          } else {
+            d = trailingBio || statsPrefix;
+          }
+          if (isProfileOrPage && (!t || IG_PROFILE_SEE_RE.test(t))) {
+            t = combineAuthorDisplay(displayAuthor, handleAuthor) || t;
+          }
+        } else {
+          d = stripBalancedCaptionQuotes(dAfterStats);
+        }
+      }
+    }
+  } else if (isTt && d) {
+    const mTt = d.match(TT_META_DESC_RE);
+    if (mTt && (mTt[1] || mTt[3])) {
+      displayAuthor = (mTt[1] || mTt[3] || "").trim();
+      d = stripBalancedCaptionQuotes(mTt[2] || mTt[4] || "");
+    } else {
+      d = d
+        .replace(
+          /^(?:[\d,.]+[KMBkmb]?\s*Likes?(?:,\s*[\d,.]+[KMBkmb]?\s*Comments?)?\.?\s*|ถูกใจ\s*[\d,.]+[KMBkmb]?\s*(?:แสน|ล้าน|พัน|หมื่น)?\s*ครั้ง(?:,\s*ความคิดเห็น\s*[\d,.]+[KMBkmb]?\s*(?:แสน|ล้าน|พัน|หมื่น)?\s*รายการ)?\.?\s*)/i,
+          ""
+        )
+        .trim();
+    }
+  }
+
+  t = scrubGenericPlatformTitle(t, platLower, effectiveUrl);
+
+  if (isProfileOrPage) {
+    if (!t) {
+      t =
+        combineAuthorDisplay(displayAuthor, handleAuthor) ||
+        extractSocialUrlAuthor(effectiveUrl, isFb ? "facebook" : isIg ? "instagram" : "tiktok") ||
+        String(item?.site_name || "").trim() ||
+        rawTitle ||
+        rawUrl;
+    }
+    const sameProfileText = Boolean(t && d && normalizeCompareCaption(t) === normalizeCompareCaption(d));
+    return {
+      displayTitle: t,
+      displayDesc: sameProfileText ? "" : d,
+    };
+  }
+
+  let tCore = t;
+  let dCore = d;
+  const mTc = t.match(/^([^:\n|]{1,50}):\s+([\s\S]+)$/);
+  if (mTc && !/^https?$/i.test(mTc[1].trim())) {
+    if (!displayAuthor) displayAuthor = mTc[1].trim();
+    tCore = mTc[2].trim();
+  }
+  tCore = scrubGenericPlatformTitle(tCore, platLower, rawUrl);
+  dCore = stripBalancedCaptionQuotes(dCore);
+  const mDc = dCore.match(/^(@[A-Za-z0-9._-]+)\s+[—–-]\s+([\s\S]+)$/);
+  if (mDc) {
+    if (!handleAuthor) handleAuthor = mDc[1].trim();
+    dCore = mDc[2].trim();
+  } else {
+    const mDc2 = dCore.match(/^([^:\n|—]{1,50})\s+—\s+([\s\S]+)$/);
+    if (mDc2) {
+      if (!displayAuthor) displayAuthor = mDc2[1].trim();
+      dCore = mDc2[2].trim();
+    }
+  }
+  dCore = stripBalancedCaptionQuotes(dCore);
+
+  const normT = normalizeCompareCaption(tCore);
+  const normD = normalizeCompareCaption(dCore);
+  const normTCompact = normalizeCompareCaption(tCore, true);
+  const normDCompact = normalizeCompareCaption(dCore, true);
+  const isDup =
+    Boolean(normT && normD) &&
+    (normT === normD ||
+      (normTCompact && normTCompact === normDCompact) ||
+      (normT.length >= 12 && (normD.startsWith(normT) || normT.startsWith(normD))) ||
+      (normTCompact.length >= 12 && (normDCompact.startsWith(normTCompact) || normTCompact.startsWith(normDCompact))));
+
+  const isSyntheticDesc =
+    Boolean(dCore) && ((dCore.startsWith("@") && !dCore.includes(" ")) || dCore.startsWith("โพสต์จาก "));
+  const urlAuthor = extractSocialUrlAuthor(rawUrl, isFb ? "facebook" : isIg ? "instagram" : "tiktok");
+  const tCoreLower = (tCore || "").trim().toLowerCase();
+  const tIsAuthorOrGeneric =
+    !tCore ||
+    isGenericOrNoisyTitle(tCore, platLower, rawUrl) ||
+    (Boolean(displayAuthor) && tCoreLower === displayAuthor.trim().toLowerCase()) ||
+    (Boolean(handleAuthor) &&
+      (tCoreLower === handleAuthor.trim().toLowerCase() || tCoreLower === handleAuthor.trim().replace(/^@/, "").toLowerCase())) ||
+    (Boolean(urlAuthor) &&
+      (tCoreLower === urlAuthor.trim().toLowerCase() || tCoreLower === urlAuthor.trim().replace(/^@/, "").toLowerCase()));
+  const tIsMultilineOrLong = Boolean(tCore && (/[\r\n]/.test(tCore) || tCore.length > 65));
+  const shouldUseOpeningSentence =
+    Boolean(dCore) &&
+    !isSyntheticDesc &&
+    (isDup || tIsAuthorOrGeneric || tIsMultilineOrLong);
+
+  if (shouldUseOpeningSentence) {
+    const bestCaption = !isDup || dCore.length >= tCore.length ? dCore : tCore || dCore;
+    const shortOpening = extractShortOpeningTitle(bestCaption);
+    return {
+      displayTitle: shortOpening || t || rawTitle || rawUrl,
+      displayDesc: bestCaption,
+    };
+  }
+
+  if (tCore && (isDup || tIsMultilineOrLong)) {
+    const shortOpening = extractShortOpeningTitle(tCore);
+    return {
+      displayTitle: shortOpening || tCore,
+      displayDesc: !d || isSyntheticDesc || tCore.length > d.length ? tCore : d,
+    };
+  }
+
+  const fallbackOwner =
+    combineAuthorDisplay(displayAuthor, handleAuthor) ||
+    urlAuthor ||
+    item?.site_name ||
+    rawTitle ||
+    rawUrl;
+  return {
+    displayTitle: t || fallbackOwner,
+    displayDesc: d && normalizeCompareCaption(d) !== normalizeCompareCaption(t) ? d : "",
+  };
+}
+
+function isPlayableVideoEmbed(embedUrl, item) {
+  if (!embedUrl) return false;
+  const contentType = String(item?.contentType || item?.content_type || "").toLowerCase();
+  const rawUrlLower = String(item?.canonical_url || item?.canonicalUrl || item?.url || "").toLowerCase();
+  try {
+    const parsed = new URL(embedUrl);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+    if (host.includes("facebook.com") && path.includes("/plugins/post.php")) {
+      return false;
+    }
+    if (host.includes("instagram.com") && path.startsWith("/p/") && contentType !== "video") {
+      return false;
+    }
+    if (host.includes("tiktok.com") && /\/photo\//.test(rawUrlLower)) {
+      return false;
+    }
+    if (
+      host.includes("youtube.com") &&
+      /youtube\.com\/(?:post\/|@|channel\/|c\/|user\/)/.test(rawUrlLower) &&
+      !/[?&]v=|\/(?:watch|shorts|embed|live)\//.test(rawUrlLower) &&
+      contentType !== "video"
+    ) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -63,9 +767,13 @@ function getPreviewMediaImages(item) {
 export function deriveVideoEmbedInfo(item) {
   const rawUrl = String(item?.url || "").trim();
   const explicitEmbed = resolveAllowlistedEmbedUrl(item?.embedUrl || item?.embed_url);
-  let embedUrl = explicitEmbed;
+  let embedUrl = isPlayableVideoEmbed(explicitEmbed, item) ? explicitEmbed : null;
   let thumbUrl = "";
   let platform = item?.platform || "";
+  let isVertical = Boolean(
+    embedUrl &&
+      (embedUrl.includes("tiktok.com/") || /instagram\.com\/(?:reel|tv)\//i.test(embedUrl))
+  );
 
   if (rawUrl) {
     try {
@@ -81,6 +789,7 @@ export function deriveVideoEmbedInfo(item) {
           const m = parsed.pathname.match(/^\/(?:embed|shorts|live)\/([A-Za-z0-9_-]{6,})/);
           if (m) ytId = m[1];
         }
+        if (parsed.pathname.startsWith("/shorts/")) isVertical = true;
         if (/^[A-Za-z0-9_-]{6,}$/.test(ytId)) {
           embedUrl = embedUrl || `https://www.youtube.com/embed/${ytId}`;
           thumbUrl = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
@@ -93,21 +802,54 @@ export function deriveVideoEmbedInfo(item) {
           platform = platform || "Vimeo";
         }
       } else if (host.includes("tiktok.com")) {
+        isVertical = true;
         const tm = parsed.pathname.match(/\/video\/(\d+)/);
         if (tm) {
           embedUrl = embedUrl || `https://www.tiktok.com/embed/v2/${tm[1]}`;
           platform = platform || "TikTok";
         }
+      } else if (host.includes("instagram.com")) {
+        const igMatch = parsed.pathname.match(/\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
+        if (igMatch) {
+          const kind = igMatch[1].toLowerCase() === "reels" ? "reel" : igMatch[1].toLowerCase();
+          if (kind === "reel" || kind === "tv") isVertical = true;
+          if (!embedUrl && kind === "reel") {
+            embedUrl = `https://www.instagram.com/reel/${igMatch[2]}/embed`;
+          }
+          platform = platform || "Instagram";
+        }
+      } else if (host.includes("facebook.com") || host === "fb.watch") {
+        const pathLower = (parsed.pathname || "").toLowerCase();
+        const isFbVideo =
+          host === "fb.watch" ||
+          /\/(?:watch|videos|reel|reels)\b/.test(pathLower) ||
+          Boolean(parsed.searchParams.get("v"));
+        if (/\/reel\b/.test(pathLower)) isVertical = true;
+        if (isFbVideo && !embedUrl && host !== "fb.watch" && !pathLower.startsWith("/share/")) {
+          embedUrl = `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(rawUrl)}&show_text=false`;
+          platform = platform || "Facebook";
+        }
       }
     } catch {}
   }
-  return { embedUrl: resolveAllowlistedEmbedUrl(embedUrl), thumbUrl, platform };
+  return { embedUrl: resolveAllowlistedEmbedUrl(embedUrl), thumbUrl, platform, isVertical };
 }
 
 function withAutoplayParam(embedUrl) {
   try {
     const u = new URL(embedUrl);
-    if (u.hostname.includes("youtube.com") || u.hostname.includes("youtube-nocookie.com") || u.hostname.includes("vimeo.com")) {
+    if (u.hostname.includes("tiktok.com")) {
+      const vidMatch = u.pathname.match(/\/(?:embed\/v2|player\/v1)\/(\d+)/);
+      if (vidMatch) {
+        return `https://www.tiktok.com/player/v1/${vidMatch[1]}?autoplay=1&music_info=0&description=0&rel=0`;
+      }
+    }
+    if (
+      u.hostname.includes("youtube.com") ||
+      u.hostname.includes("youtube-nocookie.com") ||
+      u.hostname.includes("vimeo.com") ||
+      (u.hostname.includes("facebook.com") && u.pathname.includes("/plugins/video.php"))
+    ) {
       u.searchParams.set("autoplay", "1");
       u.searchParams.set("playsinline", "1");
     }
@@ -118,23 +860,43 @@ function withAutoplayParam(embedUrl) {
 }
 
 /**
- * Spec 1A: Rich Preview rendered strictly inside the 358x186px (15px radius) container.
- * No extra rows are added outside this container.
+ * Spec 1A: Rich Preview rendered inside the preview container, adapting aspect ratio to video/post dimensions.
  */
 export function renderRichPreviewBox(item, uiState = {}, options = {}) {
-  const boxClass = options.desktop ? "figma-rich-preview-box is-desktop" : "figma-rich-preview-box";
+  const baseBoxClass = options.desktop ? "figma-rich-preview-box is-desktop" : "figma-rich-preview-box";
   const derivedVideo = deriveVideoEmbedInfo(item);
   const safeEmbedUrl = derivedVideo.embedUrl;
   const mediaImages = getPreviewMediaImages(item);
   const singleCover = resolveMediaThumbUrl(item) || mediaImages[0] || derivedVideo.thumbUrl || "";
+  const isPrivate =
+    item?.previewStatus === "private_or_restricted" ||
+    item?.preview_status === "private_or_restricted" ||
+    item?.enrich_error === "private_or_restricted";
 
   // Case 1: Interactive video iframe on allowlisted domain
   if (safeEmbedUrl) {
+    const isVert = Boolean(derivedVideo.isVertical || uiState.playingVideoIsVertical);
+    const customAspectAttr =
+      uiState.playingVideoAspect && /^\d+\s*\/\s*\d+$/.test(String(uiState.playingVideoAspect))
+        ? ` style="aspect-ratio: ${escHtml(String(uiState.playingVideoAspect))};"`
+        : "";
     if (uiState.videoPlaying) {
+      const directVideoUrl = resolveAllowlistedDirectVideoUrl(uiState.playingVideoDirectUrl);
       const activeSrc = withAutoplayParam(safeEmbedUrl);
-      return `
-        <div class="${boxClass}" data-node-id="319:6103">
-          <iframe
+      const playingClass = isVert
+        ? `${baseBoxClass} is-playing is-vertical-video`
+        : `${baseBoxClass} is-playing`;
+      const mediaEl = directVideoUrl
+        ? `<video
+            class="figma-preview-video"
+            src="${escHtml(directVideoUrl)}"
+            ${singleCover ? `poster="${escHtml(singleCover)}"` : ""}
+            controls
+            loop
+            autoplay
+            playsinline
+          ></video>`
+        : `<iframe
             class="figma-preview-iframe"
             src="${escHtml(activeSrc)}"
             title="${escHtml(item?.title || "ตัวอย่างวิดีโอ")}"
@@ -142,7 +904,10 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
             allowfullscreen
             sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
             referrerpolicy="strict-origin-when-cross-origin"
-          ></iframe>
+          ></iframe>`;
+      return `
+        <div class="${playingClass}"${customAspectAttr} data-node-id="319:6103">
+          ${mediaEl}
           <button
             type="button"
             class="figma-preview-close-btn"
@@ -155,8 +920,12 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
         </div>
       `;
     }
+    const posterBoxClass = isVert
+      ? `${baseBoxClass} has-media is-vertical-video`
+      : `${baseBoxClass} has-media`;
+    const playLoading = Boolean(uiState.playingVideoLoading);
     return `
-      <div class="${boxClass} has-media" data-node-id="319:6103">
+      <div class="${posterBoxClass}" data-node-id="319:6103">
         ${
           singleCover
             ? `<img class="figma-preview-img" src="${escHtml(singleCover)}" alt="${escHtml(item?.title || "")}" />`
@@ -164,26 +933,35 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
         }
         <button
           type="button"
-          class="figma-preview-play-btn"
+          class="figma-preview-play-btn${playLoading ? " is-loading" : ""}"
           data-action="play-embed-video"
           aria-label="เล่นวิดีโอตัวอย่าง"
+          ${playLoading ? "disabled" : ""}
         >
           ${icons.play(22)}
         </button>
-        <span class="figma-preview-badge">${escHtml(derivedVideo.platform || item?.platform || "Video")} · แตะเพื่อเล่น</span>
+        <span class="figma-preview-badge">${escHtml(derivedVideo.platform || item?.platform || "Video")} · ${playLoading ? "กำลังเตรียมคลิป..." : "แตะเพื่อเล่น"}</span>
       </div>
     `;
   }
 
-  // Case 2: Multi-image carousel (2–5 images inside 358x186px)
+  // Case 2: Multi-image carousel (2–5 images inside adaptive preview container)
   if (mediaImages.length >= 2) {
     const total = mediaImages.length;
     const rawIdx = Number(uiState.carouselIndex || 0);
     const activeIdx = ((rawIdx % total) + total) % total;
     const currentSrc = mediaImages[activeIdx];
+    const safeOrigUrl = safeHrefUrl(item?.url);
+    const isLastSlide = activeIdx === total - 1;
     return `
-      <div class="${boxClass} has-media" data-node-id="319:6103">
-        <img class="figma-preview-img" src="${escHtml(currentSrc)}" alt="${escHtml(item?.title || "")}" />
+      <div class="${baseBoxClass} has-media" data-node-id="319:6103">
+        <img
+          class="figma-preview-img is-zoomable"
+          src="${escHtml(currentSrc)}"
+          alt="${escHtml(item?.title || "")}"
+          data-action="open-image-lightbox"
+          title="แตะเพื่อขยายเต็มจอ"
+        />
         <button
           type="button"
           class="figma-carousel-arrow prev"
@@ -199,6 +977,23 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
           aria-label="รูปถัดไป"
         >›</button>
         <span class="figma-preview-badge">${activeIdx + 1}/${total}</span>
+        ${
+          isLastSlide && safeOrigUrl
+            ? `<a
+                class="figma-preview-more-link"
+                href="${escHtml(safeOrigUrl)}"
+                target="_blank"
+                rel="noopener noreferrer"
+              >ดูรูปทั้งหมดในโพสต์ต้นฉบับ ↗</a>`
+            : ""
+        }
+        <button
+          type="button"
+          class="figma-preview-zoom-btn"
+          data-action="open-image-lightbox"
+          title="ขยายรูปเต็มจอ"
+          aria-label="ขยายรูปเต็มจอ"
+        >⤢ ขยาย</button>
         <div class="figma-carousel-dots">
           ${mediaImages
             .map(
@@ -221,15 +1016,37 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
   // Case 3: Single cover image
   if (singleCover) {
     return `
-      <div class="${boxClass} has-media" data-node-id="319:6103">
-        <img class="figma-preview-img" src="${escHtml(singleCover)}" alt="${escHtml(item?.title || "")}" />
+      <div class="${baseBoxClass} has-media" data-node-id="319:6103">
+        <img
+          class="figma-preview-img is-zoomable"
+          src="${escHtml(singleCover)}"
+          alt="${escHtml(item?.title || "")}"
+          data-action="open-image-lightbox"
+          title="แตะเพื่อขยายเต็มจอ"
+        />
+        <button
+          type="button"
+          class="figma-preview-zoom-btn"
+          data-action="open-image-lightbox"
+          title="ขยายรูปเต็มจอ"
+          aria-label="ขยายรูปเต็มจอ"
+        >⤢ ขยาย</button>
       </div>
     `;
   }
 
-  // Case 4: Exact Figma fallback card (#f0ecfa) when no cover/media
+  // Case 4: Private/restricted post or exact Figma fallback card (#f0ecfa) when no cover/media
+  if (isPrivate) {
+    return `
+      <div class="${baseBoxClass} is-fallback is-private" data-node-id="319:6103">
+        <p class="figma-preview-fallback-title">ไม่สามารถแสดงตัวอย่างได้</p>
+        <p class="figma-preview-fallback-sub">โพสต์นี้เป็นแบบส่วนตัว (Private) หรือถูกจำกัดสิทธิ์การเข้าถึง กรุณากดเปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา</p>
+      </div>
+    `;
+  }
+
   return `
-    <div class="${boxClass} is-fallback" data-node-id="319:6103">
+    <div class="${baseBoxClass} is-fallback" data-node-id="319:6103">
       <p class="figma-preview-fallback-title">ไม่มีตัวอย่างลิงก์</p>
       <p class="figma-preview-fallback-sub">เปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา</p>
     </div>
@@ -248,6 +1065,75 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
 export function renderLinkDetailModals(state, item) {
   if (!item) return "";
   const ui = state.ui;
+
+  if (ui.imageLightboxOpen) {
+    const mediaImages = getPreviewMediaImages(item);
+    const derivedVideo = deriveVideoEmbedInfo(item);
+    const singleCover = resolveMediaThumbUrl(item) || mediaImages[0] || derivedVideo.thumbUrl || "";
+    const list = mediaImages.length >= 2 ? mediaImages : singleCover ? [singleCover] : [];
+    if (list.length) {
+      const total = list.length;
+      const rawIdx = Number(ui.carouselIndex || 0);
+      const activeIdx = ((rawIdx % total) + total) % total;
+      const currentSrc = list[activeIdx];
+      const safeOrigUrl = safeHrefUrl(item?.url);
+      const isLastSlide = total >= 2 && activeIdx === total - 1;
+      return `
+        <div class="modal-backdrop center figma-lightbox-backdrop" data-action="close-image-lightbox">
+          <div class="figma-lightbox-stage">
+            <button
+              type="button"
+              class="figma-lightbox-close-btn"
+              data-action="close-image-lightbox"
+              title="ปิดภาพขยาย"
+              aria-label="ปิดภาพขยาย"
+            >
+              ${icons.close(18)}
+            </button>
+            ${
+              total >= 2
+                ? `<span class="figma-lightbox-counter">${activeIdx + 1}/${total}</span>`
+                : ""
+            }
+            <img
+              class="figma-lightbox-img"
+              src="${escHtml(currentSrc)}"
+              alt="${escHtml(item?.title || "")}"
+            />
+            ${
+              total >= 2
+                ? `
+              <button
+                type="button"
+                class="figma-carousel-arrow prev figma-lightbox-arrow"
+                data-action="carousel-prev"
+                data-id="${escHtml(item.id)}"
+                aria-label="รูปก่อนหน้า"
+              >‹</button>
+              <button
+                type="button"
+                class="figma-carousel-arrow next figma-lightbox-arrow"
+                data-action="carousel-next"
+                data-id="${escHtml(item.id)}"
+                aria-label="รูปถัดไป"
+              >›</button>`
+                : ""
+            }
+            ${
+              isLastSlide && safeOrigUrl
+                ? `<a
+                    class="figma-lightbox-more-link"
+                    href="${escHtml(safeOrigUrl)}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >ดูรูปทั้งหมดในโพสต์ต้นฉบับ ↗</a>`
+                : ""
+            }
+          </div>
+        </div>
+      `;
+    }
+  }
 
   if (ui.aiConfirmModalOpen || ui.aiSummaryStatus === "confirm") {
     return `
@@ -301,6 +1187,28 @@ export function renderLinkDetailModals(state, item) {
           <div class="figma-dialog-actions">
             <button type="button" class="figma-btn-outline-44" data-action="close-ai-confirm">ปิด</button>
             <button type="button" class="figma-btn-red-44" data-action="confirm-ai-summarize" data-id="${escHtml(item.id)}" data-force-refresh="1">ลองอีกครั้ง</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (ui.titleEditing) {
+    const { displayTitle } = formatPostDetailTitleAndDesc(item);
+    return `
+      <div class="modal-backdrop center figma-dialog-backdrop" data-action="cancel-title-edit">
+        <div class="figma-dialog-card" data-node-id="319:5120-title">
+          <h3 class="figma-dialog-title">แก้ไขชื่อลิงก์</h3>
+          <input
+            type="text"
+            class="figma-modal-input"
+            placeholder="กรอกชื่อลิงก์..."
+            value="${escHtml(ui.titleDraft ?? displayTitle ?? item.title ?? "")}"
+            data-bind-title-draft="1"
+          />
+          <div class="figma-dialog-actions">
+            <button type="button" class="figma-btn-outline-44" data-action="cancel-title-edit">ยกเลิก</button>
+            <button type="button" class="figma-btn-red-44" data-action="save-title-inline" data-id="${escHtml(item.id)}">บันทึก</button>
           </div>
         </div>
       </div>
@@ -361,6 +1269,52 @@ export function renderLinkDetailModals(state, item) {
   return "";
 }
 
+export function resolveDetailNavIds(state) {
+  const links = state?.data?.links || [];
+  const existingIds = new Set(links.map((l) => l.id));
+  const rawNav = Array.isArray(state?.ui?.detailNavIds) ? state.ui.detailNavIds : [];
+  const filtered = rawNav.filter((id) => existingIds.has(id));
+  return filtered.length > 0 ? filtered : links.map((l) => l.id);
+}
+
+export function renderOriginalDescriptionBlock(item, uiState = {}) {
+  const rawDesc = String(item?.description || "").trim();
+  const { displayDesc } = formatPostDetailTitleAndDesc(item);
+  const effUrl = String(item?.canonical_url || item?.canonicalUrl || item?.url || "").toLowerCase();
+  const platLower = String(item?.platform || "").toLowerCase();
+  const isSocial =
+    platLower.includes("facebook") ||
+    platLower.includes("instagram") ||
+    platLower.includes("tiktok") ||
+    effUrl.includes("facebook.com") ||
+    effUrl.includes("fb.watch") ||
+    effUrl.includes("instagram.com") ||
+    effUrl.includes("tiktok.com");
+  const fullDesc = isSocial
+    ? displayDesc || (displayDesc === "" ? "" : rawDesc)
+    : rawDesc.length >= (displayDesc || "").length
+      ? rawDesc
+      : displayDesc;
+  if (!fullDesc) return "";
+  const isLong = fullDesc.length > 180 || fullDesc.split(/\r?\n/).length > 4;
+  const expanded = Boolean(uiState?.descExpanded);
+  return `
+    <div class="figma-detail-desc-block ${isLong && !expanded ? "clamped" : ""}">
+      <div class="figma-detail-desc-head">
+        <span class="figma-detail-sec-label">คำอธิบายจากโพสต์ต้นฉบับ</span>
+      </div>
+      <p class="figma-detail-post-desc">${escHtml(fullDesc)}</p>
+      ${
+        isLong
+          ? `<button type="button" class="figma-detail-desc-toggle" data-action="toggle-desc-expand">
+               ${expanded ? "ย่อข้อความ" : "อ่านเพิ่มเติม"}
+             </button>`
+          : ""
+      }
+    </div>
+  `;
+}
+
 export function renderLinkDetailScreen(state) {
   const links = state.data.links || [];
   const item = getLinkById(state.ui.activeLinkId) || links[0];
@@ -368,10 +1322,12 @@ export function renderLinkDetailScreen(state) {
     return `<div class="app-pad"><button class="btn-outline-pill" data-nav="home">กลับหน้าหลัก</button></div>`;
   }
   const folder = getFolderById(item.folderId);
-  const idx = Math.max(0, links.findIndex((l) => l.id === item.id));
+  const navIds = resolveDetailNavIds(state);
+  const idx = Math.max(0, navIds.indexOf(item.id));
   const isSeen = item.status === "read";
   const backTarget = state.ui.prevScreen === "folderDetail" ? "folderDetail" : "home";
-  const sourceLabel = folder?.name ? folder.name : "บันทึกล่าสุด";
+  const sourceLabel = state.ui.detailContextLabel || (folder?.name ? folder.name : "บันทึกล่าสุด");
+  const { displayTitle } = formatPostDetailTitleAndDesc(item);
 
   return `
     <div class="figma-detail-page" data-node-id="319:6090">
@@ -381,40 +1337,62 @@ export function renderLinkDetailScreen(state) {
         </button>
         <div class="figma-detail-top-titles">
           <h1 class="figma-detail-top-heading">รายละเอียด</h1>
-          <p class="figma-detail-top-sub">${idx + 1}/${Math.max(1, links.length)} · ${escHtml(sourceLabel)}</p>
+          <p class="figma-detail-top-sub">${idx + 1}/${Math.max(1, navIds.length)} · ${escHtml(sourceLabel)}</p>
         </div>
-        <button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
-          ${icons.cherry(20)}
-        </button>
+        <div style="display:flex;align-items:center;gap:4px;">
+          ${
+            canPinItemInFolder(item, state.data.folders)
+              ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${item.isPinned ? "ถอนหมุด" : "ปักหมุด"}">
+                   ${icons.pin(16)}
+                 </button>`
+              : ""
+          }
+          <button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
+            ${icons.cherry(20)}
+          </button>
+        </div>
       </div>
 
-      <div class="figma-detail-scroll">
-        <div class="figma-detail-edge-hint">
+      <div class="figma-detail-scroll" data-detail-swipe-host="1">
+        <button type="button" class="figma-detail-edge-hint" data-link-nav="-1" ${navIds.length <= 1 ? "disabled" : ""}>
           <span class="figma-edge-chevron">⌄</span>
-          <span>ลากลงเพื่อดูโพสต์ก่อนหน้า</span>
-        </div>
+          <span>โพสต์ก่อนหน้า</span>
+        </button>
 
         ${renderRichPreviewBox(item, state.ui)}
 
         <div class="figma-detail-post-info">
-          <a
-            class="figma-detail-post-title-link"
-            href="${escHtml(safeHrefUrl(item.url))}"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <span>${escHtml(item.title)}</span>
-            <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
-          </a>
+          <div class="figma-detail-title-row">
+            <a
+              class="figma-detail-post-title-link"
+              href="${escHtml(safeHrefUrl(item.url))}"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>${escHtml(displayTitle)}</span>
+              <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
+            </a>
+            ${
+              canEditItemTitle(item, state.data.folders, state.data.user?.id)
+                ? `<button
+                     type="button"
+                     class="figma-detail-title-edit-btn"
+                     data-action="open-edit-title"
+                     data-id="${escHtml(item.id)}"
+                     title="แก้ไขชื่อ"
+                     aria-label="แก้ไขชื่อ"
+                   >
+                     ${icons.pencil(15)}
+                   </button>`
+                : ""
+            }
+          </div>
           <p class="figma-detail-post-meta">
-            ${escHtml(item.platform || "Web")} · ${escHtml(item.savedAgo || "เมื่อสักครู่")} · ${escHtml(folder?.name || "ทั่วไป")}
+            ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(item.savedAgo || "เมื่อสักครู่")} · ${escHtml(folder?.name || "ทั่วไป")}${item.isPinned ? " · ปักหมุดแล้ว" : ""}
           </p>
-          ${
-            item.description && String(item.description).trim() && String(item.description).trim() !== String(item.title || "").trim()
-              ? `<p class="figma-detail-post-desc">${escHtml(item.description)}</p>`
-              : ""
-          }
         </div>
+
+        ${renderOriginalDescriptionBlock(item, state.ui)}
 
         <button type="button" class="figma-detail-reminder-pill" data-open-reminder="${escHtml(item.id)}">
           ${icons.clock(17)}
@@ -431,7 +1409,7 @@ export function renderLinkDetailScreen(state) {
             >
               ${
                 isSeen
-                  ? `<span class="seen-check">✓</span><span>ดูแล้ว</span><span class="swap-arrows">⇄</span>`
+                  ? `<span class="seen-check">${icons.check(12)}</span><span>ดูแล้ว</span><span class="swap-arrows">⇄</span>`
                   : `<span>ยังไม่ดู</span><span class="swap-arrows">⇄</span>`
               }
             </button>
@@ -497,10 +1475,10 @@ export function renderLinkDetailScreen(state) {
           }
         </div>
 
-        <div class="figma-detail-edge-hint bottom">
+        <button type="button" class="figma-detail-edge-hint bottom" data-link-nav="1" ${navIds.length <= 1 ? "disabled" : ""}>
           <span class="figma-edge-chevron">⌃</span>
-          <span>ลากขึ้นเพื่อดูโพสต์ถัดไป</span>
-        </div>
+          <span>โพสต์ถัดไป</span>
+        </button>
       </div>
 
       <div class="figma-detail-sticky-cta">
@@ -525,6 +1503,7 @@ export function renderSavedPreviewScreen(state) {
   const idx = Math.max(0, Math.min(state.ui.previewIndex || 0, pool.length - 1));
   const item = pool[idx];
   const folder = item ? getFolderById(item.folderId) : null;
+  const { displayTitle, displayDesc } = item ? formatPostDetailTitleAndDesc(item) : { displayTitle: "", displayDesc: "" };
 
   return `
     <div class="figma-detail-page">
@@ -544,10 +1523,12 @@ export function renderSavedPreviewScreen(state) {
           ${renderRichPreviewBox(item, state.ui)}
           <div class="figma-detail-post-info">
             <h2 class="figma-detail-post-title-link" style="text-decoration:none;cursor:pointer;" data-open-link="${escHtml(item.id)}">
-              ${escHtml(item.title)}
+              ${escHtml(displayTitle)}
             </h2>
-            <p class="figma-detail-post-meta">${escHtml(item.platform)} · โฟลเดอร์${escHtml(folder?.name || "ทั่วไป")}</p>
+            <p class="figma-detail-post-meta">${escHtml(formatPlatformDisplayName(item.platform, item.url))} · โฟลเดอร์${escHtml(folder?.name || "ทั่วไป")}</p>
           </div>
+
+          ${renderOriginalDescriptionBlock(item, state.ui)}
 
           <div class="figma-detail-ai-card">
             <div class="figma-detail-ai-card-head">
@@ -617,6 +1598,8 @@ function renderExternalShareSheet(state, sheet) {
             <span class="figma-ext-domain">${escHtml(d.domain || "tiktok.com/...")}</span>
           </div>
         </div>
+
+        <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders)}</div>
 
         <div class="figma-sheet-field">
           <span class="figma-sheet-label">โฟลเดอร์</span>
@@ -739,23 +1722,6 @@ export function renderSaveAndReminderSheets(state) {
             />
           </div>
 
-          <div class="figma-sheet-field">
-            <label class="figma-sheet-label">ไอคอน / ปก (ไม่บังคับ)</label>
-            <div class="figma-emoji-row">
-              ${["☕", "✈️", "🍜", "💡", "📚", "🎵"]
-                .map(
-                  (em) => `
-                <button
-                  type="button"
-                  class="figma-emoji-pill ${state.ui.inlineFolderEmoji === em ? "selected" : ""}"
-                  data-action="select-inline-emoji"
-                  data-emoji="${em}"
-                >${em}</button>`
-                )
-                .join("")}
-            </div>
-          </div>
-
           <div class="figma-privacy-info-card">
             <strong>มองเห็นได้เฉพาะคุณ</strong>
             <p>แชร์ให้เพื่อนได้ภายหลังจากหน้าโฟลเดอร์</p>
@@ -774,23 +1740,12 @@ export function renderSaveAndReminderSheets(state) {
           class="bottom-sheet figma-white-sheet ${isExpanded ? "is-expanded" : ""}"
           data-node-id="${isExpanded ? "319:4791" : "319:4332"}"
         >
-          <div
-            class="figma-sheet-handle"
-            role="button"
-            tabindex="0"
-            data-action="toggle-add-link-expand"
-            title="${isExpanded ? "ย่อแผง" : "ขยายแผง"}"
-          ></div>
+          <div class="figma-sheet-handle"></div>
 
           <div class="figma-add-sheet-scroll">
             <div class="figma-add-sheet-head">
               <h2 class="figma-add-sheet-title">เพิ่มลิงก์</h2>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <button type="button" class="figma-add-expand-btn" data-action="toggle-add-link-expand">
-                  ${isExpanded ? "ย่อแผง" : "ขยายแผง"}
-                </button>
-                <button type="button" class="figma-share-close-btn" data-close-sheet="1" aria-label="ปิด">×</button>
-              </div>
+              <button type="button" class="figma-share-close-btn" data-close-sheet="1" aria-label="ปิด">×</button>
             </div>
 
             <div class="figma-sheet-field">
@@ -807,6 +1762,7 @@ export function renderSaveAndReminderSheets(state) {
                   วางลิงก์
                 </button>
               </div>
+              <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders)}</div>
             </div>
 
             <div class="figma-sheet-field">
@@ -865,9 +1821,6 @@ export function renderSaveAndReminderSheets(state) {
                     placeholder="ชื่อเรื่องหรือคำอธิบายโพสต์"
                     data-bind-save-title="1"
                   />
-                  <button type="button" class="figma-red-inline-action" data-run-unfurl="1">
-                    ดึงตัวอย่าง
-                  </button>
                 </div>
               </div>
               <div class="figma-sheet-field">
@@ -940,34 +1893,6 @@ export function renderSaveAndReminderSheets(state) {
               value="${escHtml(sheet.time || "18:00")}"
               data-bind-cal-time="1"
             />
-          </div>
-
-          <!-- Spec 2B: Compact Recurring Schedule Row directly below Time -->
-          <div class="figma-recurrence-row">
-            <div class="figma-recurrence-tabs">
-              <button
-                type="button"
-                class="figma-recur-pill ${scheduleType === "once" ? "active" : ""}"
-                data-action="set-reminder-schedule-type"
-                data-schedule-type="once"
-              >เตือนครั้งเดียว</button>
-              <button
-                type="button"
-                class="figma-recur-pill ${scheduleType === "every_n_days" ? "active" : ""}"
-                data-action="set-reminder-schedule-type"
-                data-schedule-type="every_n_days"
-              >เตือนซ้ำทุก N วัน</button>
-            </div>
-            ${
-              scheduleType === "every_n_days"
-                ? `
-              <div class="figma-recur-stepper">
-                <button type="button" class="figma-step-btn" data-action="step-reminder-repeat-days" data-delta="-1">−</button>
-                <span>${repeatDays} วัน</span>
-                <button type="button" class="figma-step-btn" data-action="step-reminder-repeat-days" data-delta="1">+</button>
-              </div>`
-                : ""
-            }
           </div>
 
           <div class="figma-reminder-actions">

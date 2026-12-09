@@ -190,6 +190,8 @@
   const state = {
     authMode: "login",
     activeViewMode: "save",
+    tabDefaultTitle: "",
+    autoFilledTitle: "",
     domMeta: null,
     domMetaUrl: "",
     previewMeta: null,
@@ -199,6 +201,7 @@
     selectedFolderId: "",
     selectedTags: [],
     allRecentItems: [],
+    duplicateCheckItems: [],
     cachedFolders: [],
     cachedTags: [],
     cachedUser: null,
@@ -256,6 +259,11 @@
     blockedTabCard: document.getElementById("blockedTabCard"),
     openWebBlockedBtn: document.getElementById("openWebBlockedBtn"),
     toggleUrlEditBtn: document.getElementById("toggleUrlEditBtn"),
+    socialFeedWarningCard: document.getElementById("socialFeedWarningCard"),
+    socialFeedWarningTitle: document.getElementById("socialFeedWarningTitle"),
+    socialFeedWarningText: document.getElementById("socialFeedWarningText"),
+    dupLinkWarningCard: document.getElementById("dupLinkWarningCard"),
+    dupLinkWarningText: document.getElementById("dupLinkWarningText"),
     urlEditRow: document.getElementById("urlEditRow"),
     previewImage: document.getElementById("previewImage"),
     previewPlaceholder: document.getElementById("previewPlaceholder"),
@@ -270,7 +278,6 @@
     folderSelect: document.getElementById("folderSelect"),
     toggleNewFolderBtn: document.getElementById("toggleNewFolderBtn"),
     newFolderBox: document.getElementById("newFolderBox"),
-    newFolderEmoji: document.getElementById("newFolderEmoji"),
     newFolderName: document.getElementById("newFolderName"),
     createFolderBtn: document.getElementById("createFolderBtn"),
 
@@ -306,6 +313,7 @@
     savedTitleLabel: document.getElementById("savedTitleLabel"),
     savedMetaText: document.getElementById("savedMetaText"),
     aiSummarizeBtn: document.getElementById("aiSummarizeBtn"),
+    aiSummarizeLabel: document.getElementById("aiSummarizeLabel"),
     aiResultBox: document.getElementById("aiResultBox"),
 
     recentPane: document.getElementById("recentPane"),
@@ -464,6 +472,23 @@
     }
   }
 
+  function createFolderSvgIcon() {
+    const svgNs = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNs, "svg");
+    svg.setAttribute("class", "ext-ico");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svgNs, "path");
+    path.setAttribute("d", "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z");
+    svg.appendChild(path);
+    return svg;
+  }
+
   function renderFoldersDropdown(folders) {
     state.cachedFolders = Array.isArray(folders) ? folders : [];
     const currentId = state.selectedFolderId;
@@ -475,7 +500,7 @@
       for (const folder of state.cachedFolders) {
         const opt = document.createElement("option");
         opt.value = folder.id;
-        opt.textContent = `${folder.emoji ? folder.emoji + " " : ""}${folder.name}`;
+        opt.textContent = String(folder.name || "");
         els.folderSelect.appendChild(opt);
       }
       els.folderSelect.value = validCurrent;
@@ -486,12 +511,17 @@
       oldChip.remove();
     }
 
-    const createBtn = (label, fid) => {
+    const createBtn = (label, fid, withFolderIcon = false) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `figma-pill-choice${fid === validCurrent ? " selected" : ""}`;
       btn.setAttribute("data-folder-choice", fid);
-      btn.textContent = label;
+      if (withFolderIcon) {
+        btn.appendChild(createFolderSvgIcon());
+      }
+      const span = document.createElement("span");
+      span.textContent = label;
+      btn.appendChild(span);
       btn.addEventListener("click", () => selectFolder(fid));
       return btn;
     };
@@ -508,10 +538,9 @@
       }
     };
 
-    insertFolderChip(createBtn("ไม่ใส่โฟลเดอร์", ""));
+    insertFolderChip(createBtn("ไม่ใส่โฟลเดอร์", "", false));
     for (const folder of state.cachedFolders) {
-      const prefix = folder.emoji ? `${folder.emoji} ` : "";
-      insertFolderChip(createBtn(`${prefix}${folder.name}`, folder.id));
+      insertFolderChip(createBtn(String(folder.name || ""), folder.id, true));
     }
   }
 
@@ -569,9 +598,99 @@
     return order[(idx + 1) % order.length];
   }
 
-  function renderRecentItems(items) {
+  const DUP_TRACKING_QUERY_PARAMS = new Set([
+    "fbclid",
+    "gclid",
+    "dclid",
+    "msclkid",
+    "mc_cid",
+    "mc_eid",
+    "igshid",
+    "igsh",
+    "si",
+    "ref",
+    "ref_src",
+    "ref_url",
+    "yclid",
+    "_ga",
+    "_gl",
+    "spm",
+    "is_from_webapp",
+    "sender_device",
+  ]);
+
+  function normalizeUrlForDuplicateCheck(rawUrl) {
+    const cleaned = String(rawUrl || "").trim().split("#")[0];
+    if (!cleaned) return "";
+    const match = cleaned.match(/^(https?):\/\/([^/?]+)(\/[^?]*)?(?:\?(.*))?$/i);
+    if (!match) return cleaned.toLowerCase();
+    const scheme = match[1].toLowerCase();
+    let authority = match[2].toLowerCase();
+    if (scheme === "http" && authority.endsWith(":80")) authority = authority.slice(0, -3);
+    else if (scheme === "https" && authority.endsWith(":443")) authority = authority.slice(0, -4);
+    const path = (match[3] || "").replace(/\/+$/, "");
+    const query = match[4] || "";
+    if (!query) return `${scheme}://${authority}${path}`;
+    const kept = [];
+    for (const kv of query.split("&")) {
+      if (!kv) continue;
+      const rawKey = kv.split("=", 1)[0];
+      let keyLower = rawKey;
+      try {
+        keyLower = decodeURIComponent(rawKey).trim().toLowerCase();
+      } catch (_err) {
+        keyLower = rawKey.trim().toLowerCase();
+      }
+      if (!keyLower || keyLower.startsWith("utm_") || DUP_TRACKING_QUERY_PARAMS.has(keyLower)) continue;
+      kept.push(kv);
+    }
+    if (!kept.length) return `${scheme}://${authority}${path}`;
+    kept.sort((a, b) => {
+      const ka = a.split("=", 1)[0].toLowerCase();
+      const kb = b.split("=", 1)[0].toLowerCase();
+      return ka < kb ? -1 : ka > kb ? 1 : a < b ? -1 : a > b ? 1 : 0;
+    });
+    return `${scheme}://${authority}${path}?${kept.join("&")}`;
+  }
+
+  function findDuplicateRecentItem(rawUrl, recentItems = state.duplicateCheckItems) {
+    const target = normalizeUrlForDuplicateCheck(rawUrl);
+    if (!target || !/^https?:\/\//i.test(target)) return null;
+    for (const item of recentItems || []) {
+      if (!item) continue;
+      const itemNorm = normalizeUrlForDuplicateCheck(item.url || "");
+      const canonNorm = item.canonical_url ? normalizeUrlForDuplicateCheck(item.canonical_url) : "";
+      if (itemNorm === target || (canonNorm && canonNorm === target)) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  function refreshDuplicateWarningUi(rawUrl) {
+    if (!els.dupLinkWarningCard || !els.dupLinkWarningText) return;
+    const dup = findDuplicateRecentItem(rawUrl, state.duplicateCheckItems);
+    if (!dup) {
+      els.dupLinkWarningCard.classList.add("hidden");
+      els.dupLinkWarningText.textContent = "";
+      return;
+    }
+    const matchedFolder = (state.cachedFolders || []).find((f) => f && f.id === dup.folder_id);
+    const folderLabel = matchedFolder?.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : matchedFolder?.name || "รวมไว้ดูทีหลัง";
+    const titleLabel = String(dup.title || dup.url || "").trim();
+    els.dupLinkWarningText.textContent = `พบในคลัง: ${titleLabel} · ${folderLabel} (หากกดบันทึกจะอัปเดตขึ้นมาอยู่ด้านบน)`;
+    els.dupLinkWarningCard.classList.remove("hidden");
+  }
+
+  function renderRecentItems(items, { updateDupIndex = true } = {}) {
     state.allRecentItems = Array.isArray(items) ? items : [];
+    if (updateDupIndex) {
+      state.duplicateCheckItems = state.allRecentItems;
+    }
     els.recentCount.textContent = String(state.allRecentItems.length);
+    if (els.urlInput && (!els.savedResultCard || els.savedResultCard.classList.contains("hidden"))) {
+      refreshDuplicateWarningUi(els.urlInput.value);
+    }
     els.recentList.innerHTML = "";
     if (!state.allRecentItems.length) {
       const empty = document.createElement("p");
@@ -679,11 +798,11 @@
     }
     if (els.reminderSummaryLabel) {
       if (!hasActive) {
-        els.reminderSummaryLabel.textContent = "⏰ ไม่ตั้งเตือน";
+        els.reminderSummaryLabel.textContent = "ไม่ตั้งเตือน";
       } else if (r.scheduleType === "every_n_days") {
-        els.reminderSummaryLabel.textContent = `🔁 ซ้ำทุก ${r.repeatEveryDays} วัน · ${r.time}`;
+        els.reminderSummaryLabel.textContent = `ซ้ำทุก ${r.repeatEveryDays} วัน · ${r.time}`;
       } else {
-        els.reminderSummaryLabel.textContent = `📅 ${formatThaiDateShort(r.selectedDate)} · ${r.time}`;
+        els.reminderSummaryLabel.textContent = `${formatThaiDateShort(r.selectedDate)} · ${r.time}`;
       }
     }
 
@@ -852,7 +971,7 @@
         return;
       }
       const items = itemsRes.items || [];
-      renderRecentItems(items);
+      renderRecentItems(items, { updateDupIndex: !search });
       if (!search) {
         api.setWorkspaceCache({
           folders: state.cachedFolders,
@@ -869,7 +988,7 @@
     }
   }
 
-  function applyWorkspaceSnapshot(ws, fallbackDisplay = "บัญชี Sharely") {
+  function applyWorkspaceSnapshot(ws, fallbackDisplay = "บัญชี Sherlink") {
     const folders = Array.isArray(ws && ws.folders) ? ws.folders : [];
     const tags = Array.isArray(ws && ws.tags) ? ws.tags : [];
     const items = Array.isArray(ws && ws.items) ? ws.items : [];
@@ -892,7 +1011,7 @@
     const quotaLeft =
       ws && ws.ai_quota && typeof ws.ai_quota.remaining === "number" ? ` · AI เหลือ ${ws.ai_quota.remaining}` : "";
     if (els.userLabel) {
-      els.userLabel.textContent = `👤 ${name}${quotaLeft}`;
+      els.userLabel.textContent = `${name}${quotaLeft}`;
     }
 
     void api.setWorkspaceCache({
@@ -901,6 +1020,21 @@
       recentItems: items,
       user: profile,
     });
+  }
+
+  function shouldOverwritePopupTitle(currentTitle, nextTitle, url, forceRefresh = false) {
+    if (!nextTitle) return false;
+    const isNextGeneric =
+      typeof api.isGenericPlatformTitle === "function" && api.isGenericPlatformTitle(nextTitle, url);
+    if (isNextGeneric) return false;
+    if (forceRefresh || !currentTitle) return true;
+    if (typeof api.isGenericPlatformTitle === "function" && api.isGenericPlatformTitle(currentTitle, url)) {
+      return true;
+    }
+    return Boolean(
+      (state.tabDefaultTitle && currentTitle === state.tabDefaultTitle) ||
+        (state.autoFilledTitle && currentTitle === state.autoFilledTitle)
+    );
   }
 
   function resetPreviewMetadata() {
@@ -928,11 +1062,13 @@
       state.previewMeta = preview;
       state.previewUrl = targetUrl;
       if (els.previewSourceBadge) {
-        els.previewSourceBadge.textContent = preview.cached ? "แคช" : "✓";
+        els.previewSourceBadge.textContent = preview.cached ? "แคช" : "พร้อม";
       }
 
-      if (preview.title && (!els.titleInput.value.trim() || forceRefresh)) {
+      if (shouldOverwritePopupTitle(els.titleInput.value.trim(), preview.title, targetUrl, forceRefresh)) {
         els.titleInput.value = preview.title;
+        state.tabDefaultTitle = "";
+        state.autoFilledTitle = preview.title;
       }
       els.siteNameLabel.textContent = formatDomainDisplay(targetUrl, preview.site_name || "");
 
@@ -955,13 +1091,59 @@
   }
 
   async function checkDomAssistPermissionPassive(url) {
-    if (!chrome.permissions || typeof chrome.permissions.contains !== "function") return false;
+    if (typeof chrome === "undefined" || !chrome.scripting || typeof chrome.scripting.executeScript !== "function") {
+      return false;
+    }
+    if (!chrome.permissions || typeof chrome.permissions.contains !== "function") return true;
     try {
       const originPattern = new URL(url).origin + "/*";
-      return await chrome.permissions.contains({ origins: [originPattern] });
+      const granted = await chrome.permissions.contains({ origins: [originPattern] });
+      if (granted) return true;
     } catch (_err) {
       return false;
     }
+    // MV3 activeTab grants temporary script access to the active tab while the popup is open.
+    return api.isSaveableHttpUrl(url);
+  }
+
+  function applySocialLinkWarningUi(warn, { autoExpand = false, clearInput = false } = {}) {
+    if (warn) {
+      if (els.socialFeedWarningTitle) {
+        els.socialFeedWarningTitle.textContent = `กรุณาใส่ลิงก์แชร์ของโพสต์ (${warn.platform})`;
+      }
+      if (els.socialFeedWarningText) {
+        els.socialFeedWarningText.textContent = warn.message;
+      }
+      if (els.socialFeedWarningCard) {
+        els.socialFeedWarningCard.classList.remove("hidden");
+      }
+      if (autoExpand && els.urlEditRow) {
+        els.urlEditRow.classList.remove("hidden");
+      }
+      if (clearInput && els.urlInput) {
+        els.urlInput.value = "";
+      }
+      if (els.urlInput) {
+        els.urlInput.placeholder = `วางลิงก์แชร์ของโพสต์ เช่น ${warn.example}`;
+      }
+      if (els.saveItemBtn) {
+        els.saveItemBtn.disabled = true;
+        els.saveItemBtn.textContent = "กรุณาวางลิงก์แชร์ของโพสต์ก่อนบันทึก";
+      }
+      return true;
+    }
+
+    if (els.socialFeedWarningCard) {
+      els.socialFeedWarningCard.classList.add("hidden");
+    }
+    if (els.urlInput) {
+      els.urlInput.placeholder = "https://...";
+    }
+    if (els.saveItemBtn) {
+      els.saveItemBtn.disabled = false;
+      els.saveItemBtn.textContent = "บันทึก";
+    }
+    return false;
   }
 
   function populateFromTabSync(tab) {
@@ -970,17 +1152,38 @@
     const saveable = api.isSaveableHttpUrl(rawUrl);
     els.blockedTabCard.classList.toggle("hidden", saveable);
     if (!saveable) {
+      applySocialLinkWarningUi(null);
       els.urlInput.value = "";
       els.titleInput.value = "";
       els.siteNameLabel.textContent = tab.title || "แท็บระบบเบราว์เซอร์";
       if (els.urlEditRow) els.urlEditRow.classList.remove("hidden");
       renderPreviewThumbnail("", "L");
+      refreshDuplicateWarningUi("");
       return null;
     }
 
+    const socialWarn =
+      typeof api.getSocialPostLinkWarning === "function" ? api.getSocialPostLinkWarning(rawUrl) : null;
+    if (socialWarn) {
+      state.activeTabId = tab.id || null;
+      applySocialLinkWarningUi(socialWarn, { autoExpand: true, clearInput: true });
+      els.titleInput.value = "";
+      els.siteNameLabel.textContent = `${socialWarn.platform} · รอวางลิงก์แชร์ของโพสต์`;
+      renderPreviewThumbnail(tab.favIconUrl || "", socialWarn.platform);
+      refreshDuplicateWarningUi("");
+      return null;
+    }
+
+    applySocialLinkWarningUi(null);
     state.activeTabId = tab.id || null;
     els.urlInput.value = rawUrl;
-    els.titleInput.value = (tab.title || "").trim();
+    refreshDuplicateWarningUi(rawUrl);
+    const rawTabTitle = (tab.title || "").trim();
+    const isTabGeneric =
+      typeof api.isGenericPlatformTitle === "function" && api.isGenericPlatformTitle(rawTabTitle, rawUrl);
+    state.tabDefaultTitle = isTabGeneric ? "" : rawTabTitle;
+    state.autoFilledTitle = state.tabDefaultTitle;
+    els.titleInput.value = isTabGeneric ? "" : rawTabTitle;
     const domain = formatDomainDisplay(rawUrl);
     els.siteNameLabel.textContent = domain;
     renderPreviewThumbnail(tab.favIconUrl || "", domain);
@@ -996,8 +1199,9 @@
         state.domMeta = domMeta;
         state.domMetaUrl = rawUrl;
         if (domMeta) {
-          if (domMeta.title && (!els.titleInput.value || domMeta.title.length > els.titleInput.value.length)) {
+          if (shouldOverwritePopupTitle(els.titleInput.value.trim(), domMeta.title, rawUrl, false)) {
             els.titleInput.value = domMeta.title;
+            state.autoFilledTitle = domMeta.title;
           }
           if (domMeta.site_name) {
             els.siteNameLabel.textContent = formatDomainDisplay(rawUrl, domMeta.site_name);
@@ -1077,9 +1281,9 @@
       state.reminder.viewYearMonth = getTodayIsoForTimezone().slice(0, 7);
     }
     renderReminderPicker();
-    const userDisplay = (cachedUser && (cachedUser.display_name || cachedUser.email)) || "บัญชี Sharely";
+    const userDisplay = (cachedUser && (cachedUser.display_name || cachedUser.email)) || "บัญชี Sherlink";
     if (els.userLabel) {
-      els.userLabel.textContent = `👤 ${userDisplay}`;
+      els.userLabel.textContent = `${userDisplay}`;
     }
 
     renderFoldersDropdown(cache.folders || []);
@@ -1105,6 +1309,7 @@
     state.cachedFolders = [];
     state.cachedTags = [];
     state.allRecentItems = [];
+    state.duplicateCheckItems = [];
     state.cachedUser = null;
     state.userTimezone = DEFAULT_USER_TIMEZONE;
     state.lastSavedItemId = null;
@@ -1136,6 +1341,9 @@
     if (els.previewSourceBadge) els.previewSourceBadge.textContent = "";
     if (els.offlineQueueBar) els.offlineQueueBar.classList.add("hidden");
     if (els.reminderPickerCard) els.reminderPickerCard.classList.add("hidden");
+    if (els.socialFeedWarningCard) els.socialFeedWarningCard.classList.add("hidden");
+    if (els.dupLinkWarningCard) els.dupLinkWarningCard.classList.add("hidden");
+    if (els.dupLinkWarningText) els.dupLinkWarningText.textContent = "";
     if (els.feedbackBanner) els.feedbackBanner.classList.add("hidden");
   }
 
@@ -1161,7 +1369,7 @@
       });
       if (!tabs.length) {
         openSharelyWeb();
-        showBanner("เปิดเว็บ Sharely แล้ว — กรุณาล็อกอินในเว็บแล้วกด 'เชื่อมต่อจากหน้าเว็บ Sharely' อีกครั้ง", "info");
+        showBanner("เปิดเว็บ Sherlink แล้ว — กรุณาล็อกอินในเว็บแล้วกด 'เชื่อมต่อจากหน้าเว็บ Sherlink' อีกครั้ง", "info");
         return;
       }
       for (const tab of tabs) {
@@ -1206,7 +1414,7 @@
             const nextSession = await api.getSessionState();
             els.backendUrlInput.value = nextSession.backendUrl;
             enterSaverView({ user: profile }, await api.getWorkspaceCache(), null);
-            showBanner("เชื่อมต่อบัญชีจากหน้าเว็บ Sharely สำเร็จแล้ว!", "success");
+            showBanner("เชื่อมต่อบัญชีจากหน้าเว็บ Sherlink สำเร็จแล้ว!", "success");
             return;
           }
         } catch (err) {
@@ -1217,7 +1425,7 @@
           // Next tab
         }
       }
-      showBanner("พบแท็บ Sharely แต่ยังไม่ได้เข้าสู่ระบบ — กรุณาล็อกอินในหน้าเว็บก่อน แล้วลองอีกครั้ง", "error");
+      showBanner("พบแท็บ Sherlink แต่ยังไม่ได้เข้าสู่ระบบ — กรุณาล็อกอินในหน้าเว็บก่อน แล้วลองอีกครั้ง", "error");
     } finally {
       els.webConnectBtn.disabled = false;
     }
@@ -1317,7 +1525,6 @@
   async function handleCreateFolder() {
     const startGen = getSessionGen();
     const name = els.newFolderName.value.trim();
-    const emoji = els.newFolderEmoji.value.trim() || "📁";
     if (!name) return;
     const startSess = await api.getSessionState();
     if (isSessionStale(startGen) || !startSess.accessToken) return;
@@ -1326,7 +1533,7 @@
     try {
       const folder = await api.apiRequest("/api/folders", {
         method: "POST",
-        body: { name, emoji },
+        body: { name },
       });
       if (isSessionStale(startGen)) return;
       state.selectedFolderId = folder.id;
@@ -1356,7 +1563,14 @@
     const url = els.urlInput.value.trim();
     if (!api.isSaveableHttpUrl(url)) {
       if (els.urlEditRow) els.urlEditRow.classList.remove("hidden");
-      showBanner("กรุณากรอก URL ที่ขึ้นต้นด้วย http:// หรือ https://", "error");
+      showBanner("กรุณากรอกลิงก์ของโพสต์ที่ขึ้นต้นด้วย http:// หรือ https://", "error");
+      return;
+    }
+    const socialWarn =
+      typeof api.getSocialPostLinkWarning === "function" ? api.getSocialPostLinkWarning(url) : null;
+    if (socialWarn) {
+      applySocialLinkWarningUi(socialWarn, { autoExpand: true, clearInput: false });
+      showBanner(socialWarn.message, "error");
       return;
     }
 
@@ -1374,16 +1588,39 @@
       (activePreviewMeta && (activePreviewMeta.image_url || activePreviewMeta.thumbnail_url)) || "";
     const previewMedia = normalizeMediaUrlList(activePreviewMeta && activePreviewMeta.media_items, previewImage);
     const domMedia = normalizeMediaUrlList(activeDomMeta && activeDomMeta.media_items);
-    const mergedMedia = previewMedia.length ? previewMedia : domMedia;
-    const coverImage = previewImage || mergedMedia[0] || undefined;
+    const isMetaSoc = /instagram\.com|facebook\.com|fb\.watch/i.test(url);
+    const isStructuredSocial = isMetaSoc || /youtube\.com|youtu\.be|tiktok\.com/i.test(url);
+    const mergedMedia = [];
+    const seenMerged = new Set();
+    const primaryList = previewMedia.length
+      ? previewMedia
+      : domMedia;
+    const secondaryList =
+      previewMedia.length && !isStructuredSocial
+        ? domMedia
+        : previewMedia.length && isMetaSoc && domMedia.length > previewMedia.length
+          ? domMedia.filter((u) => !/[?&]stp=c\d+\.\d+\.\d+\.\d+/i.test(u))
+          : [];
+    for (const u of [...primaryList, ...secondaryList]) {
+      if (!u || seenMerged.has(u) || mergedMedia.length >= 5) continue;
+      seenMerged.add(u);
+      mergedMedia.push(u);
+    }
+    const coverImage = mergedMedia[0] || previewImage || undefined;
     const tags = parseTagList();
+    const rawSubmittedTitle = els.titleInput.value.trim();
+    const safeSubmittedTitle =
+      rawSubmittedTitle &&
+      (typeof api.isGenericPlatformTitle !== "function" || !api.isGenericPlatformTitle(rawSubmittedTitle, url))
+        ? rawSubmittedTitle
+        : undefined;
 
     const payload = {
       url,
-      title: els.titleInput.value.trim() || undefined,
+      title: safeSubmittedTitle,
       description:
-        (activePreviewMeta && activePreviewMeta.description) ||
         (activeDomMeta && activeDomMeta.description) ||
+        (activePreviewMeta && activePreviewMeta.description) ||
         undefined,
       note: els.noteInput.value.trim() || undefined,
       folder_id: state.selectedFolderId || els.folderSelect.value || undefined,
@@ -1412,13 +1649,17 @@
       state.lastSavedItemId = saved.id;
       els.aiResultBox.classList.add("hidden");
       els.aiResultBox.textContent = "";
-      els.savedTitleLabel.textContent = saved.deduplicated ? "✓ อัปเดตลิงก์เดิมในคลังแล้ว" : "✓ บันทึกลิงก์แล้ว";
+      els.savedTitleLabel.textContent = saved.deduplicated
+        ? "ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)"
+        : "บันทึกลิงก์แล้ว";
       els.savedMetaText.textContent = `${saved.platform || "web"} · ${formatDomainDisplay(saved.url || url)}`;
       els.savedResultCard.classList.remove("hidden");
       els.blockedTabCard.classList.add("hidden");
+      if (els.dupLinkWarningCard) els.dupLinkWarningCard.classList.add("hidden");
 
       // Optimistically update in-memory & cached recent items without blocking on a repeat GET
-      const mergedRecent = [saved, ...state.allRecentItems.filter((item) => item && item.id !== saved.id)].slice(0, 50);
+      const baseDupItems = state.duplicateCheckItems.length ? state.duplicateCheckItems : state.allRecentItems;
+      const mergedRecent = [saved, ...baseDupItems.filter((item) => item && item.id !== saved.id)].slice(0, 50);
       renderRecentItems(mergedRecent);
       if (tags.length) {
         for (const tagName of tags) {
@@ -1472,7 +1713,11 @@
     const startSess = await api.getSessionState();
     if (isSessionStale(startGen) || !startSess.accessToken) return;
     els.aiSummarizeBtn.disabled = true;
-    els.aiSummarizeBtn.textContent = "กำลังสรุป...";
+    if (els.aiSummarizeLabel) {
+      els.aiSummarizeLabel.textContent = "กำลังสรุป...";
+    } else {
+      els.aiSummarizeBtn.textContent = "กำลังสรุป...";
+    }
     try {
       const resp = await api.apiRequest("/api/ai/summarize", {
         method: "POST",
@@ -1493,7 +1738,11 @@
       els.aiResultBox.classList.remove("hidden");
     } finally {
       els.aiSummarizeBtn.disabled = false;
-      els.aiSummarizeBtn.textContent = "✨ สรุปด้วย AI";
+      if (els.aiSummarizeLabel) {
+        els.aiSummarizeLabel.textContent = "สรุปด้วย AI";
+      } else {
+        els.aiSummarizeBtn.textContent = "สรุปด้วย AI";
+      }
     }
   }
 
@@ -1635,11 +1884,36 @@
       });
     }
 
+    let urlPreviewTimer = null;
     els.urlInput.addEventListener("input", () => {
+      clearTimeout(urlPreviewTimer);
       const nextUrl = els.urlInput.value.trim();
+      refreshDuplicateWarningUi(nextUrl);
+      if (els.savedResultCard) {
+        els.savedResultCard.classList.add("hidden");
+      }
+      if (!nextUrl) {
+        if (els.socialFeedWarningCard && !els.socialFeedWarningCard.classList.contains("hidden")) {
+          if (els.saveItemBtn) {
+            els.saveItemBtn.disabled = true;
+            els.saveItemBtn.textContent = "กรุณาวางลิงก์แชร์ของโพสต์ก่อนบันทึก";
+          }
+        }
+        return;
+      }
+      const socialWarn =
+        typeof api.getSocialPostLinkWarning === "function" ? api.getSocialPostLinkWarning(nextUrl) : null;
+      if (socialWarn) {
+        applySocialLinkWarningUi(socialWarn, { autoExpand: true, clearInput: false });
+        return;
+      }
+      applySocialLinkWarningUi(null);
       if (api.isSaveableHttpUrl(nextUrl)) {
         els.blockedTabCard.classList.add("hidden");
         els.siteNameLabel.textContent = formatDomainDisplay(nextUrl);
+        urlPreviewTimer = setTimeout(() => {
+          void fetchPreviewForUrl(nextUrl, false);
+        }, 350);
       }
       if ((state.previewUrl && state.previewUrl !== nextUrl) || (state.domMetaUrl && state.domMetaUrl !== nextUrl)) {
         resetPreviewMetadata();
@@ -1649,6 +1923,15 @@
     els.refreshPreviewBtn.addEventListener("click", () => {
       void fetchPreviewForUrl(els.urlInput.value.trim(), true);
     });
+
+    if (els.titleInput) {
+      els.titleInput.addEventListener("input", () => {
+        if (els.titleInput.value.trim() !== state.autoFilledTitle) {
+          state.autoFilledTitle = "";
+          state.tabDefaultTitle = "";
+        }
+      });
+    }
 
     els.toggleNewFolderBtn.addEventListener("click", () => {
       els.newFolderBox.classList.toggle("hidden");

@@ -139,7 +139,7 @@ def verify_mcp_token(raw_token: str, db: Any = None) -> str:
 resolve_user_id_from_token = verify_mcp_token
 
 
-mcp = FastMCP("Just-Save-It MCP Server") if FastMCP is not Any else None
+mcp = FastMCP("Sherlink MCP Server") if FastMCP is not Any else None
 
 
 # =====================================================================
@@ -344,7 +344,10 @@ def update_item(
 
     updates: Dict[str, Any] = {}
     if title is not None:
-        updates["title"] = clean_text_field(title, unescape_html=True)
+        cleaned_title = clean_text_field(title, unescape_html=True)
+        if not cleaned_title:
+            raise ValueError("title cannot be empty.")
+        updates["title"] = cleaned_title
     if note is not None:
         updates["note"] = clean_text_field(note, unescape_html=False)
     if folder_id is not None:
@@ -356,6 +359,8 @@ def update_item(
                 role = get_folder_role(db, user_id, target_fid)
                 if role not in ("owner", "editor"):
                     raise PermissionError("Access denied: You need owner or editor permission in the target folder.")
+            updates["is_pinned"] = False
+            updates["pinned_at"] = None
         updates["folder_id"] = target_fid
     if status is not None:
         if status not in ("inbox", "todo", "done", "archived"):

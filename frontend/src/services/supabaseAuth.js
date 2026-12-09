@@ -96,7 +96,7 @@ function extractUserSummary(user, claims = null) {
   const meta = user?.user_metadata || {};
   const email = user?.email || claims?.email || "";
   const displayName =
-    meta.display_name || meta.full_name || meta.name || (email ? email.split("@")[0] : "ผู้ใช้ Sharely");
+    meta.display_name || meta.full_name || meta.name || (email ? email.split("@")[0] : "ผู้ใช้ Sherlink");
   return {
     id: user?.id || claims?.sub || "",
     email,
@@ -134,6 +134,14 @@ async function fetchGoTrueJson({ supabaseUrl, supabaseAnonKey, path, method = "P
     return { ok: false, status: resp.status, error: errMsg, data: parsed };
   }
   return { ok: true, status: resp.status, data: parsed };
+}
+
+function isTransientAuthError(error) {
+  if (!error) return false;
+  const status = Number(error?.status);
+  if (error?.name === "AuthRetryableFetchError" || error instanceof TypeError) return true;
+  if (!status || status === 0 || status >= 500) return true;
+  return /failed to fetch|networkerror|load failed|timeout/i.test(String(error?.message || ""));
 }
 
 export const supabaseAuth = {
@@ -391,33 +399,83 @@ export const supabaseAuth = {
   async refreshSession(config, refreshToken = "") {
     const client = await getSupabaseBrowserClient(config);
     if (client) {
-      const { data, error } = refreshToken
-        ? await client.auth.refreshSession({ refresh_token: refreshToken })
-        : await client.auth.refreshSession();
-      if (error || !data?.session?.access_token) {
-        return { ok: false, status: error?.status || 401, error: error?.message || "Session refresh failed" };
+      try {
+        const { data: curData } = await client.auth.getSession().catch(() => ({ data: null }));
+        const curSession = curData?.session || null;
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (curSession?.access_token) {
+          const claims = extractClaimsSummary(curSession.access_token);
+          if (claims?.exp && claims.exp - nowSec > 120) {
+            return {
+              ok: true,
+              status: 200,
+              data: {
+                access_token: curSession.access_token,
+                refresh_token: curSession.refresh_token || refreshToken,
+                user: extractUserSummary(curSession.user, claims),
+                claims,
+              },
+            };
+          }
+        }
+        const sdkHasRefresh = Boolean(curSession?.refresh_token);
+        const { data, error } = sdkHasRefresh
+          ? await client.auth.refreshSession()
+          : refreshToken
+            ? await client.auth.refreshSession({ refresh_token: refreshToken })
+            : await client.auth.refreshSession();
+        if (error || !data?.session?.access_token) {
+          const transient = isTransientAuthError(error);
+          return {
+            ok: false,
+            status: transient ? 0 : Number(error?.status) || 401,
+            error: error?.message || "Session refresh failed",
+          };
+        }
+        const s = data.session;
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            access_token: s.access_token,
+            refresh_token: s.refresh_token || refreshToken,
+            user: extractUserSummary(data.user || s.user),
+            claims: extractClaimsSummary(s.access_token),
+          },
+        };
+      } catch (err) {
+        const transient = isTransientAuthError(err);
+        return {
+          ok: false,
+          status: transient ? 0 : Number(err?.status) || 401,
+          error: err?.message || "Session refresh failed",
+        };
       }
-      const s = data.session;
-      return {
-        ok: true,
-        status: 200,
-        data: {
-          access_token: s.access_token,
-          refresh_token: s.refresh_token,
-          user: extractUserSummary(data.user || s.user),
-          claims: extractClaimsSummary(s.access_token),
-        },
-      };
     }
 
     if (!refreshToken) return { ok: false, status: 401, error: "Missing refresh token" };
-    const res = await fetchGoTrueJson({
-      ...config,
-      path: "/token?grant_type=refresh_token",
-      method: "POST",
-      body: { refresh_token: refreshToken },
-    });
-    if (!res.ok) return res;
+    let res;
+    try {
+      res = await fetchGoTrueJson({
+        ...config,
+        path: "/token?grant_type=refresh_token",
+        method: "POST",
+        body: { refresh_token: refreshToken },
+      });
+    } catch (err) {
+      const transient = isTransientAuthError(err);
+      return {
+        ok: false,
+        status: transient ? 0 : Number(err?.status) || 401,
+        error: err?.message || "Session refresh failed",
+      };
+    }
+    if (!res.ok) {
+      if (Number(res.status) >= 500) {
+        return { ...res, status: 0 };
+      }
+      return res;
+    }
     const accessToken = res.data?.access_token || "";
     return {
       ok: true,

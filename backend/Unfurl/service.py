@@ -3,7 +3,8 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+import urllib.parse
 
 from fastapi import HTTPException, status
 
@@ -13,9 +14,14 @@ from Database.text_hygiene import canonicalize_url, clean_text_field, compute_ur
 from .extractors import (
     MAX_MEDIA_ITEMS,
     _VALID_CONTENT_TYPES,
+    _image_asset_dedup_key,
+    _is_cropped_meta_image_url,
+    extract_instagram_playable_video_url,
     extract_unfurl_metadata,
     filter_and_cap_images,
+    is_generic_or_noisy_title,
     is_junk_image_url,
+    is_profile_or_page_url,
 )
 from .security import (
     SlidingWindowRateLimiter,
@@ -23,7 +29,7 @@ from .security import (
     sanitize_external_url,
     validate_embed_url,
 )
-from .webp_storage import StorageUploaderFn, process_and_upload_cover
+from .webp_storage import StorageUploaderFn, build_cover_storage_path, process_and_upload_cover
 
 logger = logging.getLogger("just_save_it.unfurl.service")
 
@@ -41,8 +47,9 @@ def find_recent_unfurl_cache(
     exclude_item_id: Optional[str] = None,
     ttl_days: int = UNFURL_CACHE_TTL_DAYS,
     now_utc: Optional[datetime] = None,
+    user_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Return freshest unfurled item with matching url_hash within ttl_days (cross-user)."""
+    """Return freshest unfurled item with matching url_hash within ttl_days (isolating private/social rows per user)."""
     query = db.table("items").select("*").eq("url_hash", url_hash)
     if callable(getattr(query, "in_", None)):
         query = query.in_("enrich_status", ["unfurled", "done"])
@@ -65,9 +72,36 @@ def find_recent_unfurl_cache(
             continue
         if row.get("enrich_status") not in ("unfurled", "done"):
             continue
+        if row.get("enrich_error"):
+            continue
         row_plat = str(row.get("platform") or "").lower()
+        row_url = str(row.get("canonical_url") or row.get("url") or "").lower()
+        is_meta_social = (
+            row_plat in ("instagram", "facebook")
+            or "instagram.com" in row_url
+            or "facebook.com" in row_url
+            or "fb.watch" in row_url
+        )
+        if is_meta_social:
+            row_owner = str(row.get("owner_id") or "").strip()
+            if not user_id or not row_owner or row_owner != str(user_id).strip():
+                continue
         row_desc = str(row.get("description") or "").strip()
-        if row_plat == "youtube" and (not row_desc or row_desc.startswith("By ")):
+        if (row_plat == "youtube" or "youtube.com" in row_url or "youtu.be" in row_url) and (
+            not row_desc or row_desc.startswith(("By ", "วิดีโอ YouTube"))
+        ):
+            continue
+        if "/photo/" in row_url and "tiktok.com" in row_url and (
+            not row_desc or row_desc.startswith("@") or row.get("embed_url")
+        ):
+            continue
+        if is_generic_or_noisy_title(row.get("title"), row_plat, row_url):
+            continue
+        row_media = row.get("media_items") or []
+        row_img_str = str(row.get("image_url") or "").strip()
+        if is_meta_social and "lookaside.fbsbx.com" in row_img_str.lower():
+            continue
+        if is_meta_social and any(isinstance(u, str) and _is_cropped_meta_image_url(u) for u in row_media[1:]):
             continue
         unfurled_dt = _parse_iso(row.get("unfurled_at"))
         if unfurled_dt is None or unfurled_dt < cutoff:
@@ -79,20 +113,101 @@ def find_recent_unfurl_cache(
     return best_row
 
 
-def _sanitize_cached_payload(donor: Dict[str, Any], base_url: str) -> Dict[str, Any]:
-    raw_media = donor.get("media_items") or []
+def _extract_clean_media(
+    row: Dict[str, Any],
+    base_url: str,
+    *,
+    allow_profile_avatars: Optional[bool] = None,
+) -> Tuple[Optional[str], List[str]]:
+    raw_media = row.get("media_items") or []
     if not isinstance(raw_media, list):
         raw_media = []
+    norm_media: List[str] = []
+    for entry in raw_media:
+        if isinstance(entry, str):
+            norm_media.append(entry)
+        elif isinstance(entry, dict):
+            cand = entry.get("media_url") or entry.get("url") or entry.get("thumbnail_url")
+            if isinstance(cand, str):
+                norm_media.append(cand)
 
-    capped_media = filter_and_cap_images(raw_media, base_url=base_url, max_images=MAX_MEDIA_ITEMS)
-    raw_cover = donor.get("image_url")
+    allow_avatars = (
+        is_profile_or_page_url(base_url)
+        if allow_profile_avatars is None
+        else allow_profile_avatars
+    )
+    capped_media = filter_and_cap_images(
+        norm_media,
+        base_url=base_url,
+        max_images=MAX_MEDIA_ITEMS,
+        allow_profile_avatars=allow_avatars,
+    )
+    raw_cover = row.get("image_url")
     cover_candidate = sanitize_external_url(raw_cover) if isinstance(raw_cover, str) else None
-    if cover_candidate and not is_junk_image_url(cover_candidate):
+    if cover_candidate and not is_junk_image_url(cover_candidate, allow_profile_avatars=allow_avatars):
         cover_clean: Optional[str] = cover_candidate
         if not capped_media or capped_media[0] != cover_clean:
             capped_media = [cover_clean, *[u for u in capped_media if u != cover_clean]][:MAX_MEDIA_ITEMS]
     else:
         cover_clean = capped_media[0] if capped_media else None
+    return cover_clean, capped_media
+
+
+def _is_already_stored_cover(image_url: Optional[str], url_hash: str) -> bool:
+    if not image_url or not url_hash:
+        return False
+    try:
+        target_suffix = f"/{build_cover_storage_path(url_hash)}"
+        parsed = urllib.parse.urlparse(image_url)
+        return (parsed.path or "").endswith(target_suffix)
+    except ValueError:
+        return False
+
+
+def _resolve_media_with_existing(
+    candidate_cover: Optional[str],
+    candidate_media: List[str],
+    existing_cover: Optional[str],
+    existing_media: List[str],
+    platform: str,
+    *,
+    force_refresh: bool = False,
+) -> Tuple[Optional[str], List[str], bool]:
+    """Preserve existing non-junk images when unfurl finds none, or keep Meta multi-image DOM galleries."""
+    if not candidate_cover and not candidate_media and (existing_cover or existing_media):
+        return existing_cover, list(existing_media), True
+    if (
+        platform in ("instagram", "facebook")
+        and not force_refresh
+        and existing_media
+    ):
+        lead = candidate_cover or existing_cover
+        candidate_asset_keys = {_image_asset_dedup_key(u) for u in candidate_media if u}
+        if candidate_cover:
+            candidate_asset_keys.add(_image_asset_dedup_key(candidate_cover))
+        extras: List[str] = []
+        for u in existing_media[1:]:
+            if not u or u == lead:
+                continue
+            if _image_asset_dedup_key(u) in candidate_asset_keys:
+                continue
+            if _is_cropped_meta_image_url(u) or "lookaside.fbsbx.com" in u.lower():
+                continue
+            extras.append(u)
+        candidate_total = ([lead, *extras] if lead else extras)[:MAX_MEDIA_ITEMS]
+        if len(candidate_total) > len(candidate_media):
+            return lead, candidate_total, False
+    return candidate_cover, list(candidate_media), False
+
+
+def _sanitize_cached_payload(donor: Dict[str, Any], base_url: str) -> Dict[str, Any]:
+    effective_base = str(donor.get("canonical_url") or base_url)
+    allow_avatars = is_profile_or_page_url(effective_base)
+    cover_clean, capped_media = _extract_clean_media(
+        donor,
+        base_url=effective_base,
+        allow_profile_avatars=allow_avatars,
+    )
 
     embed_type = str(donor.get("embed_type") or "none")
     embed_url = validate_embed_url(embed_type, donor.get("embed_url"))
@@ -123,6 +238,7 @@ async def preview_url_readonly(
     db: Any,
     raw_url: str,
     force_refresh: bool = False,
+    user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return read-only preview for a URL (30/min rate-limited at router) with 0 DB/Storage writes."""
     canon_url = canonicalize_url(raw_url)
@@ -134,28 +250,39 @@ async def preview_url_readonly(
     url_hash = compute_url_hash(canon_url)
 
     if not force_refresh and db is not None:
-        donor = find_recent_unfurl_cache(db, url_hash)
+        donor = find_recent_unfurl_cache(db, url_hash, user_id=user_id)
         if donor is not None:
             cached_data = _sanitize_cached_payload(donor, base_url=canon_url)
-            return {
-                "url": raw_url.strip(),
-                "canonical_url": canon_url,
-                "url_hash": url_hash,
-                "title": cached_data["title"] or canon_url,
-                "description": cached_data["description"],
-                "image_url": cached_data["image_url"],
-                "media_items": cached_data["media_items"],
-                "embed_type": cached_data["embed_type"],
-                "embed_url": cached_data["embed_url"],
-                "site_name": cached_data["site_name"],
-                "favicon_url": cached_data["favicon_url"],
-                "content_type": cached_data["content_type"] or "link",
-                "platform": cached_data["platform"] or "web",
-                "cached": True,
-            }
+            canon_lower = canon_url.lower()
+            is_youtube_url = "youtube.com" in canon_lower or "youtu.be" in canon_lower
+            cached_desc = str(cached_data.get("description") or "").strip()
+            stale_yt_donor = is_youtube_url and (not cached_desc or cached_desc.startswith(("By ", "วิดีโอ YouTube")))
+            cached_plat = str(cached_data.get("platform") or "").lower()
+            is_meta_donor = cached_plat in ("facebook", "instagram") or any(
+                h in canon_lower for h in ("facebook.com", "fb.watch", "instagram.com")
+            )
+            stale_meta_donor = is_meta_donor and not cached_data["image_url"] and not cached_data["media_items"]
+            if not stale_yt_donor and not stale_meta_donor:
+                return {
+                    "url": raw_url.strip(),
+                    "canonical_url": canon_url,
+                    "url_hash": url_hash,
+                    "title": cached_data["title"] or canon_url,
+                    "description": cached_data["description"],
+                    "image_url": cached_data["image_url"],
+                    "media_items": cached_data["media_items"],
+                    "embed_type": cached_data["embed_type"],
+                    "embed_url": cached_data["embed_url"],
+                    "site_name": cached_data["site_name"],
+                    "favicon_url": cached_data["favicon_url"],
+                    "content_type": cached_data["content_type"] or "link",
+                    "platform": cached_data["platform"] or "web",
+                    "preview_status": "ok",
+                    "cached": True,
+                }
 
     try:
-        result = await extract_unfurl_metadata(canon_url, fetch_full_description=force_refresh)
+        result = await extract_unfurl_metadata(canon_url, fetch_full_description=True)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -181,21 +308,45 @@ async def preview_url_readonly(
         "favicon_url": result.favicon_url,
         "content_type": result.content_type or "link",
         "platform": result.platform,
+        "preview_status": result.preview_status,
         "cached": False,
     }
 
 
-def _should_replace_title(item: Dict[str, Any], force_refresh: bool) -> bool:
+def _should_replace_title(
+    item: Dict[str, Any],
+    force_refresh: bool,
+    *,
+    candidate_title: Optional[str] = None,
+    platform: str = "",
+    canon_url: str = "",
+) -> bool:
     if force_refresh:
         return True
     current_title = (item.get("title") or "").strip()
-    if not current_title:
+    eff_plat = (platform or str(item.get("platform") or "")).lower()
+    eff_url = canon_url or str(item.get("canonical_url") or item.get("url") or "")
+    if is_generic_or_noisy_title(current_title, eff_plat, eff_url):
         return True
-    return current_title in (
+    if current_title in (
         (item.get("url") or "").strip(),
         (item.get("canonical_url") or "").strip(),
         canonicalize_url(item.get("url") or ""),
-    )
+    ):
+        return True
+    if candidate_title and eff_plat in ("instagram", "facebook", "tiktok"):
+        if not is_generic_or_noisy_title(candidate_title, eff_plat, eff_url) and (
+            "\n" in current_title
+            or "\r" in current_title
+            or "บน Instagram:" in current_title
+            or "on Instagram:" in current_title
+            or current_title.endswith("| Facebook")
+            or current_title.endswith("| TikTok")
+            or "ความรู้สึก" in current_title
+            or "ยอดดู" in current_title
+        ):
+            return True
+    return False
 
 
 def _should_replace_description(
@@ -210,7 +361,16 @@ def _should_replace_description(
         return False
     if force_refresh or not old_desc:
         return True
-    return platform == "youtube" and old_desc.startswith("By ") and not candidate.startswith("By ")
+    if platform == "youtube" and old_desc.startswith(("By ", "วิดีโอ YouTube")) and not candidate.startswith(("By ", "วิดีโอ YouTube")):
+        return True
+    if platform in ("instagram", "facebook", "tiktok"):
+        if old_desc.startswith(("@", "ช่อง TikTok ", "โพสต์จาก ")) and not candidate.startswith(("@", "ช่อง TikTok ", "โพสต์จาก ")):
+            return True
+        if old_desc.endswith(("...", "…", '".', "”.")) and len(candidate) >= len(old_desc) - 2:
+            return True
+        if len(candidate) > len(old_desc) + 20:
+            return True
+    return False
 
 
 async def enrich_item(
@@ -230,27 +390,57 @@ async def enrich_item(
         item = dict(res.data[0])
     raw_url = item.get("canonical_url") or item.get("url") or ""
     canon_url = canonicalize_url(raw_url)
-    url_hash = compute_url_hash(canon_url)
+    lookup_hash = compute_url_hash(canon_url)
+    dedup_hash = str(item.get("url_hash") or "").strip() or compute_url_hash(str(item.get("url") or canon_url))
     now_iso = _now_utc().isoformat()
     next_enrich_status = "done" if item.get("ai_summary") else "unfurled"
 
     old_desc = str(item.get("description") or "").strip()
     old_plat = str(item.get("platform") or "").lower()
+    existing_cover, existing_media = _extract_clean_media(item, base_url=canon_url)
     canon_lower = canon_url.lower()
     needs_yt_full_desc = (
         old_plat == "youtube" or "youtube.com" in canon_lower or "youtu.be" in canon_lower
-    ) and old_desc.startswith("By ")
+    ) and (not old_desc or old_desc.startswith(("By ", "วิดีโอ YouTube")))
 
-    # 1. Cross-user 7-day cache check
+    # 1. Cross-user 7-day cache check (same-user isolated for social platforms)
+    owner_id = str(item.get("owner_id") or "").strip() or None
     if not force_refresh:
-        donor = find_recent_unfurl_cache(db, url_hash, exclude_item_id=item_id)
+        donor = find_recent_unfurl_cache(db, lookup_hash, exclude_item_id=item_id, user_id=owner_id)
+        if donor is None and dedup_hash != lookup_hash:
+            donor = find_recent_unfurl_cache(db, dedup_hash, exclude_item_id=item_id, user_id=owner_id)
         if donor is not None:
             cached_data = _sanitize_cached_payload(donor, base_url=canon_url)
+            cached_plat = str(cached_data.get("platform") or old_plat or "").lower()
+            cached_desc = str(cached_data.get("description") or "").strip()
+            if needs_yt_full_desc and (not cached_desc or cached_desc.startswith(("By ", "วิดีโอ YouTube"))):
+                donor = None
+            is_meta_donor = cached_plat in ("facebook", "instagram") or any(
+                h in canon_lower for h in ("facebook.com", "fb.watch", "instagram.com")
+            )
+            if (
+                donor is not None
+                and is_meta_donor
+                and not existing_cover
+                and not existing_media
+                and not cached_data["image_url"]
+                and not cached_data["media_items"]
+            ):
+                donor = None
+        if donor is not None:
+            cached_cover, cached_media, _ = _resolve_media_with_existing(
+                cached_data["image_url"],
+                cached_data["media_items"],
+                existing_cover,
+                existing_media,
+                cached_plat,
+                force_refresh=False,
+            )
             updates: Dict[str, Any] = {
-                "canonical_url": canon_url,
-                "url_hash": url_hash,
-                "image_url": cached_data["image_url"],
-                "media_items": cached_data["media_items"],
+                "canonical_url": str(donor.get("canonical_url") or canon_url),
+                "url_hash": dedup_hash,
+                "image_url": cached_cover,
+                "media_items": cached_media,
                 "embed_type": cached_data["embed_type"],
                 "embed_url": cached_data["embed_url"],
                 "site_name": cached_data["site_name"],
@@ -262,9 +452,17 @@ async def enrich_item(
                 "unfurled_at": cached_data["unfurled_at"] or now_iso,
                 "updated_at": now_iso,
             }
-            if _should_replace_title(item, force_refresh=False) and cached_data["title"]:
+            if (
+                _should_replace_title(
+                    item,
+                    force_refresh=False,
+                    candidate_title=cached_data["title"],
+                    platform=cached_plat,
+                    canon_url=canon_url,
+                )
+                and cached_data["title"]
+            ):
                 updates["title"] = cached_data["title"]
-            cached_plat = str(cached_data.get("platform") or old_plat or "").lower()
             if _should_replace_description(old_desc, cached_data["description"], cached_plat):
                 updates["description"] = cached_data["description"]
 
@@ -279,29 +477,59 @@ async def enrich_item(
 
     # 2. Live 0-token extraction + Cover #1 WebP upload
     try:
-        result = await extract_unfurl_metadata(
-            canon_url, fetch_full_description=bool(force_refresh or needs_yt_full_desc)
+        needs_tiktok_full_desc = (old_plat == "tiktok" or "tiktok.com" in canon_lower) and (
+            not old_desc or old_desc.startswith(("@", "ช่อง TikTok ")) or "/photo/" in canon_lower
         )
-        final_cover, uploaded_to_storage = await process_and_upload_cover(
+        result = await extract_unfurl_metadata(
+            canon_url,
+            fetch_full_description=bool(force_refresh or needs_yt_full_desc or needs_tiktok_full_desc),
+        )
+        cover_source, media_source, preserved_from_existing = _resolve_media_with_existing(
             result.image_url,
-            url_hash=url_hash,
-            db=db,
-            storage_uploader=storage_uploader,
+            result.media_items,
+            existing_cover,
+            existing_media,
+            str(result.platform or old_plat or "").lower(),
+            force_refresh=force_refresh,
         )
 
-        final_media = list(result.media_items)
+        if preserved_from_existing and _is_already_stored_cover(cover_source, dedup_hash):
+            final_cover, uploaded_to_storage = cover_source, False
+        else:
+            final_cover, uploaded_to_storage = await process_and_upload_cover(
+                cover_source,
+                url_hash=dedup_hash,
+                db=db,
+                storage_uploader=storage_uploader,
+            )
+
+        final_media = list(media_source)
         if final_cover:
             exclude_urls = {final_cover}
-            if uploaded_to_storage and result.image_url:
-                exclude_urls.add(result.image_url)
-            final_media = [final_cover, *[u for u in final_media if u not in exclude_urls]][:MAX_MEDIA_ITEMS]
+            exclude_asset_keys = set()
+            if uploaded_to_storage and cover_source:
+                exclude_urls.add(cover_source)
+                source_key = _image_asset_dedup_key(cover_source)
+                if source_key[0] != "exact":
+                    exclude_asset_keys.add(source_key)
+            final_media = [
+                final_cover,
+                *[
+                    u
+                    for u in final_media
+                    if u not in exclude_urls and _image_asset_dedup_key(u) not in exclude_asset_keys
+                ],
+            ][:MAX_MEDIA_ITEMS]
+        elif final_media:
+            final_cover = final_media[0]
 
         safe_embed_url = validate_embed_url(result.embed_type, result.embed_url)
         safe_embed_type = result.embed_type if safe_embed_url else "none"
+        has_media = bool(final_cover or final_media)
 
         updates = {
             "canonical_url": result.canonical_url,
-            "url_hash": result.url_hash,
+            "url_hash": dedup_hash,
             "image_url": final_cover,
             "media_items": final_media,
             "embed_type": safe_embed_type,
@@ -311,13 +539,24 @@ async def enrich_item(
             "content_type": result.content_type or item.get("content_type"),
             "platform": result.platform or item.get("platform"),
             "enrich_status": next_enrich_status,
-            "enrich_error": None,
+            "enrich_error": "private_or_restricted"
+            if result.preview_status == "private_or_restricted" and not has_media
+            else None,
             "unfurled_at": now_iso,
             "updated_at": now_iso,
         }
-        if _should_replace_title(item, force_refresh=force_refresh) and result.title:
-            updates["title"] = result.title
         effective_plat = str(result.platform or old_plat or "").lower()
+        if (
+            _should_replace_title(
+                item,
+                force_refresh=force_refresh,
+                candidate_title=result.title,
+                platform=effective_plat,
+                canon_url=result.canonical_url or canon_url,
+            )
+            and result.title
+        ):
+            updates["title"] = result.title
         if _should_replace_description(
             old_desc, result.description, effective_plat, force_refresh=force_refresh
         ):
@@ -336,7 +575,7 @@ async def enrich_item(
         safe_err = redact_secrets_in_text(exc)[:500]
         fail_updates = {
             "canonical_url": canon_url,
-            "url_hash": url_hash,
+            "url_hash": dedup_hash,
             "enrich_status": "failed",
             "enrich_attempts": attempts,
             "enrich_error": safe_err,
@@ -377,6 +616,39 @@ async def refresh_item_preview_for_user(
         storage_uploader=storage_uploader,
         preloaded_item=item,
     )
+
+
+async def resolve_item_playable_video(
+    db: Any,
+    user_id: str,
+    item_id: str,
+    rate_limiter: Optional[SlidingWindowRateLimiter] = None,
+) -> Dict[str, Any]:
+    """Resolve a fresh direct `.mp4` video URL for playable IG items, or None to fall back to iframe."""
+    res = db.table("items").select("*").eq("id", item_id).execute()
+    if not res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found.")
+    item = dict(res.data[0])
+    if not can_access_item(db, user_id, item, require_editor=False):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    if rate_limiter is not None:
+        rate_limiter.enforce(user_id)
+
+    target_url = str(item.get("url") or item.get("embed_url") or "").strip()
+    video_url: Optional[str] = None
+    if target_url:
+        try:
+            video_url = await extract_instagram_playable_video_url(target_url)
+        except Exception as exc:
+            logger.debug("Playable video resolve fallback for %s: %s", item_id, redact_secrets_in_text(exc))
+            video_url = None
+
+    safe_embed = validate_embed_url(item.get("embed_type"), item.get("embed_url"))
+    return {
+        "item_id": item_id,
+        "video_url": video_url,
+        "embed_url": safe_embed,
+    }
 
 
 def _fetch_retryable_failed_items(db: Any, batch_limit: int, max_attempts: int) -> List[Dict[str, Any]]:

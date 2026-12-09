@@ -1,3 +1,9 @@
+import { formatRemindTimeAndZone, getDeviceTimezone } from "./itemHelpers";
+import {
+  cancelAllLocalRemindersSafe,
+  syncLocalRemindersWithOs,
+  type ReminderInput,
+} from "./notifications";
 import {
   classifyQueueFlushStatus,
   beginAuthLogin,
@@ -8,16 +14,25 @@ import {
   getAuthGeneration,
   getClearEpoch,
   isAuthEpochStale,
+  loadAiConfig,
   loadCachedWorkspace,
   loadOfflineQueue,
+  loadRegisteredPushDevice,
   loadSession,
+  mergeCachedReminders,
   peekPkceVerifier,
   recordAuthDebugEvent,
   removeCachedLinkItem,
+  removeCachedReminderByItemId,
   resolveSessionUserId,
   saveCachedWorkspace,
   savePkceVerifier,
+  saveRegisteredPushDevice,
   saveSession,
+  updateCachedReminders,
+  upsertCachedLinkItem,
+  upsertCachedReminder,
+  type MobileAiConfig,
   type MobileFolderItem,
   type MobileLinkItem,
   type MobileReminderItem,
@@ -26,9 +41,31 @@ import {
   type WorkflowStatus,
 } from "./storage";
 
-export const API_BASE = "https://just-save-it-api.onrender.com";
-export const SUPABASE_URL = "https://pnqjamwhgzqzvpiytcln.supabase.co";
+const RAW_ENV_API_BASE = (
+  typeof process !== "undefined" && process.env?.EXPO_PUBLIC_API_BASE_URL
+    ? String(process.env.EXPO_PUBLIC_API_BASE_URL).trim()
+    : ""
+).replace(/\/+$/, "");
+
+const RAW_ENV_SUPABASE_URL = (
+  typeof process !== "undefined" && process.env?.EXPO_PUBLIC_SUPABASE_URL
+    ? String(process.env.EXPO_PUBLIC_SUPABASE_URL).trim()
+    : ""
+).replace(/\/+$/, "");
+
+const RAW_ENV_SUPABASE_ANON_KEY =
+  typeof process !== "undefined" && process.env?.EXPO_PUBLIC_SUPABASE_ANON_KEY
+    ? String(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY).trim()
+    : "";
+
+export const API_BASE = /^https?:\/\//i.test(RAW_ENV_API_BASE)
+  ? RAW_ENV_API_BASE
+  : "https://just-save-it-api.onrender.com";
+export const SUPABASE_URL = /^https?:\/\//i.test(RAW_ENV_SUPABASE_URL)
+  ? RAW_ENV_SUPABASE_URL
+  : "https://pnqjamwhgzqzvpiytcln.supabase.co";
 export const SUPABASE_ANON_KEY =
+  RAW_ENV_SUPABASE_ANON_KEY ||
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBucWphbXdoZ3pxenZwaXl0Y2xuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ2NjAzMjIsImV4cCI6MjExMDIzNjMyMn0.4RfZtHD9-23dSQw2P6tWRz45mty5BumKWAKKBifbebw";
 
 export type JsonRecord = Record<string, unknown>;
@@ -51,7 +88,8 @@ type WorkspacePayload = {
   offline: boolean;
 };
 
-let _refreshInFlightPromise: Promise<boolean> | null = null;
+export type RefreshOutcome = "ok" | "invalid" | "transient";
+let _refreshInFlightPromise: Promise<RefreshOutcome> | null = null;
 let _refreshInFlightGen = -1;
 let _workspaceInFlightPromise: Promise<WorkspacePayload> | null = null;
 let _workspaceInFlightGen = -1;
@@ -513,16 +551,61 @@ export async function exchangeOAuthCode(code: string): Promise<ApiResult<StoredS
   }
 }
 
-export async function refreshSession(): Promise<boolean> {
+function decodeBase64Utf8(b64: string): string {
+  if (typeof atob === "function") {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(bytes);
+    return bin;
+  }
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const bytes: number[] = [];
+  const clean = b64.replace(/=+$/, "");
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = chars.indexOf(clean[i]);
+    const c1 = chars.indexOf(clean[i + 1]);
+    const c2 = clean[i + 2] !== undefined ? chars.indexOf(clean[i + 2]) : -1;
+    const c3 = clean[i + 3] !== undefined ? chars.indexOf(clean[i + 3]) : -1;
+    if (c0 < 0 || c1 < 0) break;
+    const n = (c0 << 18) | (c1 << 12) | ((Math.max(0, c2) & 63) << 6) | (Math.max(0, c3) & 63);
+    bytes.push((n >> 16) & 255);
+    if (c2 >= 0) bytes.push((n >> 8) & 255);
+    if (c3 >= 0) bytes.push(n & 255);
+  }
+  const arr = new Uint8Array(bytes);
+  if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(arr);
+  return String.fromCharCode(...bytes);
+}
+
+function decodeJwtExpSeconds(token: string): number | null {
+  try {
+    const parts = String(token || "").split(".");
+    if (parts.length !== 3) return null;
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const json = decodeBase64Utf8(padded);
+    if (!json) return null;
+    const parsed = JSON.parse(json) as { exp?: unknown };
+    return typeof parsed?.exp === "number" ? parsed.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshSessionDetailed(): Promise<RefreshOutcome> {
   const startGen = getAuthGeneration();
   const startClearEpoch = getClearEpoch();
   if (_refreshInFlightPromise && _refreshInFlightGen === startGen) {
     return _refreshInFlightPromise;
   }
-  const task = (async (): Promise<boolean> => {
+  const task = (async (): Promise<RefreshOutcome> => {
     const current = await loadSession();
-    if (!current?.refresh_token || getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
-      return false;
+    if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
+      return "transient";
+    }
+    if (!current?.refresh_token) {
+      return "invalid";
     }
     try {
       const resp = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
@@ -533,18 +616,37 @@ export async function refreshSession(): Promise<boolean> {
         },
         body: JSON.stringify({ refresh_token: current.refresh_token }),
       });
-      if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) return false;
+      if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) return "transient";
       const data = await parseJsonSafe(resp);
       const accessToken = typeof data?.access_token === "string" ? data.access_token : "";
-      if (!resp.ok || !accessToken) return false;
+      if (!resp.ok || !accessToken) {
+        if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+          // Check if Share Extension or another process already rotated the token in Shared Keychain
+          const latest = await loadSession().catch(() => null);
+          if (
+            latest?.access_token &&
+            latest.refresh_token &&
+            latest.refresh_token !== current.refresh_token &&
+            latest.access_token !== current.access_token
+          ) {
+            return "ok";
+          }
+          return "invalid";
+        }
+        return "transient";
+      }
       const rawUser = data?.user as JsonRecord | undefined;
       const rawMeta = rawUser?.user_metadata as JsonRecord | undefined;
-      if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) return false;
+      if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) return "transient";
+      const nextExp =
+        typeof data?.expires_at === "number"
+          ? data.expires_at
+          : decodeJwtExpSeconds(accessToken) ?? current.expires_at;
       const saved = await saveSession(
         {
           access_token: accessToken,
           refresh_token: typeof data?.refresh_token === "string" ? data.refresh_token : current.refresh_token,
-          expires_at: typeof data?.expires_at === "number" ? data.expires_at : current.expires_at,
+          expires_at: nextExp,
           user: rawUser
             ? {
                 id: String(rawUser.id || current.user?.id || ""),
@@ -559,9 +661,9 @@ export async function refreshSession(): Promise<boolean> {
           expectedClearEpoch: startClearEpoch,
         },
       );
-      return saved;
+      return saved ? "ok" : "transient";
     } catch {
-      return false;
+      return "transient";
     }
   })();
   _refreshInFlightPromise = task;
@@ -574,6 +676,21 @@ export async function refreshSession(): Promise<boolean> {
       _refreshInFlightGen = -1;
     }
   }
+}
+
+export async function refreshSession(): Promise<boolean> {
+  return (await refreshSessionDetailed()) === "ok";
+}
+
+export async function ensureFreshSession(minRemainingSeconds = 300): Promise<boolean> {
+  const session = await loadSession().catch(() => null);
+  if (!session?.access_token || !session?.refresh_token) return false;
+  const exp = typeof session.expires_at === "number" ? session.expires_at : decodeJwtExpSeconds(session.access_token);
+  if (!exp) return true;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (exp - nowSec >= minRemainingSeconds) return true;
+  const outcome = await refreshSessionDetailed();
+  return outcome !== "invalid";
 }
 
 type SessionExpiredListener = () => void;
@@ -631,18 +748,23 @@ export async function apiFetch<T = JsonRecord>(
       return { ok: false, status: 401, data: null, error: "Session changed" };
     }
 
+    let shouldClearOn401 = true;
     if (resp.status === 401 && !options.skipRetry && session?.refresh_token) {
-      const okRefresh = await refreshSession();
+      const refreshOutcome = await refreshSessionDetailed();
       if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
         return { ok: false, status: 401, data: null, error: "Session changed" };
       }
-      if (okRefresh) {
+      if (refreshOutcome === "ok") {
         return apiFetch<T>(path, { ...options, skipRetry: true });
+      }
+      if (refreshOutcome === "transient") {
+        shouldClearOn401 = false;
       }
     }
 
     if (
       resp.status === 401 &&
+      shouldClearOn401 &&
       !options.skipClearOn401 &&
       session?.access_token &&
       getAuthGeneration() === startGen &&
@@ -882,9 +1004,48 @@ export async function fetchWorkspace(): Promise<WorkspacePayload> {
   }
 }
 
+export interface PreviewUrlResponsePayload {
+  url: string;
+  canonical_url?: string;
+  title?: string | null;
+  description?: string | null;
+  image_url?: string | null;
+  thumbnail_url?: string | null;
+  media_items?: string[];
+  embed_type?: string;
+  embed_url?: string | null;
+  site_name?: string | null;
+  content_type?: string | null;
+  platform?: string;
+  preview_status?: string;
+  cached?: boolean;
+}
+
+export async function previewLinkUrl(rawUrl: string): Promise<ApiResult<PreviewUrlResponsePayload>> {
+  return apiFetch<PreviewUrlResponsePayload>("/api/preview", {
+    method: "POST",
+    body: { url: rawUrl.trim() },
+  });
+}
+
+export async function resolveItemVideo(
+  itemId: string,
+): Promise<ApiResult<{ item_id?: string; video_url?: string | null }>> {
+  return apiFetch<{ item_id?: string; video_url?: string | null }>(
+    `/api/items/${encodeURIComponent(itemId)}/video`,
+  );
+}
+
 export async function saveLinkItem(payload: {
   url: string;
   title?: string;
+  description?: string | null;
+  thumbnail_url?: string | null;
+  image_url?: string | null;
+  media_items?: string[];
+  embed_url?: string | null;
+  embed_type?: string | null;
+  platform?: string;
   note?: string;
   tags?: string[];
   folder_id?: string | null;
@@ -943,8 +1104,43 @@ export async function getOfflineQueueCount(): Promise<number> {
   return q.length;
 }
 
+export interface LocalSyncOccurrence {
+  reminder_id?: string | null;
+  item_id: string;
+  schedule_type?: "once" | "every_n_days" | string;
+  occurrence_at: string;
+  repeat_every_days?: number | null;
+  timezone?: string;
+  title: string;
+  item_url?: string | null;
+  is_overdue?: boolean;
+}
+
+export interface LocalSyncResponsePayload {
+  ios_remote_push_active: boolean;
+  max_slots: number;
+  total_active_rules: number;
+  notifications: LocalSyncOccurrence[];
+  overdue: LocalSyncOccurrence[];
+  truncated: boolean;
+  generated_at?: string;
+}
+
+export interface RefreshPreviewResponsePayload {
+  status?: string;
+  cached?: boolean;
+  storage_uploaded?: boolean;
+  error?: string;
+  item?: MobileLinkItem;
+}
+
 export async function patchLinkItem(itemId: string, patch: Record<string, unknown>): Promise<ApiResult<MobileLinkItem>> {
-  return apiFetch<MobileLinkItem>(`/api/items/${encodeURIComponent(itemId)}`, { method: "PATCH", body: patch });
+  const startGen = getAuthGeneration();
+  const res = await apiFetch<MobileLinkItem>(`/api/items/${encodeURIComponent(itemId)}`, { method: "PATCH", body: patch });
+  if (res.ok && res.data && getAuthGeneration() === startGen) {
+    await upsertCachedLinkItem(res.data).catch(() => {});
+  }
+  return res;
 }
 
 export async function deleteLinkItem(itemId: string): Promise<ApiResult<JsonRecord>> {
@@ -956,37 +1152,276 @@ export async function deleteLinkItem(itemId: string): Promise<ApiResult<JsonReco
   return res;
 }
 
-export async function refreshLinkPreview(itemId: string): Promise<ApiResult<MobileLinkItem>> {
-  return apiFetch<MobileLinkItem>(`/api/items/${encodeURIComponent(itemId)}/refresh-preview`, {
-    method: "POST",
-    body: {},
-  });
+export async function refreshLinkPreview(
+  itemId: string,
+): Promise<ApiResult<RefreshPreviewResponsePayload & Partial<MobileLinkItem>>> {
+  return apiFetch<RefreshPreviewResponsePayload & Partial<MobileLinkItem>>(
+    `/api/items/${encodeURIComponent(itemId)}/refresh-preview`,
+    {
+      method: "POST",
+      body: {},
+    },
+  );
+}
+
+const DEFAULT_BUILT_IN_AI_CONFIG: MobileAiConfig = {
+  provider: "built-in",
+  model: "gemini-3.1-flash-lite",
+  base_url: "",
+  api_key: "",
+  keyless: false,
+};
+
+function buildAiConfigPayload(cfg: MobileAiConfig) {
+  const isBuiltIn = cfg.provider === "built-in";
+  const isKeylessCustom = cfg.provider === "custom" && Boolean(cfg.keyless);
+  return isBuiltIn
+    ? { provider: "built-in", api_key: null, base_url: null, model: cfg.model || null }
+    : {
+        provider: cfg.provider,
+        api_key: isKeylessCustom ? null : cfg.api_key?.trim() || null,
+        base_url: cfg.base_url?.trim() || null,
+        model: cfg.model?.trim() || null,
+      };
 }
 
 export async function summarizeLinkItem(itemId: string, forceRefresh = false): Promise<ApiResult<JsonRecord>> {
+  const startGen = getAuthGeneration();
+  const startClearEpoch = getClearEpoch();
+  const cfg = await loadAiConfig().catch(() => DEFAULT_BUILT_IN_AI_CONFIG);
+  if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
+    return { ok: false, status: 401, data: null, error: "Session changed" };
+  }
   return apiFetch<JsonRecord>("/api/ai/summarize", {
     method: "POST",
     body: {
       item_id: itemId,
       force_refresh: forceRefresh,
       save_to_note: false,
-      ai_config: { provider: "built-in", api_key: null, base_url: null, model: null },
+      ai_config: buildAiConfigPayload(cfg),
     },
   });
 }
 
-export async function createFolder(name: string, emoji = "📁"): Promise<ApiResult<MobileFolderItem>> {
-  return apiFetch<MobileFolderItem>("/api/folders", { method: "POST", body: { name: name.trim(), emoji } });
+export async function testAiConnection(cfgOverride?: MobileAiConfig): Promise<ApiResult<JsonRecord>> {
+  const startGen = getAuthGeneration();
+  const startClearEpoch = getClearEpoch();
+  const cfg = cfgOverride || (await loadAiConfig().catch(() => DEFAULT_BUILT_IN_AI_CONFIG));
+  if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
+    return { ok: false, status: 401, data: null, error: "Session changed" };
+  }
+  return apiFetch<JsonRecord>("/api/ai/test", {
+    method: "POST",
+    body: {
+      ai_config: buildAiConfigPayload(cfg),
+    },
+  });
+}
+
+export async function updateProfileDisplayName(displayName: string): Promise<ApiResult<JsonRecord>> {
+  const cleanName = displayName.trim();
+  if (!cleanName) {
+    return { ok: false, status: 400, data: null, error: "กรุณาระบุชื่อที่ต้องการ" };
+  }
+  return apiFetch<JsonRecord>("/api/auth/me", {
+    method: "PATCH",
+    body: { display_name: cleanName },
+  });
+}
+
+export async function sendPasswordResetEmail(email: string): Promise<ApiResult<JsonRecord>> {
+  const cleanEmail = email.trim();
+  if (!cleanEmail) {
+    return { ok: false, status: 400, data: null, error: "กรุณาระบุอีเมล" };
+  }
+  try {
+    const resp = await fetch(`${SUPABASE_URL}/auth/v1/recover`, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email: cleanEmail }),
+    });
+    const data = await parseJsonSafe(resp);
+    if (!resp.ok) {
+      const errDesc =
+        (typeof data?.error_description === "string" && data.error_description) ||
+        (typeof data?.msg === "string" && data.msg) ||
+        "ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านได้";
+      return { ok: false, status: resp.status, data: null, error: errDesc };
+    }
+    return { ok: true, status: resp.status, data: data ?? {} };
+  } catch (err: unknown) {
+    return { ok: false, status: 0, data: null, error: getErrorMessage(err, "เชื่อมต่อไม่ได้") };
+  }
+}
+
+const WEB_APP_ORIGIN = "https://just-save-it-web.onrender.com";
+
+export function resolveFolderCoverUrl(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const cleaned = raw.trim();
+  if (!cleaned || /[\s"'<>]/.test(cleaned)) return "";
+  if (/^https?:\/\//i.test(cleaned)) return cleaned;
+  if (cleaned.startsWith("/local-media/")) return `${API_BASE}${cleaned}`;
+  if (cleaned.startsWith("./assets/covers/") || cleaned.startsWith("/assets/covers/")) {
+    return `${WEB_APP_ORIGIN}/${cleaned.replace(/^\.?\//, "")}`;
+  }
+  return "";
+}
+
+export async function uploadFolderCover(
+  imageBase64: string,
+  filename = "cover.jpg",
+): Promise<ApiResult<{ cover_url: string }>> {
+  return apiFetch<{ cover_url: string }>("/api/folders/cover-upload", {
+    method: "POST",
+    body: { image_base64: imageBase64, filename },
+  });
+}
+
+export async function createFolder(
+  name: string,
+  emoji = "",
+  coverUrl?: string | null,
+): Promise<ApiResult<MobileFolderItem>> {
+  const cleanEmoji = String(emoji || "").trim();
+  return apiFetch<MobileFolderItem>("/api/folders", {
+    method: "POST",
+    body: {
+      name: name.trim(),
+      ...(cleanEmoji ? { emoji: cleanEmoji } : {}),
+      ...(coverUrl !== undefined ? { cover_url: coverUrl } : {}),
+    },
+  });
+}
+
+export async function updateFolder(
+  folderId: string,
+  patch: { name?: string; emoji?: string; cover_url?: string | null },
+): Promise<ApiResult<MobileFolderItem>> {
+  const body: Record<string, unknown> = {};
+  if (patch.name !== undefined) body.name = patch.name.trim();
+  if (patch.emoji !== undefined) body.emoji = patch.emoji;
+  if ("cover_url" in patch) body.cover_url = patch.cover_url ?? null;
+  return apiFetch<MobileFolderItem>(`/api/folders/${encodeURIComponent(folderId)}`, {
+    method: "PATCH",
+    body,
+  });
+}
+
+export async function deleteFolder(folderId: string): Promise<ApiResult<JsonRecord>> {
+  return apiFetch<JsonRecord>(`/api/folders/${encodeURIComponent(folderId)}`, {
+    method: "DELETE",
+  });
+}
+
+export interface DiscordInviteCreateOptions {
+  role: "viewer" | "editor";
+  expires_in_minutes?: number;
+  expires_in_days?: number;
+  never_expires?: boolean;
+  max_uses?: number | null;
+}
+
+export function buildMobileInvitePayload(
+  optionsOrRole: "viewer" | "editor" | DiscordInviteCreateOptions = "editor",
+): Record<string, unknown> {
+  if (typeof optionsOrRole === "string") {
+    return { role: optionsOrRole === "viewer" ? "viewer" : "editor", expires_in_days: 7 };
+  }
+  const role = optionsOrRole.role === "viewer" ? "viewer" : "editor";
+  const body: Record<string, unknown> = { role };
+  if (optionsOrRole.never_expires) {
+    body.never_expires = true;
+  } else if (typeof optionsOrRole.expires_in_minutes === "number" && optionsOrRole.expires_in_minutes > 0) {
+    body.expires_in_minutes = optionsOrRole.expires_in_minutes;
+  } else if (typeof optionsOrRole.expires_in_days === "number" && optionsOrRole.expires_in_days > 0) {
+    body.expires_in_days = optionsOrRole.expires_in_days;
+  } else {
+    body.expires_in_days = 7;
+  }
+  if (typeof optionsOrRole.max_uses === "number" && optionsOrRole.max_uses > 0) {
+    body.max_uses = optionsOrRole.max_uses;
+  }
+  return body;
 }
 
 export async function createFolderInvite(
   folderId: string,
-  role: "viewer" | "editor" = "editor",
+  optionsOrRole: "viewer" | "editor" | DiscordInviteCreateOptions = "editor",
 ): Promise<ApiResult<JsonRecord>> {
   return apiFetch<JsonRecord>(`/api/folders/${encodeURIComponent(folderId)}/invites`, {
     method: "POST",
-    body: { role, expires_in_days: 7 },
+    body: buildMobileInvitePayload(optionsOrRole),
   });
+}
+
+export async function listFolderMembers(folderId: string): Promise<ApiResult<JsonRecord>> {
+  return apiFetch<JsonRecord>(`/api/folders/${encodeURIComponent(folderId)}/members`);
+}
+
+export interface FolderShareStateInput {
+  isVirtualInbox: boolean;
+  folder: Pick<MobileFolderItem, "owner_id" | "role"> | null;
+  members: Array<{ user_id?: string; role?: string }>;
+  ownerId?: string | null;
+  callerRole?: string | null;
+  selfUserId?: string | null;
+}
+
+export function computeFolderShareState(input: FolderShareStateInput): {
+  isOwner: boolean;
+  sharedPeerCount: number;
+  hasExplicitOwnerRow: boolean;
+} {
+  const { isVirtualInbox, folder, members, ownerId, callerRole, selfUserId } = input;
+  const effectiveRole = String(callerRole || folder?.role || "").trim().toLowerCase();
+  const isOwner = Boolean(!isVirtualInbox && folder && (!effectiveRole || effectiveRole === "owner"));
+  const effectiveOwnerId = String(ownerId || folder?.owner_id || "").trim();
+  const hasExplicitOwnerRow = members.some((m) => {
+    const mRole = String(m.role || "").trim().toLowerCase();
+    if (mRole === "owner") return true;
+    if (effectiveOwnerId && m.user_id === effectiveOwnerId) return true;
+    if (!effectiveOwnerId && isOwner && selfUserId && m.user_id === selfUserId) return true;
+    return false;
+  });
+  const sharedPeerCount = hasExplicitOwnerRow
+    ? Math.max(0, members.length - 1)
+    : members.filter((m) => String(m.role || "").trim().toLowerCase() !== "owner").length;
+  return { isOwner, sharedPeerCount, hasExplicitOwnerRow };
+}
+
+export async function revokeFolderInvite(folderId: string, token: string): Promise<ApiResult<JsonRecord>> {
+  return apiFetch<JsonRecord>(
+    `/api/folders/${encodeURIComponent(folderId)}/invites/${encodeURIComponent(token)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function updateFolderMemberRole(
+  folderId: string,
+  memberUserId: string,
+  role: "viewer" | "editor",
+): Promise<ApiResult<JsonRecord>> {
+  return apiFetch<JsonRecord>(
+    `/api/folders/${encodeURIComponent(folderId)}/members/${encodeURIComponent(memberUserId)}`,
+    {
+      method: "PATCH",
+      body: { role: role === "editor" ? "editor" : "viewer" },
+    },
+  );
+}
+
+export async function removeFolderMember(
+  folderId: string,
+  memberUserId: string,
+): Promise<ApiResult<JsonRecord>> {
+  return apiFetch<JsonRecord>(
+    `/api/folders/${encodeURIComponent(folderId)}/members/${encodeURIComponent(memberUserId)}`,
+    { method: "DELETE" },
+  );
 }
 
 export async function acceptFolderInvite(token: string): Promise<ApiResult<JsonRecord>> {
@@ -996,32 +1431,228 @@ export async function acceptFolderInvite(token: string): Promise<ApiResult<JsonR
   });
 }
 
+export async function fetchLocalSyncReminders(): Promise<ApiResult<LocalSyncResponsePayload>> {
+  return apiFetch<LocalSyncResponsePayload>("/api/reminders/local-sync");
+}
+
+function mapLocalSyncOccurrencesToReminders(
+  occurrences: LocalSyncOccurrence[],
+  overdue: LocalSyncOccurrence[],
+): MobileReminderItem[] {
+  const byItem = new Map<string, LocalSyncOccurrence>();
+  for (const occ of [...occurrences, ...overdue]) {
+    const itemId = String(occ?.item_id || "").trim();
+    if (!itemId) continue;
+    const prev = byItem.get(itemId);
+    if (!prev) {
+      byItem.set(itemId, occ);
+      continue;
+    }
+    const prevMs = Date.parse(String(prev.occurrence_at || ""));
+    const nextMs = Date.parse(String(occ.occurrence_at || ""));
+    if (Number.isFinite(nextMs) && (!Number.isFinite(prevMs) || nextMs < prevMs)) {
+      byItem.set(itemId, occ);
+    }
+  }
+  return Array.from(byItem.values()).map((occ) => ({
+    id: occ.reminder_id || undefined,
+    item_id: occ.item_id,
+    title: occ.title,
+    url: occ.item_url || undefined,
+    schedule_type: occ.schedule_type,
+    remind_at: occ.occurrence_at,
+    next_remind_at: occ.occurrence_at,
+    repeat_every_days: occ.repeat_every_days ?? null,
+    is_enabled: true,
+    enabled: true,
+  }));
+}
+
+export async function syncRemindersFromServer(
+  fallbackReminders?: MobileReminderItem[],
+): Promise<{
+  syncedCount: number;
+  iosRemoteActive: boolean;
+  fromLocalSync: boolean;
+  occurrences: LocalSyncOccurrence[];
+  overdue: LocalSyncOccurrence[];
+  reminders: MobileReminderItem[];
+}> {
+  const startGen = getAuthGeneration();
+  const startClearEpoch = getClearEpoch();
+
+  const localSyncRes = await fetchLocalSyncReminders();
+  if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
+    return {
+      syncedCount: 0,
+      iosRemoteActive: false,
+      fromLocalSync: false,
+      occurrences: [],
+      overdue: [],
+      reminders: [],
+    };
+  }
+
+  if (localSyncRes.ok && localSyncRes.data && Array.isArray(localSyncRes.data.notifications)) {
+    const iosRemoteActive = Boolean(localSyncRes.data.ios_remote_push_active);
+    const occurrences = localSyncRes.data.notifications;
+    const overdue = Array.isArray(localSyncRes.data.overdue) ? localSyncRes.data.overdue : [];
+    const syncedCount = await syncLocalRemindersWithOs(
+      iosRemoteActive ? [] : (occurrences as ReminderInput[]),
+    );
+    if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
+      return {
+        syncedCount: 0,
+        iosRemoteActive: false,
+        fromLocalSync: false,
+        occurrences: [],
+        overdue: [],
+        reminders: [],
+      };
+    }
+
+    if (iosRemoteActive) {
+      let remoteReminders: MobileReminderItem[] = Array.isArray(fallbackReminders) ? fallbackReminders : [];
+      if (Array.isArray(fallbackReminders)) {
+        await updateCachedReminders(remoteReminders).catch(() => {});
+      } else {
+        const remRes = await apiFetch<{ reminders?: MobileReminderItem[] }>("/api/reminders");
+        if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
+          return {
+            syncedCount: 0,
+            iosRemoteActive: false,
+            fromLocalSync: false,
+            occurrences: [],
+            overdue: [],
+            reminders: [],
+          };
+        }
+        if (remRes.ok && Array.isArray(remRes.data?.reminders)) {
+          remoteReminders = remRes.data.reminders;
+          await updateCachedReminders(remoteReminders).catch(() => {});
+        } else {
+          const cached = await loadCachedWorkspace().catch(() => null);
+          remoteReminders = Array.isArray(cached?.reminders) ? cached.reminders : [];
+        }
+      }
+      return {
+        syncedCount,
+        iosRemoteActive,
+        fromLocalSync: true,
+        occurrences,
+        overdue,
+        reminders: remoteReminders,
+      };
+    }
+
+    const syncedReminders = mapLocalSyncOccurrencesToReminders(occurrences, overdue);
+    if (localSyncRes.data.truncated) {
+      await mergeCachedReminders(syncedReminders).catch(() => {});
+    } else {
+      await updateCachedReminders(syncedReminders).catch(() => {});
+    }
+    return {
+      syncedCount,
+      iosRemoteActive,
+      fromLocalSync: true,
+      occurrences,
+      overdue,
+      reminders: syncedReminders,
+    };
+  }
+
+  let remList = Array.isArray(fallbackReminders) ? fallbackReminders : [];
+  if (!Array.isArray(fallbackReminders)) {
+    const remRes = await apiFetch<{ reminders?: MobileReminderItem[] }>("/api/reminders");
+    if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
+      return {
+        syncedCount: 0,
+        iosRemoteActive: false,
+        fromLocalSync: false,
+        occurrences: [],
+        overdue: [],
+        reminders: [],
+      };
+    }
+    if (remRes.ok && Array.isArray(remRes.data?.reminders)) {
+      remList = remRes.data.reminders;
+      await updateCachedReminders(remList).catch(() => {});
+    } else {
+      const cached = await loadCachedWorkspace().catch(() => null);
+      remList = Array.isArray(cached?.reminders) ? cached.reminders : [];
+    }
+  }
+
+  const syncedCount = await syncLocalRemindersWithOs(remList as ReminderInput[]);
+  return {
+    syncedCount,
+    iosRemoteActive: false,
+    fromLocalSync: false,
+    occurrences: [],
+    overdue: [],
+    reminders: remList,
+  };
+}
+
 export async function saveReminder(
   itemId: string,
   payload: {
     schedule_type?: "once" | "every_n_days";
     remind_at: string;
     remind_time?: string;
+    timezone?: string;
     repeat_every_days?: number | null;
   },
 ): Promise<ApiResult<MobileReminderItem>> {
-  return apiFetch<MobileReminderItem>(`/api/reminders/${encodeURIComponent(itemId)}`, {
+  const startGen = getAuthGeneration();
+  const startClearEpoch = getClearEpoch();
+  const parsedDate = new Date(payload.remind_at);
+  const validDate = !Number.isNaN(parsedDate.getTime());
+  const computed = validDate
+    ? formatRemindTimeAndZone(parsedDate, payload.timezone)
+    : { remind_time: "18:00:00", timezone: payload.timezone || getDeviceTimezone() };
+  const effectiveScheduleType = payload.schedule_type || "once";
+  const effectiveRepeatDays =
+    effectiveScheduleType === "every_n_days" ? payload.repeat_every_days || 3 : null;
+  const effectiveRemindTime = payload.remind_time || computed.remind_time;
+
+  const res = await apiFetch<MobileReminderItem>(`/api/reminders/${encodeURIComponent(itemId)}`, {
     method: "PUT",
     body: {
       item_id: itemId,
-      schedule_type: payload.schedule_type || "once",
+      schedule_type: effectiveScheduleType,
       next_remind_at: payload.remind_at,
       remind_at: payload.remind_at,
-      repeat_every_days: payload.schedule_type === "every_n_days" ? payload.repeat_every_days || 3 : null,
-      remind_time: payload.remind_time || "18:00:00",
-      timezone: "Asia/Bangkok",
+      repeat_every_days: effectiveRepeatDays,
+      remind_time: effectiveRemindTime,
+      timezone: payload.timezone || computed.timezone,
       is_enabled: true,
     },
   });
+  if (res.ok && getAuthGeneration() === startGen && getClearEpoch() === startClearEpoch) {
+    await upsertCachedReminder({
+      ...(res.data || {}),
+      item_id: itemId,
+      schedule_type: res.data?.schedule_type || effectiveScheduleType,
+      remind_at: res.data?.remind_at || res.data?.next_remind_at || payload.remind_at,
+      next_remind_at: res.data?.next_remind_at || res.data?.remind_at || payload.remind_at,
+      repeat_every_days: res.data?.repeat_every_days ?? effectiveRepeatDays,
+      remind_time: res.data?.remind_time || effectiveRemindTime,
+      is_enabled: true,
+      enabled: true,
+    }).catch(() => {});
+  }
+  return res;
 }
 
 export async function deleteReminder(itemId: string): Promise<ApiResult<JsonRecord>> {
-  return apiFetch<JsonRecord>(`/api/reminders/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+  const startGen = getAuthGeneration();
+  const startClearEpoch = getClearEpoch();
+  const res = await apiFetch<JsonRecord>(`/api/reminders/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+  if (res.ok && getAuthGeneration() === startGen && getClearEpoch() === startClearEpoch) {
+    await removeCachedReminderByItemId(itemId).catch(() => {});
+  }
+  return res;
 }
 
 export async function registerPushDevice(payload: {
@@ -1029,7 +1660,9 @@ export async function registerPushDevice(payload: {
   delivery_mode: "remote" | "local_sync";
   push_token?: string | null;
 }): Promise<ApiResult<JsonRecord>> {
-  return apiFetch<JsonRecord>("/api/devices", {
+  const startGen = getAuthGeneration();
+  const startClearEpoch = getClearEpoch();
+  const res = await apiFetch<JsonRecord>("/api/devices", {
     method: "POST",
     body: {
       platform: payload.platform,
@@ -1037,6 +1670,29 @@ export async function registerPushDevice(payload: {
       push_token: payload.push_token ?? null,
       is_active: true,
     },
+  });
+  if (res.ok && getAuthGeneration() === startGen && getClearEpoch() === startClearEpoch) {
+    await saveRegisteredPushDevice({
+      platform: payload.platform,
+      delivery_mode: payload.delivery_mode,
+      push_token: payload.push_token ?? null,
+    }).catch(() => {});
+  }
+  return res;
+}
+
+export async function deactivatePushDevice(payload: {
+  platform: "android" | "ios";
+  push_token?: string | null;
+}): Promise<ApiResult<JsonRecord>> {
+  return apiFetch<JsonRecord>("/api/devices/deactivate", {
+    method: "POST",
+    body: {
+      platform: payload.platform,
+      push_token: payload.push_token ?? null,
+    },
+    skipRetry: true,
+    skipClearOn401: true,
   });
 }
 
@@ -1059,11 +1715,38 @@ export async function exportWorkspaceJson(): Promise<ApiResult<JsonRecord>> {
   return apiFetch<JsonRecord>("/api/export");
 }
 
+export async function submitBetaFeedback(payload: {
+  topic: string;
+  detail: string;
+  category?: "bug" | "feature" | "general" | "other";
+  pageContext?: string;
+  contactEmail?: string | null;
+}): Promise<ApiResult<JsonRecord>> {
+  const topic = String(payload.topic || "").trim();
+  const detail = String(payload.detail || "").trim();
+  const combined = [topic, detail].filter(Boolean).join(" — ").trim();
+  if (combined.length < 3) {
+    return { ok: false, status: 400, data: null, error: "กรุณาระบุหัวข้อหรือรายละเอียดอย่างน้อย 3 ตัวอักษร" };
+  }
+  const cleanEmail = String(payload.contactEmail || "").trim();
+  return apiFetch<JsonRecord>("/api/feedback", {
+    method: "POST",
+    body: {
+      category: payload.category || "bug",
+      message: combined.slice(0, 2000),
+      page_context: (payload.pageContext || "mobile_profile").slice(0, 255),
+      contact_email: cleanEmail ? cleanEmail.slice(0, 255) : null,
+      allow_contact: Boolean(cleanEmail),
+    },
+  });
+}
+
 export async function deleteMyAccount(): Promise<ApiResult<JsonRecord>> {
   const startGen = getAuthGeneration();
   const startClearEpoch = getClearEpoch();
   const res = await apiFetch<JsonRecord>("/api/auth/me", { method: "DELETE" });
   if (res.ok && getAuthGeneration() === startGen && getClearEpoch() === startClearEpoch) {
+    await cancelAllLocalRemindersSafe();
     await clearSession();
   }
   return res;
@@ -1074,7 +1757,24 @@ export async function logoutAccount(): Promise<void> {
   const startSession = await loadSession().catch(() => null);
   const startUid = resolveSessionUserId(startSession);
   const startAccessToken = startSession?.access_token || "";
-  await apiFetch("/api/auth/logout", { method: "POST", body: {}, skipRetry: true, skipClearOn401: true });
+  const registeredDevice = await loadRegisteredPushDevice().catch(() => null);
+  const logoutReq = apiFetch("/api/auth/logout", {
+    method: "POST",
+    body: {},
+    skipRetry: true,
+    skipClearOn401: true,
+  });
+  if (registeredDevice) {
+    await Promise.allSettled([
+      logoutReq,
+      deactivatePushDevice({
+        platform: registeredDevice.platform,
+        push_token: registeredDevice.push_token,
+      }),
+    ]);
+  } else {
+    await logoutReq;
+  }
   if (getClearEpoch() !== startClearEpoch) {
     return;
   }
@@ -1089,5 +1789,6 @@ export async function logoutAccount(): Promise<void> {
   if (switchedUser) {
     return;
   }
+  await cancelAllLocalRemindersSafe();
   await clearSession();
 }

@@ -11,6 +11,8 @@
 --   supabase/migrations/0007_ui_parity_fixes.sql
 --   supabase/migrations/0008_fix_private_schema_and_cron_5m.sql
 --   supabase/migrations/0009_private_revoke_and_realtime_check.sql
+--   supabase/migrations/0010_discord_invites.sql
+--   supabase/migrations/0011_item_pinning.sql
 --
 -- Safe & idempotent: can be pasted directly into Supabase SQL Editor as one run.
 -- =============================================================================
@@ -146,7 +148,7 @@ create table if not exists public.folder_invites (
   max_uses   int check (max_uses is null or max_uses > 0),
   use_count  int not null default 0 check (use_count >= 0),
   revoked_at timestamptz,
-  expires_at timestamptz not null default now() + interval '7 days',
+  expires_at timestamptz default now() + interval '7 days',
   created_at timestamptz not null default now()
 );
 
@@ -176,6 +178,8 @@ create table if not exists public.items (
                         check (ai_summary_language is null or ai_summary_language in ('th','en','auto')),
   ai_tags             text[],
   is_favorite         boolean not null default false,
+  is_pinned           boolean not null default false,
+  pinned_at           timestamptz,
   status              public.item_status not null default 'inbox',
   enrich_status       public.enrich_status not null default 'pending',
   enrich_attempts     int not null default 0 check (enrich_attempts >= 0),
@@ -302,6 +306,10 @@ create index if not exists items_owner_status_idx
 
 create index if not exists items_folder_idx
   on public.items (folder_id, saved_at desc, id desc);
+
+create index if not exists idx_items_folder_pinned
+  on public.items (folder_id, is_pinned desc, pinned_at desc, saved_at desc)
+  where is_pinned = true;
 
 create index if not exists items_owner_platform_idx
   on public.items (owner_id, platform, content_type, saved_at desc);
@@ -670,7 +678,7 @@ begin
     raise exception 'Invite has been revoked';
   end if;
 
-  if v_invite.expires_at <= now() then
+  if v_invite.expires_at is not null and v_invite.expires_at <= now() then
     raise exception 'Invite has expired';
   end if;
 
@@ -1208,9 +1216,30 @@ as $$
      and (
        p_cursor_saved_at is null
        or p_cursor_id is null
-       or (i.saved_at, i.id) < (p_cursor_saved_at, p_cursor_id)
+       or (
+         p_folder_id is null
+         and (i.saved_at, i.id) < (p_cursor_saved_at, p_cursor_id)
+       )
+       or (
+         p_folder_id is not null
+         and (
+           i.is_pinned,
+           coalesce(i.pinned_at, '-infinity'::timestamptz),
+           i.saved_at,
+           i.id
+         ) < (
+           coalesce((select c.is_pinned from public.items c where c.id = p_cursor_id and c.folder_id = p_folder_id), false),
+           coalesce((select c.pinned_at from public.items c where c.id = p_cursor_id and c.folder_id = p_folder_id), '-infinity'::timestamptz),
+           coalesce((select c.saved_at from public.items c where c.id = p_cursor_id and c.folder_id = p_folder_id), p_cursor_saved_at),
+           p_cursor_id
+         )
+       )
      )
-   order by i.saved_at desc, i.id desc
+   order by
+     (case when p_folder_id is not null and i.is_pinned then 0 else 1 end) asc,
+     (case when p_folder_id is not null then i.pinned_at end) desc nulls last,
+     i.saved_at desc,
+     i.id desc
    limit greatest(1, least(coalesce(p_limit, 20), 100))
    offset case
      when p_cursor_saved_at is not null and p_cursor_id is not null then 0
@@ -1509,5 +1538,25 @@ begin
   end if;
 end
 $$;
+
+-- -----------------------------------------------------------------------------
+-- SECTION: 0010_discord_invites.sql
+-- -----------------------------------------------------------------------------
+
+alter table if exists public.folder_invites
+  alter column expires_at drop not null;
+
+
+-- -----------------------------------------------------------------------------
+-- SECTION: 0011_item_pinning.sql
+-- -----------------------------------------------------------------------------
+
+alter table if exists public.items
+  add column if not exists is_pinned boolean not null default false,
+  add column if not exists pinned_at timestamptz null;
+
+create index if not exists idx_items_folder_pinned
+  on public.items (folder_id, is_pinned desc, pinned_at desc, saved_at desc)
+  where is_pinned = true;
 
 notify pgrst, 'reload schema';

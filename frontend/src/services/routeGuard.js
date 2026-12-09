@@ -118,6 +118,13 @@ export function hasValidSession(state, nowMs = Date.now()) {
   return false;
 }
 
+export function hasRefreshableSession(state, nowMs = Date.now()) {
+  if (hasValidSession(state, nowMs)) return true;
+  if (!state?.data?.user?.isAuthenticated) return false;
+  if (getAuthMode(state) === "mock") return true;
+  return Boolean(String(state?.api?.refreshToken || "").trim());
+}
+
 export function guardNavigation({
   targetScreen,
   targetViewport = "mobile",

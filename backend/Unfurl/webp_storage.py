@@ -12,8 +12,10 @@ Enforces PRODUCT_SPEC.md §8.1 storage policy:
 from io import BytesIO
 import logging
 import os
-from typing import Any, Callable, Optional, Tuple
+import re
+from typing import Any, Callable, Dict, Optional, Tuple
 import urllib.parse
+import uuid
 
 from PIL import Image, ImageOps
 
@@ -71,7 +73,7 @@ def compress_image_to_webp(
 
         current_img = img
         for scale_attempt in range(3):
-            for quality in (80, 70, 60, 50, 40, 30, 20):
+            for quality in (88, 80, 72, 64, 54, 44, 32, 20):
                 out = BytesIO()
                 current_img.save(out, format="WEBP", quality=quality, method=4)
                 encoded = out.getvalue()
@@ -119,13 +121,74 @@ async def download_image_safely(
     return raw_bytes, content_type
 
 
+def _is_truthy_env(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+        return parsed if parsed > 0 else default
+    except ValueError:
+        return default
+
+
+_PRESERVE_FORMAT_MIME: Dict[str, str] = {
+    "JPEG": "image/jpeg",
+    "JPG": "image/jpeg",
+    "PNG": "image/png",
+    "WEBP": "image/webp",
+    "GIF": "image/gif",
+}
+
+
+def prepare_original_cover_bytes(
+    raw_bytes: bytes,
+    content_type_hint: str = "",
+) -> Tuple[bytes, str]:
+    """Validate raster image bytes and keep original resolution/bytes without downscaling."""
+    if not raw_bytes:
+        raise ValueError("Empty image payload.")
+    if len(raw_bytes) > MAX_RAW_IMAGE_BYTES:
+        raise ValueError(f"Raw image exceeds {MAX_RAW_IMAGE_BYTES} byte limit.")
+    if _NON_RASTER_PREFIX_RE.match(raw_bytes[:256]):
+        raise ValueError("Unsupported non-raster image payload.")
+
+    with Image.open(BytesIO(raw_bytes)) as img:
+        raw_w, raw_h = img.size
+        if raw_w <= 0 or raw_h <= 0:
+            raise ValueError("Invalid image dimensions.")
+        if (raw_w * raw_h) > MAX_IMAGE_PIXELS:
+            raise ValueError(f"Image pixel count {raw_w * raw_h} exceeds {MAX_IMAGE_PIXELS} safety cap.")
+        fmt = (img.format or "").strip().upper()
+
+    mime = _PRESERVE_FORMAT_MIME.get(fmt)
+    if mime:
+        return raw_bytes, mime
+
+    # Convert less-common raster formats (e.g. BMP/TIFF) to high-quality WebP without downscaling.
+    with Image.open(BytesIO(raw_bytes)) as img:
+        img = ImageOps.exif_transpose(img)
+        if img.mode in ("P", "LA"):
+            img = img.convert("RGBA")
+        elif img.mode not in ("RGB", "RGBA"):
+            img = img.convert("RGB")
+        out = BytesIO()
+        img.save(out, format="WEBP", quality=95, method=4)
+        return out.getvalue(), "image/webp"
+
+
 def upload_webp_to_supabase_storage(
     db: Any,
     storage_path: str,
     webp_bytes: bytes,
     bucket: Optional[str] = None,
+    content_type: str = "image/webp",
 ) -> Optional[str]:
-    """Upload compressed WebP bytes to Supabase Storage and return public URL if available."""
+    """Upload cover bytes to Supabase Storage and return public URL if available."""
     if db is None or not hasattr(db, "storage"):
         return None
 
@@ -136,7 +199,7 @@ def upload_webp_to_supabase_storage(
         storage_bucket.upload(
             storage_path,
             webp_bytes,
-            {"content-type": "image/webp", "upsert": "true"},
+            {"content-type": content_type, "upsert": "true"},
         )
     except TypeError:
         storage_bucket.upload(storage_path, webp_bytes)
@@ -159,6 +222,9 @@ def upload_webp_to_supabase_storage(
     return None
 
 
+MAX_BUCKET_ORIGINAL_BYTES = 2_000_000
+
+
 async def process_and_upload_cover(
     external_image_url: Optional[str],
     url_hash: str,
@@ -172,19 +238,40 @@ async def process_and_upload_cover(
     if not external_image_url:
         return None, False
 
-    try:
-        raw_bytes, _ = await download_image_safely(external_image_url)
-        webp_bytes = compress_image_to_webp(raw_bytes)
+    def _upload_bytes(upload_bytes: bytes, upload_ct: str) -> Optional[str]:
         storage_path = build_cover_storage_path(url_hash)
-
         if storage_uploader is not None:
-            uploaded_url = storage_uploader(storage_path, webp_bytes, "image/webp")
-            if uploaded_url:
-                return uploaded_url, True
-        else:
-            uploaded_url = upload_webp_to_supabase_storage(db, storage_path, webp_bytes)
-            if uploaded_url:
-                return uploaded_url, True
+            return storage_uploader(storage_path, upload_bytes, upload_ct)
+        return upload_webp_to_supabase_storage(
+            db,
+            storage_path,
+            upload_bytes,
+            content_type=upload_ct,
+        )
+
+    try:
+        raw_bytes, raw_ct = await download_image_safely(external_image_url)
+        if _is_truthy_env("COVER_PRESERVE_ORIGINAL"):
+            orig_bytes, orig_ct = prepare_original_cover_bytes(raw_bytes, raw_ct)
+            if len(orig_bytes) <= MAX_BUCKET_ORIGINAL_BYTES:
+                try:
+                    uploaded_orig = _upload_bytes(orig_bytes, orig_ct)
+                    if uploaded_orig:
+                        return uploaded_orig, True
+                except Exception as orig_exc:
+                    logger.warning(
+                        "Original cover upload failed for hash=%s (%s), falling back to WebP: %s",
+                        url_hash,
+                        orig_ct,
+                        orig_exc,
+                    )
+
+        max_w = _positive_int_env("COVER_MAX_WIDTH_PX", MAX_COVER_WIDTH_PX)
+        max_b = _positive_int_env("COVER_MAX_WEBP_BYTES", MAX_WEBP_BYTES)
+        webp_bytes = compress_image_to_webp(raw_bytes, max_width=max_w, max_bytes=max_b)
+        uploaded_webp = _upload_bytes(webp_bytes, "image/webp")
+        if uploaded_webp:
+            return uploaded_webp, True
     except Exception as exc:
         logger.warning(
             "Cover WebP processing/upload degraded to external URL for hash=%s: %s",
@@ -193,3 +280,52 @@ async def process_and_upload_cover(
         )
 
     return sanitize_external_url(external_image_url), False
+
+
+_NON_RASTER_PREFIX_RE = re.compile(rb"^\s*(?:<\?xml|<svg|<!doctype|<html|<script)", re.IGNORECASE)
+
+
+def build_folder_cover_storage_path(user_id: str, cover_id: Optional[str] = None) -> str:
+    """Return canonical storage object path `folder-covers/{safe_uid}/{cover_id}.webp`."""
+    safe_uid = "".join(ch for ch in (user_id or "").strip().lower() if ch in "0123456789abcdef-")
+    if not safe_uid:
+        raise ValueError("Invalid user_id for folder cover storage path.")
+    raw_cid = (cover_id or uuid.uuid4().hex).strip().lower()
+    safe_cid = "".join(ch for ch in raw_cid if ch in "0123456789abcdef-")
+    if not safe_cid:
+        raise ValueError("Invalid cover_id for folder cover storage path.")
+    return f"folder-covers/{safe_uid}/{safe_cid}.webp"
+
+
+def upload_custom_folder_cover(
+    raw_bytes: bytes,
+    user_id: str,
+    db: Any = None,
+    storage_uploader: Optional[StorageUploaderFn] = None,
+    cover_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Validate raster image bytes, compress to WebP (<120KB, <=800px), and upload to Storage."""
+    if not raw_bytes:
+        raise ValueError("Empty image payload.")
+    if len(raw_bytes) > MAX_RAW_IMAGE_BYTES:
+        raise ValueError(f"Raw image exceeds {MAX_RAW_IMAGE_BYTES} byte limit.")
+    if _NON_RASTER_PREFIX_RE.match(raw_bytes[:256]):
+        raise ValueError("Unsupported non-raster image payload (SVG/HTML is disallowed).")
+
+    webp_bytes = compress_image_to_webp(raw_bytes)
+    storage_path = build_folder_cover_storage_path(user_id, cover_id=cover_id)
+
+    if storage_uploader is not None:
+        uploaded_url = storage_uploader(storage_path, webp_bytes, "image/webp")
+    else:
+        uploaded_url = upload_webp_to_supabase_storage(db, storage_path, webp_bytes)
+
+    if not uploaded_url:
+        raise RuntimeError("Folder cover storage upload is not configured or failed.")
+
+    return {
+        "cover_url": uploaded_url,
+        "storage_path": storage_path,
+        "size_bytes": len(webp_bytes),
+        "content_type": "image/webp",
+    }

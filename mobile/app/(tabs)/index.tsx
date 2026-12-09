@@ -4,7 +4,10 @@ import {
   Alert,
   FlatList,
   Image,
+  KeyboardAvoidingView,
+  Linking,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -13,15 +16,39 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { runGuardedBusyAction } from "../../src/actionGuards";
 import {
+  createFolder,
+  deleteLinkItem,
   fetchWorkspace,
   flushOfflineQueue,
   getOfflineQueueCount,
   patchLinkItem,
+  previewLinkUrl,
+  resolveFolderCoverUrl,
   saveLinkItem,
+  saveReminder,
+  syncRemindersFromServer,
+  type PreviewUrlResponsePayload,
 } from "../../src/api";
+import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
+import { useAppColors } from "../../src/useAppColors";
+import {
+  findDuplicateLinkItem,
+  formatCardDisplayTitle,
+  formatRemindTimeAndZone,
+  getSocialPostLinkWarning,
+  formatMobilePlatformLabel,
+  inferMobileDomain,
+  inferMobilePlatform,
+  isGenericOrNoisyTitle,
+  matchesItemSearch,
+  resolveMobileThumbUrl,
+  scrubGenericPlatformTitle,
+} from "../../src/itemHelpers";
 import {
   getAuthGeneration,
   getMemoryCachedWorkspace,
@@ -29,22 +56,19 @@ import {
   loadSession,
   type MobileFolderItem,
   type MobileLinkItem,
+  type MobileReminderItem,
   type WorkflowStatus,
 } from "../../src/storage";
 
-const STATUS_LABELS: Record<WorkflowStatus, string> = {
-  inbox: "กล่องรับ",
-  todo: "รออ่าน",
-  done: "อ่านแล้ว",
-  archived: "เก็บถาวร",
-};
+const CHERRY_SELECTED_IMG = require("../../assets/figma/cherry-selected.png");
+const CHERRY_UNSELECTED_IMG = require("../../assets/figma/cherry-unselected.png");
+const HOME_MASCOT_IMG = require("../../assets/figma/home-cherry-mascot.png");
+const QUICK_SAVE_TAGS = ["#คาเฟ่", "#ไอเดีย", "#เที่ยว", "#อาหาร", "#อ่านทีหลัง"];
+type QuickReminderPreset = "none" | "2h" | "tomorrow18" | "3d";
 
-function normalizeStatus(raw?: string): WorkflowStatus {
+function isReadStatus(raw?: string): boolean {
   const s = String(raw || "inbox").toLowerCase();
-  if (s === "done" || s === "read") return "done";
-  if (s === "todo") return "todo";
-  if (s === "archived") return "archived";
-  return "inbox";
+  return s === "done" || s === "read" || s === "archived";
 }
 
 function inferDomain(url: string): string {
@@ -55,26 +79,40 @@ function inferDomain(url: string): string {
   }
 }
 
+function formatReminderWhen(raw?: string | null): string {
+  if (!raw) return "เตือนความจำตามกำหนด";
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return "เตือนความจำตามกำหนด";
+  return d.toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
+}
+
 export default function HomeFeedScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ sharedUrl?: string; sharedTitle?: string }>();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ sharedUrl?: string; sharedTitle?: string; addToFolderId?: string }>();
   const initialCache = getMemoryCachedWorkspace();
 
-  const [displayName, setDisplayName] = useState("เพื่อน");
+  const { ink, theme, isDark } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
+
   const [items, setItems] = useState<MobileLinkItem[]>(() => initialCache?.items || []);
   const [folders, setFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
+  const [reminders, setReminders] = useState<MobileReminderItem[]>(() => initialCache?.reminders || []);
   const [loading, setLoading] = useState<boolean>(() => !(initialCache?.items?.length || initialCache?.folders?.length));
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
   const [queueCount, setQueueCount] = useState(0);
 
   const [searchText, setSearchText] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | WorkflowStatus>("all");
-  const [platformFilter, setPlatformFilter] = useState<string>("all");
-  const [contentTypeFilter, setContentTypeFilter] = useState<string>("all");
-  const [showFilters, setShowFilters] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<"all" | "unread" | "read" | "favorite">("all");
+  const [showAllLinks, setShowAllLinks] = useState(false);
 
-  // Quick Save Modal
+  // Notifications Modal & Post Action Sheet
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [menuItem, setMenuItem] = useState<MobileLinkItem | null>(null);
+  const [moveFolderItem, setMoveFolderItem] = useState<MobileLinkItem | null>(null);
+
+  // Quick Save Modal (319:541)
   const [modalOpen, setModalOpen] = useState(false);
   const [saveUrl, setSaveUrl] = useState("");
   const [saveTitle, setSaveTitle] = useState("");
@@ -82,8 +120,49 @@ export default function HomeFeedScreen() {
   const [saveTags, setSaveTags] = useState("");
   const [saveFolderId, setSaveFolderId] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<WorkflowStatus>("inbox");
+  const [saveReminderPreset, setSaveReminderPreset] = useState<QuickReminderPreset>("none");
   const [saving, setSaving] = useState(false);
+  const [inlineFolderOpen, setInlineFolderOpen] = useState(false);
+  const [inlineFolderName, setInlineFolderName] = useState("");
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewData, setPreviewData] = useState<PreviewUrlResponsePayload | null>(null);
   const saveSeqRef = useRef(0);
+  const previewSeqRef = useRef(0);
+  const favInFlightRef = useRef<Set<string>>(new Set());
+  const seenInFlightRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  const postModalAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const socialWarning = useMemo(() => getSocialPostLinkWarning(saveUrl), [saveUrl]);
+  const duplicateMatch = useMemo(() => findDuplicateLinkItem(saveUrl, items), [saveUrl, items]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      saveSeqRef.current += 1;
+      previewSeqRef.current += 1;
+      if (postModalAlertTimerRef.current) {
+        clearTimeout(postModalAlertTimerRef.current);
+        postModalAlertTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  function showPostModalAlert(title: string, message: string) {
+    if (!mountedRef.current) return;
+    if (Platform.OS === "ios") {
+      if (postModalAlertTimerRef.current) clearTimeout(postModalAlertTimerRef.current);
+      postModalAlertTimerRef.current = setTimeout(() => {
+        postModalAlertTimerRef.current = null;
+        if (mountedRef.current) Alert.alert(title, message);
+      }, 320);
+      return;
+    }
+    Alert.alert(title, message);
+  }
+
+  // theme managed via useAppColors
 
   const loadAll = useCallback(async () => {
     const startGen = getAuthGeneration();
@@ -103,6 +182,7 @@ export default function HomeFeedScreen() {
     if (cached.items.length > 0 || cached.folders.length > 0) {
       setItems((prev) => (prev.length ? prev : cached.items));
       setFolders((prev) => (prev.length ? prev : cached.folders));
+      setReminders((prev) => (prev.length ? prev : cached.reminders));
       setLoading(false);
     }
 
@@ -129,12 +209,7 @@ export default function HomeFeedScreen() {
     setOffline(ws.offline);
     setItems(ws.items);
     setFolders(ws.folders);
-    const nameFromProfile =
-      (typeof ws.me?.display_name === "string" && ws.me.display_name) ||
-      (typeof ws.me?.email === "string" && ws.me.email.split("@")[0]) ||
-      sess.user?.display_name ||
-      "เพื่อน";
-    setDisplayName(nameFromProfile);
+    setReminders(ws.reminders);
     setLoading(false);
     setRefreshing(false);
   }, []);
@@ -145,30 +220,149 @@ export default function HomeFeedScreen() {
     }, [loadAll]),
   );
 
+  const handleFetchPreview = useCallback(async (rawTargetUrl: string) => {
+    const cleanUrl = rawTargetUrl.trim();
+    if (!/^https?:\/\//i.test(cleanUrl) || getSocialPostLinkWarning(cleanUrl)) return;
+    await runGuardedBusyAction(previewSeqRef, setPreviewing, async (isStale) => {
+      const res = await previewLinkUrl(cleanUrl);
+      if (isStale() || !res.ok || !res.data) return;
+      setPreviewData(res.data);
+      const pvTitle = formatCardDisplayTitle(res.data);
+      setSaveTitle((prev) => {
+        if (!prev.trim() || isGenericOrNoisyTitle(prev, res.data?.platform || "", cleanUrl)) {
+          return scrubGenericPlatformTitle(pvTitle, res.data?.platform || "", cleanUrl) || pvTitle;
+        }
+        return prev;
+      });
+    });
+  }, []);
+
   useEffect(() => {
     if (typeof params.sharedUrl === "string" && params.sharedUrl.trim()) {
-      setSaveUrl(params.sharedUrl.trim());
-      setSaveTitle(typeof params.sharedTitle === "string" ? params.sharedTitle : "");
+      const sharedClean = params.sharedUrl.trim();
+      const rawSharedTitle = typeof params.sharedTitle === "string" ? params.sharedTitle : "";
+      const cleanSharedTitle = scrubGenericPlatformTitle(rawSharedTitle, "", sharedClean);
+      setSaveUrl(sharedClean);
+      setSaveTitle(cleanSharedTitle);
+      setPreviewData(null);
       setModalOpen(true);
+      void handleFetchPreview(sharedClean);
     }
-  }, [params.sharedUrl, params.sharedTitle]);
+  }, [params.sharedUrl, params.sharedTitle, handleFetchPreview]);
+
+  useEffect(() => {
+    if (typeof params.addToFolderId === "string" && params.addToFolderId.trim()) {
+      setSaveFolderId(params.addToFolderId.trim());
+      setModalOpen(true);
+      router.setParams({ addToFolderId: undefined });
+    }
+  }, [params.addToFolderId, router]);
+
+  const folderNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of folders) {
+      if (f?.id) map.set(f.id, f.name || "");
+    }
+    return map;
+  }, [folders]);
+
+  const itemById = useMemo(() => {
+    const map = new Map<string, MobileLinkItem>();
+    for (const it of items) {
+      if (it?.id) map.set(it.id, it);
+    }
+    return map;
+  }, [items]);
+
+  const activeReminders = useMemo(
+    () =>
+      reminders.filter(
+        (r) => r && r.enabled !== false && r.is_enabled !== false && String(r.status || "").toLowerCase() !== "cancelled",
+      ),
+    [reminders],
+  );
 
   const filteredItems = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
     return items.filter((item) => {
-      const wf = normalizeStatus(item.status);
-      if (statusFilter !== "all" && wf !== statusFilter) return false;
-      const plat = String(item.platform || "web").toLowerCase();
-      if (platformFilter !== "all" && plat !== platformFilter.toLowerCase()) return false;
-      const ct = String(item.content_type || "article").toLowerCase();
-      if (contentTypeFilter !== "all" && ct !== contentTypeFilter.toLowerCase()) return false;
-      if (q) {
-        const hay = `${item.title || ""} ${item.url || ""} ${item.note || ""} ${(item.tags || []).join(" ")}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+      const seen = isReadStatus(item.status);
+      if (statusFilter === "unread" && seen) return false;
+      if (statusFilter === "read" && !seen) return false;
+      if (statusFilter === "favorite" && !item.is_favorite) return false;
+      const fName = item.folder_id ? folderNameById.get(item.folder_id) || "" : "";
+      if (!matchesItemSearch(item, searchText, fName)) return false;
       return true;
     });
-  }, [items, searchText, statusFilter, platformFilter, contentTypeFilter]);
+  }, [items, folderNameById, searchText, statusFilter]);
+
+  const displayedItems = useMemo(() => {
+    if (!showAllLinks && !searchText.trim() && statusFilter === "all") {
+      return filteredItems.slice(0, 6);
+    }
+    return filteredItems;
+  }, [filteredItems, showAllLinks, searchText, statusFilter]);
+
+  function closeQuickSaveModal() {
+    saveSeqRef.current += 1;
+    previewSeqRef.current += 1;
+    setSaving(false);
+    setPreviewing(false);
+    setModalOpen(false);
+    setInlineFolderOpen(false);
+    setInlineFolderName("");
+    setSaveUrl("");
+    setSaveTitle("");
+    setSaveNote("");
+    setSaveTags("");
+    setSaveFolderId(null);
+    setSaveStatus("inbox");
+    setSaveReminderPreset("none");
+    setPreviewData(null);
+  }
+
+  function hasQuickTag(tagWithHash: string): boolean {
+    const needle = tagWithHash.replace(/^#/, "").trim().toLowerCase();
+    return saveTags
+      .split(/[\s,]+/)
+      .some((t) => t.replace(/^#/, "").trim().toLowerCase() === needle);
+  }
+
+  function toggleQuickSaveTag(tagWithHash: string) {
+    const needle = tagWithHash.replace(/^#/, "").trim().toLowerCase();
+    const parts = saveTags
+      .split(/[\s,]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const exists = parts.some((t) => t.replace(/^#/, "").toLowerCase() === needle);
+    const next = exists
+      ? parts.filter((t) => t.replace(/^#/, "").toLowerCase() !== needle)
+      : [...parts, tagWithHash];
+    setSaveTags(next.join(" "));
+  }
+
+  async function handleInlineCreateFolder() {
+    const name = inlineFolderName.trim();
+    if (!name) {
+      Alert.alert("กรุณาระบุชื่อโฟลเดอร์");
+      return;
+    }
+    const startGen = getAuthGeneration();
+    setCreatingFolder(true);
+    try {
+      const res = await createFolder(name, "");
+      if (getAuthGeneration() !== startGen) return;
+      if (!res.ok || !res.data) {
+        Alert.alert("สร้างโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        return;
+      }
+      const created = res.data;
+      setFolders((prev) => [...prev.filter((f) => f.id !== created.id), created]);
+      setSaveFolderId(created.id);
+      setInlineFolderName("");
+      setInlineFolderOpen(false);
+    } finally {
+      setCreatingFolder(false);
+    }
+  }
 
   async function handleQuickSave() {
     const cleanUrl = saveUrl.trim();
@@ -177,198 +371,485 @@ export default function HomeFeedScreen() {
       return;
     }
     await runGuardedBusyAction(saveSeqRef, setSaving, async (isStale) => {
+      const startGen = getAuthGeneration();
+      const chosenPreset = saveReminderPreset;
+      const chosenStatus = saveStatus;
       const parsedTags = saveTags
         .split(/[\s,]+/)
         .map((t) => t.replace(/^#/, "").trim())
         .filter(Boolean);
 
+      const cleanedTitle = scrubGenericPlatformTitle(
+        saveTitle.trim(),
+        previewData?.platform || "",
+        cleanUrl,
+      );
+      const matchedPv = previewData && previewData.url === cleanUrl ? previewData : null;
+      const pvThumb = matchedPv ? resolveMobileThumbUrl(matchedPv) : "";
+
       const res = await saveLinkItem({
         url: cleanUrl,
-        title: saveTitle.trim() || undefined,
+        title: cleanedTitle || (matchedPv?.title ? formatCardDisplayTitle(matchedPv) : undefined),
+        description: matchedPv?.description ?? undefined,
+        thumbnail_url: pvThumb || undefined,
+        image_url: matchedPv?.image_url ?? undefined,
+        media_items: Array.isArray(matchedPv?.media_items) ? matchedPv.media_items : undefined,
+        embed_url: matchedPv?.embed_url ?? undefined,
+        embed_type: matchedPv?.embed_type ?? undefined,
+        platform: matchedPv?.platform ?? undefined,
         note: saveNote.trim() || undefined,
         tags: parsedTags.length ? parsedTags : undefined,
         folder_id: saveFolderId,
         status: saveStatus,
       });
-      if (isStale()) return;
+      if (isStale() || getAuthGeneration() !== startGen) return;
       if (!res.ok) {
         Alert.alert("บันทึกไม่สำเร็จ", res.error || "กรุณาลองใหม่อีกครั้ง");
         return;
       }
-      setModalOpen(false);
-      setSaveUrl("");
-      setSaveTitle("");
-      setSaveNote("");
-      setSaveTags("");
-      setSaveFolderId(null);
-      setSaveStatus("inbox");
-      if (res.queued) {
-        Alert.alert("บันทึกเข้า Offline Queue แล้ว", "ระบบจะอัปโหลดขึ้น Cloud อัตโนมัติเมื่อออนไลน์");
+      const createdId = typeof res.data?.id === "string" ? res.data.id : "";
+      const wasDeduplicated = Boolean(
+        res.data && typeof res.data === "object" && (res.data as Record<string, unknown>).deduplicated,
+      );
+      let reminderWarning = "";
+      if (!res.queued && createdId && chosenPreset !== "none" && chosenStatus !== "done") {
+        const now = new Date();
+        const remDt =
+          chosenPreset === "2h"
+            ? new Date(now.getTime() + 2 * 3600 * 1000)
+            : chosenPreset === "tomorrow18"
+              ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 18, 0, 0, 0)
+              : new Date(now.getTime() + 72 * 3600 * 1000);
+        const { remind_time, timezone } = formatRemindTimeAndZone(remDt);
+        const remRes = await saveReminder(createdId, {
+          schedule_type: "once",
+          remind_at: remDt.toISOString(),
+          remind_time,
+          timezone,
+          repeat_every_days: null,
+        });
+        if (isStale() || getAuthGeneration() !== startGen) return;
+        if (!remRes.ok) {
+          reminderWarning = remRes.error || "สามารถเข้าไปตั้งเตือนภายหลังได้ที่หน้ารายละเอียดลิงก์";
+        } else {
+          await syncRemindersFromServer().catch(() => {});
+          if (isStale() || getAuthGeneration() !== startGen) return;
+        }
+      }
+      closeQuickSaveModal();
+      if (wasDeduplicated) {
+        showPostModalAlert(
+          "ลิงก์นี้บันทึกไว้แล้ว",
+          reminderWarning
+            ? `อัปเดตรายการเดิมขึ้นมาด้านบนแล้ว แต่ตั้งเตือนไม่สำเร็จ: ${reminderWarning}`
+            : "ระบบอัปเดตรายการเดิมในคลังขึ้นมาด้านบนให้แล้ว",
+        );
+      } else if (reminderWarning) {
+        showPostModalAlert("บันทึกลิงก์แล้ว แต่ตั้งเตือนไม่สำเร็จ", reminderWarning);
+      } else if (res.queued) {
+        showPostModalAlert("บันทึกเข้า Offline Queue แล้ว", "ระบบจะอัปโหลดขึ้น Cloud อัตโนมัติเมื่อออนไลน์");
       }
       void loadAll();
     });
   }
 
+  const flipFav = (list: MobileLinkItem[], id: string, v: boolean) =>
+    list.map((it) => (it.id === id ? { ...it, is_favorite: v } : it));
+
   async function toggleFavorite(item: MobileLinkItem) {
-    const startGen = getAuthGeneration();
-    const nextFav = !item.is_favorite;
-    setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, is_favorite: nextFav } : it)));
-    const res = await patchLinkItem(item.id, { is_favorite: nextFav });
+    const startGen = getAuthGeneration(), q = favInFlightRef.current;
+    if (!item.id || q.has(item.id)) return;
+    q.add(item.id);
+    const v = !item.is_favorite;
+    setItems((p) => flipFav(p, item.id, v));
+    const res = await patchLinkItem(item.id, { is_favorite: v }).finally(() => q.delete(item.id));
     if (getAuthGeneration() !== startGen) return;
-    if (!res.ok) {
-      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, is_favorite: !nextFav } : it)));
+    if (!res.ok) setItems((p) => flipFav(p, item.id, !v));
+  }
+
+  async function handleToggleSeenMenu(item: MobileLinkItem) {
+    const startGen = getAuthGeneration();
+    if (!item.id || seenInFlightRef.current.has(item.id)) return;
+    seenInFlightRef.current.add(item.id);
+    const prevStatus = item.status;
+    const nextStatus: WorkflowStatus = isReadStatus(prevStatus) ? "inbox" : "done";
+    setMenuItem(null);
+    setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, status: nextStatus } : it)));
+    try {
+      const res = await patchLinkItem(item.id, { status: nextStatus });
+      if (getAuthGeneration() !== startGen) return;
+      if (!res.ok) {
+        setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, status: prevStatus } : it)));
+      }
+    } finally {
+      seenInFlightRef.current.delete(item.id);
     }
   }
 
-  return (
-    <View style={styles.root}>
-      <View style={styles.topHeader}>
-        <View style={styles.greetingRow}>
-          <View>
-            <Text style={styles.greetingTitle}>สวัสดี, {displayName} 👋</Text>
-            <Text style={styles.greetingSub}>
-              ทั้งหมด {items.length} ลิงก์ {offline ? "• โหมดออฟไลน์" : "• Cloud ซิงก์แล้ว"}
-              {queueCount > 0 ? ` • ค้างซิงก์ ${queueCount}` : ""}
-            </Text>
+  function handleOpenUrlFromMenu(item: MobileLinkItem) {
+    setMenuItem(null);
+    const raw = String(item.url || "").trim();
+    if (!/^https?:\/\/[^\s"'<>]+$/i.test(raw)) {
+      Alert.alert("ลิงก์ไม่ปลอดภัย", "อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น");
+      return;
+    }
+    void Linking.openURL(raw).catch(() => {
+      Alert.alert("ไม่สามารถเปิดลิงก์ได้", "กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง");
+    });
+  }
+
+  async function handleMoveToFolder(item: MobileLinkItem, nextFolderId: string | null) {
+    const startGen = getAuthGeneration();
+    setMoveFolderItem(null);
+    const prevFolderId = item.folder_id ?? null;
+    const prevPinned = item.is_pinned;
+    const prevPinnedAt = item.pinned_at ?? null;
+    if (prevFolderId === nextFolderId) return;
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === item.id
+          ? { ...it, folder_id: nextFolderId, is_pinned: false, pinned_at: null }
+          : it,
+      ),
+    );
+    const res = await patchLinkItem(item.id, { folder_id: nextFolderId });
+    if (getAuthGeneration() !== startGen) return;
+    if (!res.ok) {
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === item.id
+            ? { ...it, folder_id: prevFolderId, is_pinned: prevPinned, pinned_at: prevPinnedAt }
+            : it,
+        ),
+      );
+      Alert.alert("ย้ายโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+      return;
+    }
+    if (res.data) {
+      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, ...res.data } : it)));
+    }
+  }
+
+  function handleDeleteFromMenu(item: MobileLinkItem) {
+    const startGen = getAuthGeneration();
+    setMenuItem(null);
+    Alert.alert("ลบลิงก์นี้?", "ลิงก์จะถูกลบออกจากพื้นที่ทำงานของคุณ", [
+      { text: "ยกเลิก", style: "cancel" },
+      {
+        text: "ลบ",
+        style: "destructive",
+        onPress: () => {
+          if (getAuthGeneration() !== startGen) return;
+          void deleteLinkItem(item.id).then((res) => {
+            if (getAuthGeneration() !== startGen) return;
+            if (res.ok) {
+              setItems((prev) => prev.filter((it) => it.id !== item.id));
+            } else {
+              Alert.alert("ลบไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+            }
+          });
+        },
+      },
+    ]);
+  }
+
+  function handleResumeUnread() {
+    const firstUnread = items.find((it) => !isReadStatus(it.status));
+    if (firstUnread?.id) {
+      router.push(`/item/${encodeURIComponent(firstUnread.id)}`);
+    } else {
+      setStatusFilter("unread");
+    }
+  }
+
+  function renderHomeHeaderBlock() {
+    const homeFolders = folders.filter((f) => f.name !== "ยังไม่จัดหมวด").slice(0, 6);
+    const showBanner = statusFilter === "all" && !searchText.trim();
+
+    return (
+      <View style={styles.feedHeaderBlock}>
+        {showBanner ? (
+          <View style={styles.resumeBanner}>
+            <View style={styles.resumeCopy}>
+              <Text style={styles.resumeTitle}>{"กลับมาดู\nสิ่งที่บันทึกไว้กันเถอะ"}</Text>
+              <Pressable style={styles.resumeCta} onPress={handleResumeUnread}>
+                <Text style={styles.resumeCtaText}>ดูรายการที่ยังไม่ได้ดู</Text>
+                <Ionicons name="chevron-forward" size={14} color={ink.inkPrimary} />
+              </Pressable>
+            </View>
+            <Image source={HOME_MASCOT_IMG} style={styles.resumeMascot} resizeMode="contain" />
           </View>
-          <Pressable style={styles.addBtn} onPress={() => setModalOpen(true)}>
-            <Text style={styles.addBtnText}>+ เก็บลิงก์</Text>
-          </Pressable>
+        ) : null}
+
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHead}>
+            <Text style={styles.sectionTitle}>โฟลเดอร์ของฉัน</Text>
+            <Pressable hitSlop={8} onPress={() => router.push("/(tabs)/folders")}>
+              <Text style={styles.sectionActionLink}>ดูทั้งหมด</Text>
+            </Pressable>
+          </View>
+
+          {homeFolders.length ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.folderStripRow}
+            >
+              {homeFolders.map((f) => {
+                const folderItems = items.filter((it) => it.folder_id === f.id);
+                const customCover = resolveFolderCoverUrl(f.cover_url);
+                const thumbs = folderItems.map((it) => resolveMobileThumbUrl(it)).filter(Boolean).slice(0, 4);
+                const cnt = typeof f.item_count === "number" ? f.item_count : folderItems.length;
+
+                return (
+                  <Pressable
+                    key={f.id}
+                    style={styles.homeFolderCard}
+                    onPress={() => router.push(`/folder/${encodeURIComponent(f.id)}`)}
+                  >
+                    <View style={styles.homeFolderThumbWrap}>
+                      {customCover ? (
+                        <Image source={{ uri: customCover }} style={styles.fullImg} resizeMode="cover" />
+                      ) : thumbs.length >= 2 ? (
+                        <View style={styles.collageGrid}>
+                          {[0, 1, 2, 3].map((idx) => (
+                            <View key={`c-${f.id}-${idx}`} style={styles.collageCell}>
+                              {thumbs[idx] ? (
+                                <Image source={{ uri: thumbs[idx] }} style={styles.fullImg} resizeMode="cover" />
+                              ) : (
+                                <Ionicons name="image-outline" size={11} color={ink.inkSecondary} />
+                              )}
+                            </View>
+                          ))}
+                        </View>
+                      ) : thumbs[0] ? (
+                        <Image source={{ uri: thumbs[0] }} style={styles.fullImg} resizeMode="cover" />
+                      ) : (
+                        <Ionicons name="folder-outline" size={22} color={ink.inkSecondary} />
+                      )}
+                    </View>
+                    <Text style={styles.homeFolderName} numberOfLines={1}>
+                      {f.name}
+                    </Text>
+                    <Text style={styles.homeFolderCount}>{cnt} รายการ</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <Pressable
+              style={styles.emptyFolderCard}
+              onPress={() => router.push("/(tabs)/folders")}
+            >
+              <Ionicons name="add" size={20} color={theme.accentText} />
+              <Text style={styles.emptyFolderCardText}>สร้างโฟลเดอร์แรกของคุณ</Text>
+            </Pressable>
+          )}
         </View>
 
-        <View style={styles.searchRow}>
+        <View style={[styles.sectionHead, { marginTop: 4 }]}>
+          <Text style={styles.sectionTitle}>บันทึกล่าสุด</Text>
+          {filteredItems.length > 6 ? (
+            <Pressable hitSlop={8} onPress={() => setShowAllLinks((v) => !v)}>
+              <Text style={styles.sectionActionLink}>
+                {showAllLinks ? "ย่อรายการ" : "ดูทั้งหมด"}
+              </Text>
+            </Pressable>
+          ) : (
+            <Text style={styles.sectionHint}>{filteredItems.length} รายการ</Text>
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
+      <View style={styles.homeHeader}>
+        <View style={styles.brandCol}>
+          <Text style={styles.brandHeading}>Sherlink</Text>
+          {offline || queueCount > 0 ? (
+            <Text style={styles.syncHint}>
+              {offline ? "โหมดออฟไลน์" : "กำลังเชื่อมต่อ"}
+              {queueCount > 0 ? ` · ค้างซิงก์ ${queueCount}` : ""}
+            </Text>
+          ) : null}
+        </View>
+        <View style={styles.headerActions}>
+          <Pressable
+            style={[styles.addPillBtn, { backgroundColor: theme.accent }]}
+            onPress={() => setModalOpen(true)}
+          >
+            <Ionicons name="add" size={16} color="#FFFFFF" />
+            <Text style={styles.addPillText}>เพิ่มลิงก์</Text>
+          </Pressable>
+          <Pressable style={styles.bellBtn} onPress={() => setNotifOpen(true)}>
+            <Ionicons name="notifications-outline" size={19} color={ink.inkPrimary} />
+            {activeReminders.length > 0 ? (
+              <View style={[styles.bellDot, { backgroundColor: theme.accent }]} />
+            ) : null}
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.searchWrap}>
+        <View style={styles.searchBox}>
+          <Ionicons name="search-outline" size={18} color={ink.inkPrimary} />
           <TextInput
             style={styles.searchInput}
-            placeholder="ค้นหาชื่อลิงก์ เว็บไซต์ หรือ #แท็ก..."
-            placeholderTextColor="#A8A29E"
+            placeholder="ค้นหาลิงก์ โน้ต หรือแท็ก"
+            placeholderTextColor={ink.inkSecondary}
             value={searchText}
             onChangeText={setSearchText}
           />
-          <Pressable
-            style={[styles.filterToggleBtn, showFilters && styles.filterToggleBtnActive]}
-            onPress={() => setShowFilters((v) => !v)}
-          >
-            <Text style={[styles.filterToggleText, showFilters && styles.filterToggleTextActive]}>
-              ตัวกรอง
-            </Text>
-          </Pressable>
+          {searchText ? (
+            <Pressable hitSlop={8} onPress={() => setSearchText("")}>
+              <Ionicons name="close-circle" size={17} color={ink.inkSecondary} />
+            </Pressable>
+          ) : null}
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.statusStrip}>
-          {(["all", "inbox", "todo", "done", "archived"] as const).map((st) => {
-            const active = statusFilter === st;
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}
+        >
+          {(
+            [
+              { id: "all", label: "ทั้งหมด" },
+              { id: "unread", label: "ยังไม่ได้ดู" },
+              { id: "read", label: "ดูแล้ว" },
+              { id: "favorite", label: "ชื่นชอบ", hasCherry: true },
+            ] as const
+          ).map((st) => {
+            const active = statusFilter === st.id;
             return (
               <Pressable
-                key={st}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => setStatusFilter(st)}
+                key={st.id}
+                style={[
+                  styles.filterPill,
+                  active && {
+                    backgroundColor: theme.soft,
+                    borderWidth: 1,
+                    borderColor: theme.softBorder,
+                  },
+                ]}
+                onPress={() => setStatusFilter(st.id)}
               >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                  {st === "all" ? "ทั้งหมด" : STATUS_LABELS[st]}
+                {"hasCherry" in st && st.hasCherry ? (
+                  <Image source={CHERRY_SELECTED_IMG} style={styles.chipCherry} resizeMode="contain" />
+                ) : null}
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    active && { color: theme.accentText, fontWeight: "700" },
+                  ]}
+                >
+                  {st.label}
                 </Text>
               </Pressable>
             );
           })}
         </ScrollView>
-
-        {showFilters ? (
-          <View style={styles.drawer}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.subStrip}>
-              {["all", "tiktok", "youtube", "facebook", "instagram", "web"].map((pl) => {
-                const active = platformFilter === pl;
-                return (
-                  <Pressable
-                    key={pl}
-                    style={[styles.smallChip, active && styles.chipActive]}
-                    onPress={() => setPlatformFilter(pl)}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {pl === "all" ? "ทุกแพลตฟอร์ม" : pl}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.subStrip}>
-              {[
-                { id: "all", label: "ทุกประเภท" },
-                { id: "video", label: "วิดีโอ" },
-                { id: "social", label: "โซเชียล" },
-                { id: "image", label: "รูปภาพ" },
-                { id: "article", label: "บทความ" },
-              ].map((ct) => {
-                const active = contentTypeFilter === ct.id;
-                return (
-                  <Pressable
-                    key={ct.id}
-                    style={[styles.smallChip, active && styles.chipActive]}
-                    onPress={() => setContentTypeFilter(ct.id)}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{ct.label}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        ) : null}
       </View>
 
       {loading ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#9B2C2C" />
+          <ActivityIndicator size="large" color={theme.accent} />
         </View>
       ) : (
         <FlatList
-          data={filteredItems}
+          data={displayedItems}
           keyExtractor={(it) => it.id}
+          ListHeaderComponent={renderHomeHeaderBlock}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              tintColor="#9B2C2C"
+              tintColor={theme.accent}
               onRefresh={() => {
                 setRefreshing(true);
                 void loadAll();
               }}
             />
           }
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: 112 + insets.bottom },
+          ]}
           ListEmptyComponent={
             <View style={styles.emptyBox}>
+              <View style={styles.emptyIconBadge}>
+                <Ionicons name="bookmark" size={22} color={theme.accentText} />
+              </View>
               <Text style={styles.emptyTitle}>ยังไม่มีลิงก์ที่ตรงกับตัวกรอง</Text>
-              <Text style={styles.emptySub}>กดปุ่ม "+ เก็บลิงก์" หรือแชร์ลิงก์จากแอปอื่นเข้ามาได้เลย</Text>
+              <Text style={styles.emptySub}>
+                กดปุ่ม &quot;+ เพิ่มลิงก์&quot; ด้านบน หรือแชร์ลิงก์จากแอปอื่นมาที่ Sherlink
+              </Text>
+              <Pressable
+                style={[styles.emptyCtaBtn, { backgroundColor: theme.accent }]}
+                onPress={() => setModalOpen(true)}
+              >
+                <Text style={styles.emptyCtaText}>+ เพิ่มลิงก์แรกของฉัน</Text>
+              </Pressable>
             </View>
           }
           renderItem={({ item }) => {
-            const wf = normalizeStatus(item.status);
+            const seen = isReadStatus(item.status);
+            const thumbUri = resolveMobileThumbUrl(item);
+            const platLabel = formatMobilePlatformLabel(item);
+            const folderLabel = (item.folder_id && folderNameById.get(item.folder_id)) || "ยังไม่จัดหมวด";
+            const codeBadge = String(platLabel || "WEB").slice(0, 3).toUpperCase();
+
             return (
               <Pressable
-                style={styles.card}
+                style={styles.figmaLinkCard}
                 onPress={() => router.push(`/item/${encodeURIComponent(item.id)}`)}
               >
-                {item.thumbnail_url ? (
-                  <Image source={{ uri: item.thumbnail_url }} style={styles.thumb} resizeMode="cover" />
-                ) : null}
-                <View style={styles.cardBody}>
-                  <View style={styles.cardMetaRow}>
-                    <Text style={styles.platformBadge}>{item.platform || inferDomain(item.url)}</Text>
-                    <View style={styles.statusPill}>
-                      <Text style={styles.statusPillText}>{STATUS_LABELS[wf]}</Text>
-                    </View>
-                    <Pressable hitSlop={8} onPress={() => void toggleFavorite(item)}>
-                      <Text style={styles.starBtn}>{item.is_favorite ? "⭐" : "☆"}</Text>
-                    </Pressable>
-                  </View>
-                  <Text style={styles.cardTitle} numberOfLines={2}>
-                    {item.title || item.url}
+                <View style={styles.figmaLinkThumb}>
+                  {thumbUri ? (
+                    <Image source={{ uri: thumbUri }} style={styles.fullImg} resizeMode="cover" />
+                  ) : (
+                    <Text style={styles.figmaThumbCode}>{codeBadge}</Text>
+                  )}
+                </View>
+
+                <View style={styles.figmaLinkMain}>
+                  <Text style={styles.figmaLinkPlatform} numberOfLines={1}>
+                    {platLabel}
                   </Text>
-                  <Text style={styles.cardDomain} numberOfLines={1}>
-                    {inferDomain(item.url)}
+                  <Text style={styles.figmaLinkTitle} numberOfLines={2}>
+                    {formatCardDisplayTitle(item) || item.url}
                   </Text>
-                  {item.note ? (
-                    <Text style={styles.cardNote} numberOfLines={2}>
-                      {item.note}
-                    </Text>
-                  ) : null}
+                  <Text style={styles.figmaLinkMeta} numberOfLines={1}>
+                    {folderLabel} · {seen ? "ดูแล้ว" : "ยังไม่ได้ดู"}
+                  </Text>
+                </View>
+
+                <View style={styles.figmaLinkActions}>
+                  <Pressable
+                    style={styles.cardActionIconBtn}
+                    hitSlop={6}
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      void toggleFavorite(item);
+                    }}
+                  >
+                    <Image
+                      source={item.is_favorite ? CHERRY_SELECTED_IMG : CHERRY_UNSELECTED_IMG}
+                      style={styles.cherryActionImg}
+                      resizeMode="contain"
+                    />
+                  </Pressable>
+                  <Pressable
+                    style={styles.cardActionIconBtn}
+                    hitSlop={6}
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      setMenuItem(item);
+                    }}
+                  >
+                    <Ionicons name="ellipsis-vertical" size={16} color={ink.inkSecondary} />
+                  </Pressable>
                 </View>
               </Pressable>
             );
@@ -376,237 +857,1171 @@ export default function HomeFeedScreen() {
         />
       )}
 
-      <Modal visible={modalOpen} animationType="slide" transparent>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+      {/* Post Action Sheet Modal */}
+      <Modal
+        visible={Boolean(menuItem)}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setMenuItem(null)}
+      >
+        <Pressable style={styles.sheetOverlay} onPress={() => setMenuItem(null)}>
+          <Pressable
+            style={[styles.actionSheetCard, { paddingBottom: Math.max(20, insets.bottom + 12) }]}
+            onPress={() => {}}
+          >
+            <View style={styles.sheetDragBar} />
+            <Text style={styles.actionSheetTitle} numberOfLines={2}>
+              {menuItem ? formatCardDisplayTitle(menuItem) || menuItem.url : ""}
+            </Text>
+            {menuItem ? (
+              <View style={styles.actionSheetList}>
+                <Pressable
+                  style={styles.actionSheetRow}
+                  onPress={() => {
+                    const target = menuItem;
+                    setMenuItem(null);
+                    setMoveFolderItem(target);
+                  }}
+                >
+                  <Ionicons name="folder-outline" size={18} color={ink.inkPrimary} />
+                  <Text style={styles.actionSheetRowText}>ย้ายไปโฟลเดอร์อื่น</Text>
+                </Pressable>
+                <Pressable style={[styles.actionSheetRow, styles.actionSheetDanger]} onPress={() => handleDeleteFromMenu(menuItem)}>
+                  <Ionicons name="trash-outline" size={18} color={ink.dangerText} />
+                  <Text style={[styles.actionSheetRowText, { color: ink.dangerText }]}>ลบโพสต์</Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Move to Folder Picker Modal */}
+      <Modal
+        visible={Boolean(moveFolderItem)}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setMoveFolderItem(null)}
+      >
+        <Pressable style={styles.sheetOverlay} onPress={() => setMoveFolderItem(null)}>
+          <Pressable
+            style={[styles.actionSheetCard, { paddingBottom: Math.max(20, insets.bottom + 12), maxHeight: "70%" }]}
+            onPress={() => {}}
+          >
+            <View style={styles.sheetDragBar} />
+            <Text style={styles.actionSheetTitle} numberOfLines={1}>
+              ย้ายไปโฟลเดอร์อื่น
+            </Text>
+            {moveFolderItem ? (
+              <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={styles.actionSheetList}>
+                <Pressable
+                  style={[
+                    styles.actionSheetRow,
+                    !moveFolderItem.folder_id && { backgroundColor: theme.soft },
+                  ]}
+                  onPress={() => void handleMoveToFolder(moveFolderItem, null)}
+                >
+                  <Ionicons
+                    name="time-outline"
+                    size={18}
+                    color={!moveFolderItem.folder_id ? theme.accentText : ink.inkPrimary}
+                  />
+                  <Text
+                    style={[
+                      styles.actionSheetRowText,
+                      !moveFolderItem.folder_id && { color: theme.accentText },
+                    ]}
+                  >
+                    ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)
+                  </Text>
+                </Pressable>
+                {folders.map((f) => {
+                  const selected = moveFolderItem.folder_id === f.id;
+                  const label = f.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : f.name;
+                  return (
+                    <Pressable
+                      key={f.id}
+                      style={[
+                        styles.actionSheetRow,
+                        selected && { backgroundColor: theme.soft },
+                      ]}
+                      onPress={() => void handleMoveToFolder(moveFolderItem, f.id)}
+                    >
+                      <Ionicons
+                        name="folder-outline"
+                        size={18}
+                        color={selected ? theme.accentText : ink.inkPrimary}
+                      />
+                      <Text
+                        style={[
+                          styles.actionSheetRowText,
+                          selected && { color: theme.accentText },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Notifications Modal (26 Notifications) */}
+      <Modal
+        visible={notifOpen}
+        animationType="slide"
+        transparent={false}
+        onRequestClose={() => setNotifOpen(false)}
+      >
+        <View style={[styles.notifRoot, { paddingTop: Math.max(12, insets.top) }]}>
+          <View style={styles.notifHeader}>
+            <Pressable style={styles.notifBackBtn} onPress={() => setNotifOpen(false)}>
+              <Ionicons name="chevron-back" size={22} color={ink.inkPrimary} />
+              <Text style={styles.notifHeaderTitle}>การแจ้งเตือน</Text>
+            </Pressable>
+            <Pressable hitSlop={8} onPress={() => setNotifOpen(false)}>
+              <Ionicons name="close" size={22} color={ink.inkSecondary} />
+            </Pressable>
+          </View>
+          <Text style={styles.notifSub}>รวมแจ้งเตือนความจำที่ตั้งเวลาไว้ใน Sherlink</Text>
+          <ScrollView contentContainerStyle={styles.notifList}>
+            {activeReminders.length === 0 ? (
+              <View style={styles.notifEmptyCard}>
+                <Ionicons name="notifications-off-outline" size={26} color={ink.inkSecondary} />
+                <Text style={styles.notifEmptyText}>ยังไม่มีรายการแจ้งเตือนความจำที่ตั้งไว้</Text>
+              </View>
+            ) : (
+              activeReminders.map((rem, idx) => {
+                const target = itemById.get(rem.item_id);
+                const whenStr = formatReminderWhen(
+                  rem.remind_at || rem.next_remind_at || rem.next_run_at || rem.scheduled_for,
+                );
+                return (
+                  <Pressable
+                    key={rem.id || `${rem.item_id}-${idx}`}
+                    style={styles.notifCard}
+                    onPress={() => {
+                      setNotifOpen(false);
+                      router.push(`/item/${encodeURIComponent(rem.item_id)}`);
+                    }}
+                  >
+                    <View style={[styles.notifIconCircle, { backgroundColor: theme.soft }]}>
+                      <Ionicons name="time-outline" size={18} color={theme.accent} />
+                    </View>
+                    <View style={styles.notifContent}>
+                      <Text style={styles.notifItemTitle} numberOfLines={2}>
+                        {rem.title || (target ? formatCardDisplayTitle(target) : "") || rem.url || "ลิงก์ที่ตั้งเตือนไว้"}
+                      </Text>
+                      <Text style={styles.notifItemMeta}>{whenStr}</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={ink.inkSecondary} />
+                  </Pressable>
+                );
+              })
+            )}
+          </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Quick Save Bottom Sheet Modal (Figma 319:541) */}
+      <Modal visible={modalOpen} animationType="slide" transparent onRequestClose={closeQuickSaveModal}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View style={[styles.modalCard, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
+            <View style={styles.sheetDragBar} />
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>+ เก็บลิงก์ด่วน</Text>
-              <Pressable onPress={() => setModalOpen(false)}>
-                <Text style={styles.modalClose}>✕</Text>
+              <Text style={styles.modalTitle}>บันทึกลิงก์</Text>
+              <Pressable hitSlop={8} onPress={closeQuickSaveModal}>
+                <Ionicons name="close" size={22} color={ink.inkSecondary} />
               </Pressable>
             </View>
-            <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={styles.label}>URL ลิงก์</Text>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <View style={styles.urlLabelRow}>
+                <Text style={styles.label}>ลิงก์ (URL)</Text>
+                <Pressable
+                  style={[styles.previewBtn, previewing && { opacity: 0.6 }]}
+                  disabled={previewing || !saveUrl.trim()}
+                  onPress={() => void handleFetchPreview(saveUrl)}
+                >
+                  <View style={styles.chipInner}>
+                    <Ionicons name="sparkles-outline" size={13} color={theme.accentText} />
+                    <Text style={[styles.previewBtnText, { color: theme.accentText }]}>
+                      {previewing ? "กำลังดึง..." : "ดึงพรีวิว"}
+                    </Text>
+                  </View>
+                </Pressable>
+              </View>
               <TextInput
                 style={styles.input}
                 placeholder="https://..."
-                placeholderTextColor="#A8A29E"
+                placeholderTextColor={ink.inkSecondary}
                 autoCapitalize="none"
                 value={saveUrl}
-                onChangeText={setSaveUrl}
+                onChangeText={(next) => {
+                  setSaveUrl(next);
+                  if (previewData && previewData.url !== next.trim()) {
+                    setPreviewData(null);
+                  }
+                }}
               />
+              {duplicateMatch ? (
+                <View style={styles.warningBox}>
+                  <View style={styles.warningHeadRow}>
+                    <Ionicons name="alert-circle-outline" size={15} color={isDark ? "#FCD34D" : "#92400E"} />
+                    <Text style={styles.warningTitle}>ลิงก์นี้เคยบันทึกไว้แล้ว</Text>
+                  </View>
+                  <Text style={styles.warningText}>
+                    พบในคลัง: {formatCardDisplayTitle(duplicateMatch) || duplicateMatch.url} ·{" "}
+                    {folders.find((f) => f.id === duplicateMatch.folder_id)?.name || "รวมไว้ดูทีหลัง"}
+                  </Text>
+                  <Text style={styles.warningHint}>หากกดบันทึก ระบบจะอัปเดตรายการเดิมขึ้นมาอยู่ด้านบน</Text>
+                </View>
+              ) : null}
+              {socialWarning ? (
+                <View style={styles.warningBox}>
+                  <View style={styles.warningHeadRow}>
+                    <Ionicons name="warning-outline" size={15} color={isDark ? "#FCD34D" : "#92400E"} />
+                    <Text style={styles.warningTitle}>ลิงก์หน้าฟีด {socialWarning.platform}</Text>
+                  </View>
+                  <Text style={styles.warningText}>{socialWarning.message}</Text>
+                  <Text style={styles.warningHint}>ตัวอย่าง: {socialWarning.example}</Text>
+                </View>
+              ) : null}
+              {previewData ? (
+                <View style={styles.previewCard}>
+                  {resolveMobileThumbUrl(previewData) ? (
+                    <Image
+                      source={{ uri: resolveMobileThumbUrl(previewData) }}
+                      style={styles.previewThumb}
+                      resizeMode="cover"
+                    />
+                  ) : null}
+                  <View style={styles.previewBody}>
+                    <Text style={[styles.previewPlat, { color: theme.accentText }]}>
+                      {previewData.platform || "web"}
+                    </Text>
+                    <Text style={styles.previewTitle} numberOfLines={2}>
+                      {formatCardDisplayTitle(previewData)}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
               <Text style={styles.label}>ชื่อเรื่อง (ไม่บังคับ)</Text>
               <TextInput
                 style={styles.input}
                 placeholder="ระบบจะดึงชื่อให้อัตโนมัติหากเว้นว่าง"
-                placeholderTextColor="#A8A29E"
+                placeholderTextColor={ink.inkSecondary}
                 value={saveTitle}
                 onChangeText={setSaveTitle}
               />
-              <Text style={styles.label}>บันทึกเพิ่มเติม</Text>
+
+              <Text style={styles.label}>โฟลเดอร์</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.subStrip}>
+                <Pressable
+                  style={[
+                    styles.smallChip,
+                    saveFolderId === null && { backgroundColor: ink.inkStrong, borderColor: ink.inkStrong },
+                  ]}
+                  onPress={() => setSaveFolderId(null)}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      saveFolderId === null && { color: ink.bgApp, fontWeight: "700" },
+                    ]}
+                  >
+                    ไม่ใส่โฟลเดอร์
+                  </Text>
+                </Pressable>
+                {folders.map((f) => {
+                  const active = saveFolderId === f.id;
+                  return (
+                    <Pressable
+                      key={f.id}
+                      style={[
+                        styles.smallChip,
+                        active && { backgroundColor: theme.soft, borderColor: theme.accent },
+                      ]}
+                      onPress={() => setSaveFolderId(f.id)}
+                    >
+                      <View style={styles.chipInner}>
+                        <Ionicons
+                          name="folder-outline"
+                          size={13}
+                          color={active ? theme.accentText : ink.inkSecondary}
+                        />
+                        <Text
+                          style={[
+                            styles.chipText,
+                            active && { color: theme.accentText, fontWeight: "700" },
+                          ]}
+                        >
+                          {f.name}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+                <Pressable
+                  style={[
+                    styles.smallChip,
+                    styles.newFolderChip,
+                    inlineFolderOpen && { backgroundColor: theme.soft, borderColor: theme.accent },
+                  ]}
+                  onPress={() => setInlineFolderOpen((prev) => !prev)}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: theme.accentText },
+                    ]}
+                  >
+                    + สร้างโฟลเดอร์ใหม่
+                  </Text>
+                </Pressable>
+              </ScrollView>
+
+              {inlineFolderOpen ? (
+                <View style={styles.inlineFolderBox}>
+                  <View style={styles.inlineFolderRow}>
+                    <TextInput
+                      style={[styles.input, { flex: 1 }]}
+                      placeholder="ชื่อโฟลเดอร์ใหม่ เช่น คาเฟ่"
+                      placeholderTextColor={ink.inkSecondary}
+                      value={inlineFolderName}
+                      onChangeText={setInlineFolderName}
+                    />
+                    <Pressable
+                      style={[
+                        styles.inlineCreateBtn,
+                        { backgroundColor: theme.accent },
+                        creatingFolder && { opacity: 0.65 },
+                      ]}
+                      disabled={creatingFolder}
+                      onPress={() => void handleInlineCreateFolder()}
+                    >
+                      <Text style={styles.inlineCreateBtnText}>
+                        {creatingFolder ? "..." : "สร้าง"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
+
+              <Text style={styles.label}>สถานะ</Text>
+              <View style={styles.inlinePills}>
+                {(["inbox", "done"] as const).map((st) => {
+                  const active = saveStatus === st;
+                  return (
+                    <Pressable
+                      key={st}
+                      style={[
+                        styles.smallChip,
+                        active && { backgroundColor: theme.soft, borderColor: theme.accent },
+                      ]}
+                      onPress={() => setSaveStatus(st)}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && { color: theme.accentText, fontWeight: "700" },
+                        ]}
+                      >
+                        {st === "done" ? "ดูแล้ว" : "ยังไม่ดู"}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.label}>แท็ก</Text>
+              <View style={[styles.inlinePills, { flexWrap: "wrap", marginBottom: 8 }]}>
+                {QUICK_SAVE_TAGS.map((qt) => {
+                  const active = hasQuickTag(qt);
+                  return (
+                    <Pressable
+                      key={qt}
+                      style={[
+                        styles.smallChip,
+                        { marginRight: 0 },
+                        active && { backgroundColor: theme.soft, borderColor: theme.accent },
+                      ]}
+                      onPress={() => toggleQuickSaveTag(qt)}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && { color: theme.accentText, fontWeight: "700" },
+                        ]}
+                      >
+                        {qt}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <TextInput
+                style={styles.input}
+                placeholder="#คาเฟ่ #ไอเดีย"
+                placeholderTextColor={ink.inkSecondary}
+                value={saveTags}
+                onChangeText={setSaveTags}
+              />
+
+              <Text style={styles.label}>ตั้งเตือนด่วน</Text>
+              <View style={[styles.inlinePills, { flexWrap: "wrap" }]}>
+                {(
+                  [
+                    { id: "none", label: "ไม่เตือน" },
+                    { id: "2h", label: "อีก 2 ชม." },
+                    { id: "tomorrow18", label: "พรุ่งนี้ 18:00" },
+                    { id: "3d", label: "อีก 3 วัน" },
+                  ] as const
+                ).map((opt) => {
+                  const disabledByDone = saveStatus === "done" && opt.id !== "none";
+                  const active = saveReminderPreset === opt.id && !disabledByDone;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      style={[
+                        styles.smallChip,
+                        { marginRight: 0 },
+                        active && { backgroundColor: theme.soft, borderColor: theme.accent },
+                        disabledByDone && { opacity: 0.45 },
+                      ]}
+                      disabled={disabledByDone}
+                      onPress={() => setSaveReminderPreset(opt.id)}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && { color: theme.accentText, fontWeight: "700" },
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {saveStatus === "done" ? (
+                <Text style={styles.syncHint}>สถานะ &quot;ดูแล้ว&quot; จะไม่ตั้งเตือน</Text>
+              ) : null}
+
+              <Text style={styles.label}>โน้ตสั้น</Text>
               <TextInput
                 style={[styles.input, styles.textArea]}
                 placeholder="จดโน้ตสั้นๆ..."
-                placeholderTextColor="#A8A29E"
+                placeholderTextColor={ink.inkSecondary}
                 multiline
                 value={saveNote}
                 onChangeText={setSaveNote}
               />
-              <Text style={styles.label}>แท็ก (คั่นด้วยเว้นวรรคหรือลูกน้ำ)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="#คาเฟ่ #ไอเดีย"
-                placeholderTextColor="#A8A29E"
-                value={saveTags}
-                onChangeText={setSaveTags}
-              />
-              <Text style={styles.label}>สถานะ</Text>
-              <View style={styles.inlinePills}>
-                {(["inbox", "todo"] as const).map((st) => (
-                  <Pressable
-                    key={st}
-                    style={[styles.chip, saveStatus === st && styles.chipActive]}
-                    onPress={() => setSaveStatus(st)}
-                  >
-                    <Text style={[styles.chipText, saveStatus === st && styles.chipTextActive]}>
-                      {STATUS_LABELS[st]}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-              {folders.length > 0 ? (
-                <>
-                  <Text style={styles.label}>โฟลเดอร์</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.subStrip}>
-                    <Pressable
-                      style={[styles.smallChip, saveFolderId === null && styles.chipActive]}
-                      onPress={() => setSaveFolderId(null)}
-                    >
-                      <Text style={[styles.chipText, saveFolderId === null && styles.chipTextActive]}>
-                        รวมไว้ดูทีหลัง
-                      </Text>
-                    </Pressable>
-                    {folders.map((f) => (
-                      <Pressable
-                        key={f.id}
-                        style={[styles.smallChip, saveFolderId === f.id && styles.chipActive]}
-                        onPress={() => setSaveFolderId(f.id)}
-                      >
-                        <Text style={[styles.chipText, saveFolderId === f.id && styles.chipTextActive]}>
-                          {f.emoji || f.icon || "📁"} {f.name}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                </>
-              ) : null}
 
               <Pressable
-                style={[styles.saveCta, saving && { opacity: 0.7 }]}
+                style={[styles.saveCta, { backgroundColor: theme.accent }, saving && { opacity: 0.7 }]}
                 disabled={saving}
                 onPress={() => void handleQuickSave()}
               >
                 {saving ? (
-                  <ActivityIndicator color="#FDFBF7" />
+                  <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.saveCtaText}>บันทึกลง Sharely</Text>
+                  <Text style={styles.saveCtaText}>บันทึก</Text>
                 )}
               </Pressable>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "transparent" },
-  topHeader: {
-    backgroundColor: "#FDFBF7",
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: "#EAE4DB",
-  },
-  greetingRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
-  greetingTitle: { fontSize: 18, fontWeight: "800", color: "#1C1917" },
-  greetingSub: { fontSize: 12, color: "#78716C", marginTop: 2 },
-  addBtn: { backgroundColor: "#9B2C2C", borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
-  addBtnText: { color: "#FDFBF7", fontWeight: "700", fontSize: 13 },
-  searchRow: { flexDirection: "row", gap: 8, alignItems: "center" },
-  searchInput: {
-    flex: 1,
-    backgroundColor: "#F3EFE6",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
-    color: "#1C1917",
-  },
-  filterToggleBtn: {
-    borderWidth: 1,
-    borderColor: "#D6CFC4",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    backgroundColor: "#FFFFFF",
-  },
-  filterToggleBtnActive: { backgroundColor: "#9B2C2C", borderColor: "#9B2C2C" },
-  filterToggleText: { fontSize: 13, fontWeight: "600", color: "#44403C" },
-  filterToggleTextActive: { color: "#FDFBF7" },
-  statusStrip: { marginTop: 10 },
-  drawer: { marginTop: 8, gap: 6 },
-  subStrip: { marginTop: 4 },
-  chip: {
-    backgroundColor: "#F3EFE6",
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    marginRight: 8,
-  },
-  smallChip: {
-    backgroundColor: "#F3EFE6",
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
-    marginRight: 8,
-  },
-  chipActive: { backgroundColor: "#9B2C2C" },
-  chipText: { fontSize: 13, fontWeight: "600", color: "#57534E" },
-  chipTextActive: { color: "#FDFBF7" },
-  centerBox: { flex: 1, alignItems: "center", justifyContent: "center" },
-  listContent: { padding: 16, gap: 12 },
-  emptyBox: { padding: 36, alignItems: "center" },
-  emptyTitle: { fontSize: 16, fontWeight: "700", color: "#44403C" },
-  emptySub: { fontSize: 13, color: "#78716C", textAlign: "center", marginTop: 6 },
-  card: {
-    backgroundColor: "#FDFBF7",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#EAE4DB",
-    overflow: "hidden",
-  },
-  thumb: { width: "100%", height: 150, backgroundColor: "#EAE4DB" },
-  cardBody: { padding: 14 },
-  cardMetaRow: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 },
-  platformBadge: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#9B2C2C",
-    backgroundColor: "#FEF2F2",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    textTransform: "uppercase",
-  },
-  statusPill: {
-    backgroundColor: "#F3EFE6",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  statusPillText: { fontSize: 11, fontWeight: "600", color: "#57534E" },
-  starBtn: { fontSize: 18, marginLeft: "auto" },
-  cardTitle: { fontSize: 16, fontWeight: "700", color: "#1C1917", marginBottom: 4 },
-  cardDomain: { fontSize: 12, color: "#78716C" },
-  cardNote: { fontSize: 13, color: "#44403C", marginTop: 6 },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.45)",
-    justifyContent: "flex-end",
-  },
-  modalCard: {
-    backgroundColor: "#FDFBF7",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 20,
-    maxHeight: "88%",
-  },
-  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
-  modalTitle: { fontSize: 18, fontWeight: "800", color: "#1C1917" },
-  modalClose: { fontSize: 20, color: "#78716C", paddingHorizontal: 6 },
-  label: { fontSize: 13, fontWeight: "600", color: "#44403C", marginTop: 10, marginBottom: 6 },
-  input: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E7E0D5",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: "#1C1917",
-  },
-  textArea: { minHeight: 72, textAlignVertical: "top" },
-  inlinePills: { flexDirection: "row", marginTop: 2 },
-  saveCta: {
-    backgroundColor: "#9B2C2C",
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: "center",
-    marginTop: 18,
-    marginBottom: 12,
-  },
-  saveCtaText: { color: "#FDFBF7", fontWeight: "700", fontSize: 16 },
-});
+const createStyles = (ink: AppInkPalette, theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    homeHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      paddingBottom: 6,
+    },
+    brandCol: {
+      flexDirection: "column",
+    },
+    brandHeading: {
+      fontSize: 26,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+      letterSpacing: -0.4,
+    },
+    syncHint: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: isDark ? "#FBBF24" : "#B45309",
+      marginTop: 1,
+    },
+    headerActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    addPillBtn: {
+      height: 38,
+      paddingHorizontal: 14,
+      borderRadius: 19,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 4,
+    },
+    addPillText: {
+      color: "#FFFFFF",
+      fontSize: 13.5,
+      fontWeight: "700",
+    },
+    bellBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgMuted,
+      alignItems: "center",
+      justifyContent: "center",
+      position: "relative",
+    },
+    bellDot: {
+      position: "absolute",
+      top: 7,
+      right: 8,
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      borderWidth: 1.5,
+      borderColor: ink.bgApp,
+    },
+    searchWrap: {
+      paddingHorizontal: 16,
+      paddingTop: 4,
+      paddingBottom: 8,
+      gap: 10,
+    },
+    searchBox: {
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderInput,
+      paddingHorizontal: 13,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 14,
+      color: ink.inkStrong,
+      paddingVertical: 0,
+    },
+    filterRow: {
+      gap: 7,
+      alignItems: "center",
+    },
+    filterPill: {
+      height: 34,
+      paddingHorizontal: 13,
+      borderRadius: 17,
+      backgroundColor: ink.bgChip,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+    },
+    chipCherry: {
+      width: 14,
+      height: 14,
+    },
+    filterPillText: {
+      fontSize: 12.5,
+      fontWeight: "500",
+      color: ink.inkNav,
+    },
+    centerBox: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    listContent: {
+      paddingHorizontal: 16,
+      paddingTop: 2,
+      gap: 8,
+    },
+    feedHeaderBlock: {
+      gap: 12,
+      marginBottom: 4,
+    },
+    resumeBanner: {
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+    },
+    resumeCopy: {
+      flex: 1,
+      alignItems: "flex-start",
+      gap: 8,
+    },
+    resumeTitle: {
+      fontSize: 14.5,
+      fontWeight: "800",
+      lineHeight: 20,
+      color: ink.inkPrimary,
+    },
+    resumeCta: {
+      height: 29,
+      paddingHorizontal: 11,
+      borderRadius: 15,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    resumeCtaText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    resumeMascot: {
+      width: 76,
+      height: 76,
+    },
+    sectionBlock: {
+      gap: 8,
+    },
+    sectionHead: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    sectionTitle: {
+      fontSize: 16.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    sectionActionLink: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+      textDecorationLine: "underline",
+    },
+    sectionHint: {
+      fontSize: 12,
+      color: ink.inkSubtle,
+    },
+    folderStripRow: {
+      gap: 10,
+      paddingRight: 4,
+    },
+    homeFolderCard: {
+      width: 148,
+      backgroundColor: ink.bgCard,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      padding: 7,
+      gap: 3,
+    },
+    homeFolderThumbWrap: {
+      width: "100%",
+      height: 54,
+      borderRadius: 8,
+      overflow: "hidden",
+      backgroundColor: ink.bgThumb,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 3,
+    },
+    collageGrid: {
+      width: "100%",
+      height: "100%",
+      flexDirection: "row",
+      flexWrap: "wrap",
+    },
+    collageCell: {
+      width: "50%",
+      height: "50%",
+      backgroundColor: ink.bgThumb,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 0.5,
+      borderColor: ink.bgCard,
+    },
+    fullImg: {
+      width: "100%",
+      height: "100%",
+    },
+    homeFolderName: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    homeFolderCount: {
+      fontSize: 12,
+      color: ink.inkSubtle,
+    },
+    emptyFolderCard: {
+      height: 68,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgMuted,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+    },
+    emptyFolderCardText: {
+      fontSize: 13.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    figmaLinkCard: {
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+    },
+    figmaLinkThumb: {
+      width: 54,
+      height: 54,
+      borderRadius: 10,
+      backgroundColor: ink.bgThumb,
+      overflow: "hidden",
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+    },
+    figmaThumbCode: {
+      fontSize: 12,
+      fontWeight: "800",
+      color: ink.inkSecondary,
+    },
+    figmaLinkMain: {
+      flex: 1,
+      minWidth: 0,
+    },
+    figmaLinkPlatform: {
+      fontSize: 11,
+      fontWeight: "500",
+      color: ink.inkSubtle,
+    },
+    figmaLinkTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+      lineHeight: 19,
+    },
+    figmaLinkMeta: {
+      fontSize: 11,
+      color: ink.inkSubtle,
+      marginTop: 2,
+    },
+    figmaLinkActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 2,
+      flexShrink: 0,
+    },
+    cardActionIconBtn: {
+      width: 30,
+      height: 30,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    cherryActionImg: {
+      width: 20,
+      height: 20,
+    },
+    emptyBox: {
+      paddingVertical: 32,
+      paddingHorizontal: 20,
+      alignItems: "center",
+      backgroundColor: ink.bgMuted,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      marginTop: 6,
+      gap: 6,
+    },
+    emptyIconBadge: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: theme.soft,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 4,
+    },
+    emptyTitle: {
+      fontSize: 15.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    emptySub: {
+      fontSize: 13,
+      color: ink.inkSecondary,
+      textAlign: "center",
+      lineHeight: 19,
+    },
+    emptyCtaBtn: {
+      marginTop: 8,
+      height: 40,
+      paddingHorizontal: 18,
+      borderRadius: 20,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emptyCtaText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 13.5,
+    },
+    sheetOverlay: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.43)",
+      justifyContent: "flex-end",
+    },
+    sheetDragBar: {
+      alignSelf: "center",
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: ink.borderInput,
+      marginBottom: 10,
+    },
+    actionSheetCard: {
+      backgroundColor: ink.bgElevated,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+    },
+    actionSheetTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      marginBottom: 12,
+    },
+    actionSheetList: {
+      gap: 6,
+    },
+    actionSheetRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      paddingVertical: 13,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+      backgroundColor: ink.bgMuted,
+    },
+    actionSheetDanger: {
+      backgroundColor: ink.dangerBg,
+    },
+    actionSheetRowText: {
+      fontSize: 14.5,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    notifRoot: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    notifHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+    },
+    notifBackBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    notifHeaderTitle: {
+      fontSize: 20,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    notifSub: {
+      fontSize: 13,
+      color: ink.inkSecondary,
+      paddingHorizontal: 16,
+      marginBottom: 10,
+    },
+    notifList: {
+      paddingHorizontal: 16,
+      paddingBottom: 32,
+      gap: 10,
+    },
+    notifEmptyCard: {
+      padding: 36,
+      borderRadius: 16,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      alignItems: "center",
+      gap: 8,
+    },
+    notifEmptyText: {
+      fontSize: 14,
+      color: ink.inkSecondary,
+    },
+    notifCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      padding: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+    },
+    notifIconCircle: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    notifContent: {
+      flex: 1,
+      gap: 3,
+    },
+    notifItemTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    notifItemMeta: {
+      fontSize: 12,
+      color: ink.inkSecondary,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.43)",
+      justifyContent: "flex-end",
+    },
+    modalCard: {
+      backgroundColor: ink.bgElevated,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+      maxHeight: "88%",
+    },
+    modalHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 10,
+    },
+    modalTitle: {
+      fontSize: 19,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    urlLabelRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginTop: 4,
+      marginBottom: 6,
+    },
+    previewBtn: {
+      backgroundColor: ink.bgMuted,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+    },
+    previewBtnText: {
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    chipInner: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+    },
+    warningHeadRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    warningBox: {
+      backgroundColor: isDark ? "#332512" : "#FFFBEB",
+      borderWidth: 1,
+      borderColor: isDark ? "#6B4B1A" : "#FDE68A",
+      borderRadius: 12,
+      padding: 12,
+      marginTop: 8,
+      gap: 4,
+    },
+    warningTitle: {
+      fontSize: 13,
+      fontWeight: "800",
+      color: isDark ? "#FCD34D" : "#92400E",
+    },
+    warningText: {
+      fontSize: 12,
+      color: isDark ? "#FDE68A" : "#78350F",
+      lineHeight: 18,
+    },
+    warningHint: {
+      fontSize: 11,
+      color: isDark ? "#FBBF24" : "#B45309",
+      fontWeight: "600",
+    },
+    previewCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: ink.bgMuted,
+      borderRadius: 12,
+      padding: 10,
+      marginTop: 8,
+      gap: 10,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+    },
+    previewThumb: {
+      width: 54,
+      height: 54,
+      borderRadius: 10,
+      backgroundColor: ink.bgThumb,
+    },
+    previewBody: {
+      flex: 1,
+      gap: 2,
+    },
+    previewPlat: {
+      fontSize: 10,
+      fontWeight: "700",
+      textTransform: "uppercase",
+    },
+    previewTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      marginTop: 12,
+      marginBottom: 6,
+    },
+    input: {
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 14.5,
+      color: ink.inkStrong,
+    },
+    textArea: {
+      minHeight: 68,
+      textAlignVertical: "top",
+    },
+    inlinePills: {
+      flexDirection: "row",
+      gap: 8,
+    },
+    subStrip: {
+      marginTop: 2,
+    },
+    smallChip: {
+      backgroundColor: ink.bgChip,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+      borderRadius: 999,
+      marginRight: 8,
+    },
+    chipText: {
+      fontSize: 12.5,
+      fontWeight: "600",
+      color: ink.inkNav,
+    },
+    newFolderChip: {
+      backgroundColor: ink.bgCard,
+      borderColor: ink.borderCard,
+    },
+    inlineFolderBox: {
+      marginTop: 10,
+      padding: 10,
+      borderRadius: 12,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+    },
+    inlineFolderRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    inlineCreateBtn: {
+      borderRadius: 12,
+      paddingHorizontal: 16,
+      paddingVertical: 11,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    inlineCreateBtnText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 13,
+    },
+    saveCta: {
+      height: 48,
+      borderRadius: 24,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: 18,
+      marginBottom: 8,
+    },
+    saveCtaText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 15.5,
+    },
+  });

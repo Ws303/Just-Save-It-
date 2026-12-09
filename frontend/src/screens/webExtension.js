@@ -3,29 +3,56 @@
  * + E1 Browser Extension Quick Save Popup (51:248).
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { filterLinks, getFolderById, getFolderCount, getLinkById } from "../state/store.js";
+import {
+  filterLinks,
+  formatPlatformDisplayName,
+  getFolderById,
+  getFolderCount,
+  getLinkById,
+  sortFolderLinksPinnedFirst,
+} from "../state/store.js";
 import { renderWebAuthView } from "./auth.js";
 import { renderNotificationsFullScreen } from "./home.js";
-import { renderLinkCard, renderAdvancedFilterToggle, renderAdvancedFilterDrawer } from "./common.js";
+import { renderLinkCard } from "./common.js";
 import { renderAiPanelBody } from "./ai.js";
+import {
+  WATCH_LATER_FOLDER_ID,
+  isWatchLaterFolder,
+  computeWebFolderShareState,
+  getLinksForFolderDetail,
+  resolveFolderDetailTarget,
+} from "./folders.js";
 import { renderProfileBody, renderDisplayBody, renderSecurityBody, renderHelpBody } from "./profile.js";
-import { renderLinkDetailModals, renderRichPreviewBox, renderSavedPreviewScreen } from "./links.js";
+import {
+  canEditItemTitle,
+  canPinItemInFolder,
+  formatPostDetailTitleAndDesc,
+  renderLinkDetailModals,
+  renderOriginalDescriptionBlock,
+  renderRichPreviewBox,
+  renderSavedPreviewScreen,
+  resolveDetailNavIds,
+} from "./links.js";
 
 function renderDesktopFolderThumb(folder, allLinks = [], isWatchLater = false) {
+  const customCover = !isWatchLater ? safeImgUrl(folder?.cover) : "";
+  if (customCover) {
+    return `<img src="${escHtml(customCover)}" alt="${escHtml(folder?.name || "")}" />`;
+  }
+
   const linkThumbs = (allLinks || [])
     .filter((l) => (isWatchLater ? !l.folderId || l.folderId === folder?.id : l.folderId === folder?.id))
     .map((l) => resolveMediaThumbUrl(l))
     .filter(Boolean)
     .slice(0, 4);
 
-  if (linkThumbs.length >= 2 || isWatchLater) {
-    const coverFallback = safeImgUrl(folder?.cover) || "";
+  if (isWatchLater || linkThumbs.length >= 2) {
     const slots = [0, 1, 2, 3];
     return `
       <div class="pc-folder-collage">
         ${slots
           .map((idx) => {
-            const src = linkThumbs[idx] || (idx === 0 ? coverFallback : "");
+            const src = linkThumbs[idx] || "";
             return src
               ? `<div class="pc-folder-collage-cell"><img src="${escHtml(src)}" alt="" /></div>`
               : `<div class="pc-folder-collage-cell"><span>${icons.imagePlaceholder(14)}</span></div>`;
@@ -35,25 +62,26 @@ function renderDesktopFolderThumb(folder, allLinks = [], isWatchLater = false) {
     `;
   }
 
-  const safeSrc = safeImgUrl(folder?.cover) || linkThumbs[0] || "";
-  if (safeSrc) {
-    return `<img src="${escHtml(safeSrc)}" alt="${escHtml(folder?.name || "")}" />`;
+  if (linkThumbs[0]) {
+    return `<img src="${escHtml(linkThumbs[0])}" alt="${escHtml(folder?.name || "")}" />`;
   }
-  return `<div class="pc-folder-cover-empty">${escHtml(folder?.emoji || "📁")}</div>`;
+  return `<div class="pc-folder-cover-empty">${icons.folder(26)}</div>`;
 }
 
 function renderDesktopFolderCard(folder, allLinks, activeFolderId, options = {}) {
   const isWatchLater = Boolean(options.isWatchLater);
   const selected = !isWatchLater && folder.id === activeFolderId;
   const count = isWatchLater ? Number(options.watchLaterCount || 0) : getFolderCount(folder);
+  const isSharedNonOwner =
+    !isWatchLater && Boolean(folder?.role && String(folder.role).trim().toLowerCase() !== "owner");
   const shareLabel = isWatchLater
     ? "ยังไม่จัดหมวด"
     : folder.sharedCount > 0
       ? `แชร์ ${folder.sharedCount} คน`
-      : "ส่วนตัว";
-  const clickAttr = isWatchLater
-    ? `data-filter-chip="unread" data-filter-scope="home"`
-    : `data-open-folder="${escHtml(folder.id)}"`;
+      : isSharedNonOwner
+        ? "โฟลเดอร์ที่แชร์"
+        : "ส่วนตัว";
+  const clickAttr = `data-open-folder="${escHtml(folder.id)}"`;
 
   return `
     <div class="pc-folder-card figma-style ${selected ? "active" : ""}" ${clickAttr} role="button" tabindex="0">
@@ -64,7 +92,7 @@ function renderDesktopFolderCard(folder, allLinks, activeFolderId, options = {})
           <span class="pc-folder-share-tag">${escHtml(shareLabel)}</span>
         </div>
         ${
-          isWatchLater
+          isWatchLater || isSharedNonOwner
             ? ""
             : `<div class="pc-folder-card-actions">
                  <button type="button" class="icon-btn" style="width:26px;height:26px;" data-open-edit-folder="${escHtml(folder.id)}" title="แก้ไขโฟลเดอร์">
@@ -107,9 +135,7 @@ function renderDesktopFilterPills(activeFilter, scope, state = null) {
         </button>`
         )
         .join("")}
-      ${state ? renderAdvancedFilterToggle(state, drawerScope, "figma-filter-pill") : ""}
     </div>
-    ${state ? renderAdvancedFilterDrawer(state, drawerScope) : ""}
   `;
 }
 
@@ -139,9 +165,10 @@ function renderDesktopLinkDetail(state) {
   }
 
   const folder = getFolderById(item.folderId);
-  const idx = Math.max(0, links.findIndex((l) => l.id === item.id));
+  const navIds = resolveDetailNavIds(state);
+  const idx = Math.max(0, navIds.indexOf(item.id));
   const isSeen = item.status === "read";
-  const folderLabel = folder?.name || "ยังไม่จัดหมวด";
+  const folderLabel = ui.detailContextLabel || folder?.name || "ยังไม่จัดหมวด";
 
   return `
     <div class="pc-detail-head-bar">
@@ -149,7 +176,7 @@ function renderDesktopLinkDetail(state) {
         ${icons.back(22)}
         <span>รายละเอียด</span>
       </button>
-      <span class="figma-section-hint">${idx + 1}/${Math.max(1, links.length)} · ${escHtml(folderLabel)}</span>
+      <span class="figma-section-hint">${idx + 1}/${Math.max(1, navIds.length)} · ${escHtml(folderLabel)}</span>
     </div>
 
     <div class="pc-detail-stage" data-node-id="383:13673">
@@ -158,7 +185,7 @@ function renderDesktopLinkDetail(state) {
         class="pc-detail-arrow"
         data-link-nav="-1"
         aria-label="โพสต์ก่อนหน้า"
-        ${links.length <= 1 ? "disabled" : ""}
+        ${navIds.length <= 1 ? "disabled" : ""}
       >
         ${icons.back(20)}
       </button>
@@ -167,26 +194,41 @@ function renderDesktopLinkDetail(state) {
         <div class="pc-detail-media-card">
           ${renderRichPreviewBox(item, ui, { desktop: true })}
 
+          ${(() => {
+            const { displayTitle } = formatPostDetailTitleAndDesc(item);
+            return `
           <div class="figma-detail-post-info">
-            <a
-              class="figma-detail-post-title-link"
-              style="font-size:20px;text-decoration:underline;text-underline-offset:4px;"
-              href="${escHtml(safeHrefUrl(item.url))}"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>${escHtml(item.title)}</span>
-              <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
-            </a>
+            <div class="figma-detail-title-row">
+              <a
+                class="figma-detail-post-title-link"
+                style="font-size:20px;text-decoration:underline;text-underline-offset:4px;"
+                href="${escHtml(safeHrefUrl(item.url))}"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>${escHtml(displayTitle)}</span>
+                <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
+              </a>
+              ${
+                canEditItemTitle(item, state.data.folders, state.data.user?.id)
+                  ? `<button
+                       type="button"
+                       class="figma-detail-title-edit-btn"
+                       data-action="open-edit-title"
+                       data-id="${escHtml(item.id)}"
+                       title="แก้ไขชื่อ"
+                       aria-label="แก้ไขชื่อ"
+                     >
+                       ${icons.pencil(15)}
+                     </button>`
+                  : ""
+              }
+            </div>
             <p class="figma-detail-post-meta">
-              ${escHtml(item.platform || "Web")} · ${escHtml(folderLabel)} · ${escHtml(item.savedAgo || "เมื่อสักครู่")}
+              ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(folderLabel)} · ${escHtml(item.savedAgo || "เมื่อสักครู่")}${item.isPinned ? " · ปักหมุดแล้ว" : ""}
             </p>
-            ${
-              item.description && String(item.description).trim() && String(item.description).trim() !== String(item.title || "").trim()
-                ? `<p class="figma-detail-post-desc">${escHtml(item.description)}</p>`
-                : ""
-            }
-          </div>
+          </div>`;
+          })()}
 
           <a
             class="figma-detail-open-btn"
@@ -205,6 +247,13 @@ function renderDesktopLinkDetail(state) {
               <span>${escHtml(item.reminder || "ยังไม่ได้ตั้งเตือน")}</span>
             </button>
             <div style="display:flex;align-items:center;gap:6px;">
+              ${
+                canPinItemInFolder(item, state.data.folders)
+                  ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${item.isPinned ? "ถอนหมุด" : "ปักหมุด"}">
+                       ${icons.pin(16)}
+                     </button>`
+                  : ""
+              }
               <button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
                 ${icons.cherry(18)}
               </button>
@@ -230,7 +279,7 @@ function renderDesktopLinkDetail(state) {
               >
                 ${
                   isSeen
-                    ? `<span class="seen-check">✓</span><span>ดูแล้ว</span><span class="swap-arrows">⇄</span>`
+                    ? `<span class="seen-check">${icons.check(12)}</span><span>ดูแล้ว</span><span class="swap-arrows">⇄</span>`
                     : `<span>ยังไม่ดู</span><span class="swap-arrows">⇄</span>`
                 }
               </button>
@@ -276,6 +325,8 @@ function renderDesktopLinkDetail(state) {
             </div>
           </div>
 
+          ${renderOriginalDescriptionBlock(item, ui)}
+
           <div class="figma-detail-ai-block" style="margin-top:auto;">
             ${
               item.aiSummary
@@ -303,7 +354,7 @@ function renderDesktopLinkDetail(state) {
         class="pc-detail-arrow"
         data-link-nav="1"
         aria-label="โพสต์ถัดไป"
-        ${links.length <= 1 ? "disabled" : ""}
+        ${navIds.length <= 1 ? "disabled" : ""}
       >
         ${icons.chevronRight(20)}
       </button>
@@ -316,10 +367,7 @@ function renderDesktopLinkDetail(state) {
 export function renderPcHomeLinksSectionInner(state) {
   const { links } = state.data;
   const { ui } = state;
-  const visibleLinks = filterLinks(links, ui.homeSearch, ui.homeFilter, {
-    platform: ui.homePlatformFilter,
-    contentType: ui.homeContentTypeFilter,
-  });
+  const visibleLinks = filterLinks(links, ui.homeSearch, ui.homeFilter);
   return `
     <div class="pc-section-head">
       <h2>บันทึกล่าสุด</h2>
@@ -332,7 +380,7 @@ export function renderPcHomeLinksSectionInner(state) {
              <p>ไม่พบลิงก์ที่ตรงกับเงื่อนไข</p>
              <button type="button" class="figma-primary-btn compact" data-open-save-sheet="1">+ เพิ่มลิงก์</button>
            </div>`
-        : `<div class="pc-link-list">
+        : `<div class="pc-link-grid">
              ${visibleLinks.map((item) => renderLinkCard(item, { variant: "pc-row" })).join("")}
            </div>`
     }
@@ -344,32 +392,53 @@ export function renderPcFoldersGridInner(state) {
   const { ui } = state;
   const q = (ui.folderSearch || "").trim().toLowerCase();
   const visibleFolders = q ? folders.filter((f) => f.name.toLowerCase().includes(q)) : folders;
-  const activeFolder = getFolderById(ui.activeFolderId) || folders[0];
-  return visibleFolders.length === 0
+  const uncatLinks = (links || []).filter((l) => !l.folderId);
+  const hasUncatFolder = visibleFolders.some((f) => f.name === "ยังไม่จัดหมวด" || f.name === "รวมไว้ดูทีหลัง");
+  const activeFolder = resolveFolderDetailTarget(state);
+  const cards = [];
+  if (!hasUncatFolder && uncatLinks.length > 0 && !q) {
+    cards.push(
+      renderDesktopFolderCard(
+        { id: WATCH_LATER_FOLDER_ID, name: "รวมไว้ดูทีหลัง" },
+        links,
+        activeFolder?.id,
+        { isWatchLater: true, watchLaterCount: uncatLinks.length }
+      )
+    );
+  }
+  for (const f of visibleFolders) {
+    const isWatchLater = isWatchLaterFolder(f);
+    const displayFolder = f.name === "ยังไม่จัดหมวด" ? { ...f, name: "รวมไว้ดูทีหลัง" } : f;
+    cards.push(
+      renderDesktopFolderCard(displayFolder, links, activeFolder?.id, {
+        isWatchLater,
+        watchLaterCount: isWatchLater ? getLinksForFolderDetail(state, f).length : undefined,
+      })
+    );
+  }
+  return cards.length === 0
     ? `<div class="figma-empty-state" style="grid-column:1/-1;">
          <div class="figma-empty-icon">${icons.folder(22)}</div>
          <p>ไม่พบโฟลเดอร์</p>
        </div>`
-    : visibleFolders.map((f) => renderDesktopFolderCard(f, links, activeFolder?.id)).join("");
+    : cards.join("");
 }
 
 export function renderPcFolderDetailLinksInner(state, folderOverride = null) {
-  const { links, folders } = state.data;
   const { ui } = state;
-  const activeFolder = folderOverride || getFolderById(ui.activeFolderId) || folders[0];
+  const activeFolder = resolveFolderDetailTarget(state, folderOverride);
   if (!activeFolder) return "";
-  const folderLinks = links.filter((l) => l.folderId === activeFolder.id);
-  const filteredFolderLinks = filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter, {
-    platform: ui.folderPlatformFilter,
-    contentType: ui.folderContentTypeFilter,
-  });
+  const folderLinks = getLinksForFolderDetail(state, activeFolder);
+  const filteredFolderLinks = sortFolderLinksPinnedFirst(
+    filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter)
+  );
   return filteredFolderLinks.length === 0
     ? `<div class="figma-empty-state">
          <div class="figma-empty-icon">${icons.bookmarkSolid(22)}</div>
          <p>ยังไม่มีลิงก์ที่ตรงกับตัวกรองในโฟลเดอร์นี้</p>
          <button type="button" class="figma-primary-btn compact" data-open-save-sheet="${escHtml(activeFolder.id)}">+ เพิ่มลิงก์ในโฟลเดอร์</button>
        </div>`
-    : `<div class="pc-link-list">
+    : `<div class="pc-link-grid">
          ${filteredFolderLinks
            .map((item) => renderLinkCard(item, { folderContextId: activeFolder.id, variant: "pc-row", selected: ui.activeLinkId === item.id }))
            .join("")}
@@ -405,10 +474,9 @@ export function renderWebView(state) {
   const user = state.data.user || {};
   const displayName = user.displayName || user.email?.split("@")[0] || "ผู้ใช้งาน";
   const userInitial = displayName.trim().charAt(0).toUpperCase() || "U";
-  const activeFolderId = ui.activeFolderId || folders[0]?.id || null;
-  const activeFolder = getFolderById(activeFolderId) || folders[0] || null;
+  const activeFolder = resolveFolderDetailTarget(state);
   const unreadNotifications = (state.data.notifications || []).filter((n) => n.unread).length;
-  const nonUncatFolders = folders.filter((f) => f.name !== "ยังไม่จัดหมวด");
+  const nonUncatFolders = folders.filter((f) => f.name !== "ยังไม่จัดหมวด" && f.name !== "รวมไว้ดูทีหลัง");
 
   const section =
     ui.screen === "savedPreview"
@@ -422,7 +490,7 @@ export function renderWebView(state) {
   let mainContent = "";
 
   const uncatLinks = links.filter((l) => !l.folderId);
-  const uncatFolder = folders.find((f) => f.name === "ยังไม่จัดหมวด") || null;
+  const uncatFolder = folders.find((f) => f.name === "ยังไม่จัดหมวด" || f.name === "รวมไว้ดูทีหลัง") || null;
 
   if (section === "home") {
     mainContent = `
@@ -460,7 +528,7 @@ export function renderWebView(state) {
           </button>
         </div>
         <div class="pc-resume-mascot">
-          <img src="./assets/icons/login-cherry-illustration.svg" alt="" />
+          <img src="./assets/icons/home-cherry-mascot.svg" alt="Sherlink mascot" />
         </div>
       </div>
 
@@ -473,10 +541,13 @@ export function renderWebView(state) {
           ${
             uncatLinks.length > 0 || uncatFolder
               ? renderDesktopFolderCard(
-                  { id: uncatFolder?.id || "__watch_later__", name: "รวมไว้ดูทีหลัง", cover: uncatFolder?.cover },
+                  { id: uncatFolder?.id || WATCH_LATER_FOLDER_ID, name: "รวมไว้ดูทีหลัง", cover: uncatFolder?.cover },
                   links,
                   null,
-                  { isWatchLater: !uncatFolder, watchLaterCount: uncatFolder ? getFolderCount(uncatFolder) : uncatLinks.length }
+                  {
+                    isWatchLater: true,
+                    watchLaterCount: uncatFolder ? getLinksForFolderDetail(state, uncatFolder).length : uncatLinks.length,
+                  }
                 )
               : ""
           }
@@ -534,9 +605,12 @@ export function renderWebView(state) {
         <div class="figma-empty-state"><p>ยังไม่มีโฟลเดอร์</p></div>
       `;
     } else {
-      const count = getFolderCount(activeFolder);
-      const cachedMembers = state.ui.folderMembers?.[activeFolder.id]?.members || [];
-      const shareCount = Math.max(activeFolder.sharedCount || 0, Math.max(0, cachedMembers.length - 1));
+      const isWatchLater = isWatchLaterFolder(activeFolder);
+      const count = isWatchLater ? getLinksForFolderDetail(state, activeFolder).length : getFolderCount(activeFolder);
+      const { isOwner, shareCount, cached: cachedMembers } = computeWebFolderShareState(
+        activeFolder,
+        isWatchLater ? null : (state.ui.folderMembers?.[activeFolder.id] || null),
+      );
       const initials = cachedMembers.length
         ? cachedMembers.slice(0, 3).map((m) => (m.display_name || m.email || m.user_id || "U").trim().charAt(0).toUpperCase())
         : activeFolder.sharedUsers?.length
@@ -549,25 +623,35 @@ export function renderWebView(state) {
             ${icons.back(22)}
             <span>${escHtml(activeFolder.name)}</span>
           </button>
-          <div class="pc-main-actions">
-            <button type="button" class="pc-invite-btn" data-open-edit-folder="${escHtml(activeFolder.id)}">
-              ${icons.pencil(14)}
-              <span>แก้ไข</span>
-            </button>
-            <button type="button" class="pc-invite-btn" data-open-invite-sheet="${escHtml(activeFolder.id)}">
-              <span>เชิญเพื่อน</span>
-            </button>
-          </div>
+          ${
+            isOwner && !isWatchLater
+              ? `<div class="pc-main-actions">
+                   <button type="button" class="pc-invite-btn" data-open-invite-sheet="${escHtml(activeFolder.id)}">
+                     <span>เชิญเพื่อน</span>
+                   </button>
+                 </div>`
+              : ""
+          }
         </header>
 
-        <div class="shared-bar" style="padding:0;background:transparent;">
-          <div class="avatar-stack">
-            ${initials.map((ch) => `<div class="avatar-circle">${escHtml(ch)}</div>`).join("")}
-          </div>
-          <span style="font-size:13.5px;color:var(--ink-secondary);">
-            ${shareCount > 0 ? `แชร์กับ ${shareCount} คน` : "โฟลเดอร์ส่วนตัว · กดเชิญเพื่อนเพื่อแชร์"}
-          </span>
-        </div>
+        ${
+          isWatchLater
+            ? ""
+            : `<div class="shared-bar" style="padding:0;background:transparent;">
+                 <div class="avatar-stack">
+                   ${initials.map((ch) => `<div class="avatar-circle">${escHtml(ch)}</div>`).join("")}
+                 </div>
+                 <span style="font-size:13.5px;color:var(--ink-secondary);">
+                   ${
+                     shareCount > 0
+                       ? `แชร์กับ ${shareCount} คน`
+                       : isOwner
+                         ? "โฟลเดอร์ส่วนตัว · กดเชิญเพื่อนเพื่อแชร์"
+                         : "โฟลเดอร์ที่แชร์"
+                   }
+                 </span>
+               </div>`
+        }
 
         <div class="pc-search-filter-block figma-col">
           <div class="pc-search-bar">
@@ -711,7 +795,7 @@ export function renderWebView(state) {
     <div class="pc-shell" data-node-id="383:8963">
       <aside class="pc-sidebar" data-node-id="384:3028">
         <div class="pc-sidebar-brand">
-          <span class="pc-brand-title">Sharely</span>
+          <span class="pc-brand-title">Sherlink</span>
           <span class="pc-brand-cherry">${icons.cherry(22)}</span>
         </div>
 
@@ -777,7 +861,7 @@ export function renderExtensionPopup(state) {
   return `
     <div class="e1-popup">
       <div style="display:flex;align-items:center;justify-content:space-between;">
-        <strong style="font-size:18px;color:var(--ink-strong);">Sharely Extension</strong>
+        <strong style="font-size:18px;color:var(--ink-strong);">Sherlink Extension</strong>
         <div class="avatar-circle" style="width:32px;height:32px;background:var(--theme-soft);color:var(--theme-accent-text);">
           ${escHtml(userInitial)}
         </div>

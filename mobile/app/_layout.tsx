@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { getRandomValues as expoGetRandomValues } from "expo-crypto";
 import { Stack, useRootNavigationState, useRouter, useSegments } from "expo-router";
 
@@ -18,15 +18,17 @@ import { StatusBar } from "expo-status-bar";
 import {
   acceptFolderInvite,
   completeOAuthWithTokens,
+  ensureFreshSession,
   exchangeOAuthCode,
   fetchWorkspace,
   flushOfflineQueue,
   subscribeSessionExpired,
+  syncRemindersFromServer,
 } from "../src/api";
-import { syncLocalRemindersWithOs } from "../src/notifications";
 import {
   extractInviteTokenFromUrl,
   extractSharedUrlFromIntent,
+  isShareSheetLoginFlowActive,
   parseOAuthCallbackUrl,
 } from "../src/shareIntent";
 import {
@@ -43,6 +45,7 @@ import {
   subscribeAuthDebugEvents,
   subscribeDebugBanner,
   subscribeThemeMode,
+  syncSessionFromSharedAuth,
 } from "../src/storage";
 
 interface ErrorBoundaryState {
@@ -94,7 +97,9 @@ function RootLayoutContent() {
   const incomingUrl = Linking.useURL();
   const hydratedUserRef = useRef<string>("");
   const pendingDeepLinkRef = useRef<string | null>(null);
-  const [themeMode, setThemeMode] = useState<AppThemeMode>("cream");
+  const pendingColdShareRef = useRef<{ url: string; title: string } | null>(null);
+  const systemScheme = useColorScheme();
+  const [themeMode, setThemeMode] = useState<AppThemeMode>("light");
   const [bootState, setBootState] = useState<{ ready: boolean; hasSession: boolean }>({
     ready: false,
     hasSession: false,
@@ -104,6 +109,10 @@ function RootLayoutContent() {
   const navReady = Boolean(rootNavState?.key);
   const navReadyRef = useRef(false);
   navReadyRef.current = navReady;
+  const bootReadyRef = useRef(false);
+  bootReadyRef.current = bootState.ready;
+  const routeHeadRef = useRef("");
+  routeHeadRef.current = String(segments[0] || "");
   const inAuthRouteRef = useRef(false);
   inAuthRouteRef.current = segments[0] === "login" || segments[0] === "auth-callback";
 
@@ -118,11 +127,44 @@ function RootLayoutContent() {
         router.replace("/login");
       }
     });
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active" || !bootReadyRef.current || !navReadyRef.current) return;
+      void syncSessionFromSharedAuth()
+        .then(async (syncRes) => {
+          if (syncRes.signedOut) {
+            hydratedUserRef.current = "";
+            if (!inAuthRouteRef.current) {
+              router.replace("/login");
+            }
+            return;
+          }
+          if (!syncRes.session?.access_token) return;
+          await ensureFreshSession().catch(() => {});
+          const sessionKey = syncRes.session.user?.id || syncRes.session.access_token;
+          if (routeHeadRef.current === "login" && !isShareSheetLoginFlowActive()) {
+            router.replace("/(tabs)");
+            return;
+          }
+          if (syncRes.switchedAccount) {
+            hydratedUserRef.current = "";
+            router.replace("/(tabs)");
+            return;
+          }
+          if (hydratedUserRef.current !== sessionKey) {
+            hydratedUserRef.current = sessionKey;
+            await flushOfflineQueue().catch(() => {});
+            const ws = await fetchWorkspace().catch(() => ({ items: [], folders: [], reminders: [] }));
+            await syncRemindersFromServer(Array.isArray(ws.reminders) ? ws.reminders : []).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    });
     return () => {
       unsubTheme();
       unsubBanner();
       unsubLog();
       unsubExpired();
+      appStateSub.remove();
     };
   }, [router]);
 
@@ -139,6 +181,12 @@ function RootLayoutContent() {
         recordAuthDebugEvent("boot_gate", `hasSession=${hasSession}`);
         if (initialUrl) {
           recordAuthDebugEvent("initial_url", initialUrl.split("?")[0].split("#")[0]);
+          if (!hasSession) {
+            const extracted = extractSharedUrlFromIntent(initialUrl);
+            if (extracted?.url) {
+              pendingColdShareRef.current = { url: extracted.url, title: extracted.title || "" };
+            }
+          }
         }
         setBootState({ ready: true, hasSession });
       } catch {
@@ -158,8 +206,12 @@ function RootLayoutContent() {
       try {
         const inviteToken = extractInviteTokenFromUrl(rawUrl);
         if (inviteToken) {
-          await acceptFolderInvite(inviteToken);
-          if (active) router.replace("/(tabs)/folders");
+          const invRes = await acceptFolderInvite(inviteToken);
+          if (!active) return;
+          if (!invRes.ok) {
+            Alert.alert("เข้าร่วมโฟลเดอร์ไม่สำเร็จ", invRes.error || "ลิงก์เชิญอาจหมดอายุหรือถูกยกเลิกแล้ว");
+          }
+          router.replace("/(tabs)/folders");
           return;
         }
 
@@ -189,15 +241,25 @@ function RootLayoutContent() {
         if (!session?.access_token) {
           hydratedUserRef.current = "";
           if (!inLogin && !inAuthCallback) {
-            router.replace("/login");
+            const coldShare = pendingColdShareRef.current;
+            pendingColdShareRef.current = null;
+            if (coldShare) {
+              router.replace({
+                pathname: "/login",
+                params: { sharedUrl: coldShare.url, sharedTitle: coldShare.title },
+              });
+            } else {
+              router.replace("/login");
+            }
           }
           return;
         }
 
-        if (inLogin) {
+        if (inLogin && !isShareSheetLoginFlowActive()) {
           router.replace("/(tabs)");
         }
 
+        await ensureFreshSession().catch(() => {});
         const sessionKey = session.user?.id || session.access_token;
         if (hydratedUserRef.current !== sessionKey) {
           hydratedUserRef.current = sessionKey;
@@ -211,8 +273,8 @@ function RootLayoutContent() {
             }
             return;
           }
-          if (active && Array.isArray(ws.reminders) && ws.reminders.length > 0) {
-            await syncLocalRemindersWithOs(ws.reminders).catch(() => {});
+          if (active) {
+            await syncRemindersFromServer(Array.isArray(ws.reminders) ? ws.reminders : []).catch(() => {});
           }
         }
 
@@ -286,14 +348,29 @@ function RootLayoutContent() {
         const session = await loadSession();
         if (!active) return;
         if (!session?.access_token) {
+          const extracted = extractSharedUrlFromIntent(rawUrl);
+          if (extracted?.url && active) {
+            router.replace({
+              pathname: "/login",
+              params: {
+                sharedUrl: extracted.url,
+                sharedTitle: extracted.title || "",
+              },
+            });
+            return;
+          }
           pendingDeepLinkRef.current = rawUrl;
           return;
         }
 
         const inviteToken = extractInviteTokenFromUrl(rawUrl);
         if (inviteToken) {
-          await acceptFolderInvite(inviteToken);
-          if (active) router.replace("/(tabs)/folders");
+          const invRes = await acceptFolderInvite(inviteToken);
+          if (!active) return;
+          if (!invRes.ok) {
+            Alert.alert("เข้าร่วมโฟลเดอร์ไม่สำเร็จ", invRes.error || "ลิงก์เชิญอาจหมดอายุหรือถูกยกเลิกแล้ว");
+          }
+          router.replace("/(tabs)/folders");
           return;
         }
 
@@ -317,35 +394,35 @@ function RootLayoutContent() {
     };
   }, [incomingUrl, bootState.ready, navReady, router]);
 
-  const bgColor = getThemePageBg(themeMode);
+  const isDark = themeMode === "dark" || (themeMode === "system" && systemScheme === "dark");
+  const bgColor = getThemePageBg(themeMode, systemScheme);
+  const statusBarStyle = isDark ? "light" : "dark";
 
   if (!bootState.ready) {
     return (
       <View style={[debugStyles.bootGate, { backgroundColor: bgColor }]}>
-        <StatusBar style={themeMode === "dark" ? "light" : "dark"} backgroundColor="#880808" />
-        <ActivityIndicator size="large" color="#9B2C2C" />
-        <Text style={debugStyles.bootText}>กำลังเตรียม Sharely...</Text>
+        <StatusBar style={statusBarStyle} backgroundColor={bgColor} />
+        <ActivityIndicator size="large" color="#C72D2D" />
+        <Text style={[debugStyles.bootText, isDark && { color: "#F4F6FA" }]}>กำลังเตรียม Sherlink...</Text>
       </View>
     );
   }
 
   return (
     <View style={{ flex: 1, backgroundColor: bgColor }}>
-      <StatusBar style="light" backgroundColor="#880808" />
+      <StatusBar style={statusBarStyle} backgroundColor={bgColor} />
       <Stack
         initialRouteName={bootState.hasSession ? "(tabs)" : "login"}
         screenOptions={{
-          headerStyle: { backgroundColor: "#880808" },
-          headerTintColor: "#FDFBF7",
-          headerTitleStyle: { fontWeight: "700" },
+          headerShown: false,
           contentStyle: { backgroundColor: bgColor },
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="auth-callback" options={{ headerShown: false }} />
-        <Stack.Screen name="item/[id]" options={{ title: "รายละเอียดลิงก์" }} />
-        <Stack.Screen name="folder/[id]" options={{ title: "โฟลเดอร์" }} />
+        <Stack.Screen name="item/[id]" options={{ headerShown: false }} />
+        <Stack.Screen name="folder/[id]" options={{ headerShown: false }} />
       </Stack>
 
       {debugEnabled ? (
@@ -398,7 +475,7 @@ const debugStyles = StyleSheet.create({
   },
   crashRoot: {
     flex: 1,
-    backgroundColor: "#F6F3EC",
+    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
     padding: 24,
@@ -416,15 +493,15 @@ const debugStyles = StyleSheet.create({
   crashTitle: {
     fontSize: 17,
     fontWeight: "700",
-    color: "#880808",
+    color: "#C72D2D",
   },
   crashMsg: {
     fontSize: 13,
-    color: "#44403C",
+    color: "#233642",
     lineHeight: 19,
   },
   crashBtn: {
-    backgroundColor: "#9B2C2C",
+    backgroundColor: "#C72D2D",
     borderRadius: 999,
     paddingVertical: 11,
     alignItems: "center",

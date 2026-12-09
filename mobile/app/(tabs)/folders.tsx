@@ -1,19 +1,36 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useRouter } from "expo-router";
 import { runGuardedBusyAction } from "../../src/actionGuards";
-import { createFolder, fetchWorkspace } from "../../src/api";
+import {
+  createFolder,
+  deleteFolder,
+  fetchWorkspace,
+  resolveFolderCoverUrl,
+  updateFolder,
+  uploadFolderCover,
+} from "../../src/api";
+import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
+import { useAppColors } from "../../src/useAppColors";
+import { resolveMobileThumbUrl } from "../../src/itemHelpers";
 import {
   getAuthGeneration,
   getMemoryCachedWorkspace,
@@ -23,21 +40,47 @@ import {
   type MobileLinkItem,
 } from "../../src/storage";
 
-const ICON_CHOICES = ["📁", "☕", "🍜", "🎬", "✈️", "📚", "💡", "🛒"];
+interface FolderCardRow {
+  id: string;
+  name: string;
+  count: number;
+  cover: string;
+  collageThumbs: string[];
+  customCoverUrl: string | null;
+  isVirtual: boolean;
+  isShared: boolean;
+}
 
 export default function FoldersScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const initialCache = getMemoryCachedWorkspace();
+
+  const { ink, theme, isDark } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
+
   const [folders, setFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
   const [items, setItems] = useState<MobileLinkItem[]>(() => initialCache?.items || []);
-  const [loading, setLoading] = useState<boolean>(() => !(initialCache?.folders?.length || initialCache?.items?.length));
+  const [loading, setLoading] = useState<boolean>(
+    () => !(initialCache?.folders?.length || initialCache?.items?.length),
+  );
   const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
-  const [newIcon, setNewIcon] = useState("📁");
-  const [creating, setCreating] = useState(false);
+  const [coverDraft, setCoverDraft] = useState<string | null>(null);
+  const [hasExistingCustomCover, setHasExistingCustomCover] = useState(false);
+  const [resetCover, setResetCover] = useState(false);
+  const [coverUploading, setCoverUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const actionSeqRef = useRef(0);
+  const coverSeqRef = useRef(0);
+  const modalSessionRef = useRef(0);
+
+  useEffect(() => {
+  }, []);
 
   const loadData = useCallback(async () => {
     const startGen = getAuthGeneration();
@@ -76,52 +119,219 @@ export default function FoldersScreen() {
     }, [loadData]),
   );
 
-  async function handleCreate() {
+  function openCreateModal() {
+    modalSessionRef.current += 1;
+    setEditingFolderId(null);
+    setNewName("");
+    setCoverDraft(null);
+    setHasExistingCustomCover(false);
+    setResetCover(false);
+    setCoverUploading(false);
+    setModalOpen(true);
+  }
+
+  function openEditModal(card: FolderCardRow) {
+    if (card.isVirtual || card.isShared) return;
+    modalSessionRef.current += 1;
+    setEditingFolderId(card.id);
+    setNewName(card.name);
+    setCoverDraft(resolveFolderCoverUrl(card.customCoverUrl) || null);
+    setHasExistingCustomCover(Boolean(card.customCoverUrl));
+    setResetCover(false);
+    setCoverUploading(false);
+    setModalOpen(true);
+  }
+
+  function closeModal() {
+    modalSessionRef.current += 1;
+    setModalOpen(false);
+    setEditingFolderId(null);
+    setCoverUploading(false);
+  }
+
+  async function handlePickCover() {
+    if (coverUploading || saving) return;
+    const startGen = getAuthGeneration();
+    const modalSess = modalSessionRef.current;
+    const uploadSeq = (coverSeqRef.current += 1);
+    const isStaleUpload = () =>
+      getAuthGeneration() !== startGen ||
+      modalSessionRef.current !== modalSess ||
+      coverSeqRef.current !== uploadSeq;
+
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [16, 10],
+        quality: 0.85,
+        base64: true,
+      });
+      if (isStaleUpload() || result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      if (!asset.base64) {
+        Alert.alert("อ่านไฟล์รูปไม่สำเร็จ", "กรุณาเลือกรูปภาพใหม่อีกครั้ง");
+        return;
+      }
+      const mime = asset.mimeType && asset.mimeType.startsWith("image/") ? asset.mimeType : "image/jpeg";
+      const dataUri = `data:${mime};base64,${asset.base64}`;
+      setCoverUploading(true);
+      const res = await uploadFolderCover(dataUri, asset.fileName || "cover.jpg");
+      if (isStaleUpload()) return;
+      setCoverUploading(false);
+      if (!res.ok || !res.data?.cover_url) {
+        Alert.alert("อัปโหลดภาพปกไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        return;
+      }
+      setCoverDraft(res.data.cover_url);
+      setResetCover(false);
+    } catch {
+      if (isStaleUpload()) return;
+      setCoverUploading(false);
+      Alert.alert("ไม่สามารถเปิดคลังรูปภาพได้", "กรุณาตรวจสอบสิทธิ์การเข้าถึงรูปภาพในเครื่อง");
+    }
+  }
+
+  function handleDeleteEditingFolder() {
+    const targetEditId = editingFolderId;
+    if (!targetEditId || saving) return;
+    const modalGen = getAuthGeneration();
+    Alert.alert("ลบโฟลเดอร์นี้?", "ลิงก์ภายในโฟลเดอร์จะยังคงอยู่ในคลังของคุณ (ย้ายเป็นยังไม่จัดหมวด)", [
+      { text: "ยกเลิก", style: "cancel" },
+      {
+        text: "ลบโฟลเดอร์",
+        style: "destructive",
+        onPress: () => {
+          if (getAuthGeneration() !== modalGen) return;
+          void runGuardedBusyAction(actionSeqRef, setSaving, async (isStale) => {
+            const res = await deleteFolder(targetEditId);
+            if (isStale()) return;
+            if (!res.ok) {
+              Alert.alert("ลบโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+              return;
+            }
+            closeModal();
+            void loadData();
+          });
+        },
+      },
+    ]);
+  }
+
+  function handleResetCover() {
+    setCoverDraft(null);
+    setResetCover(true);
+  }
+
+  async function handleSaveFolder() {
     if (!newName.trim()) {
       Alert.alert("กรุณาระบุชื่อโฟลเดอร์");
       return;
     }
-    await runGuardedBusyAction(actionSeqRef, setCreating, async (isStale) => {
-      const res = await createFolder(newName, newIcon);
+    if (coverUploading) {
+      Alert.alert("กำลังอัปโหลดภาพปก", "กรุณารอสักครู่");
+      return;
+    }
+    const targetEditId = editingFolderId;
+    await runGuardedBusyAction(actionSeqRef, setSaving, async (isStale) => {
+      const res = targetEditId
+        ? await updateFolder(targetEditId, {
+            name: newName,
+            ...(coverDraft ? { cover_url: coverDraft } : resetCover ? { cover_url: null } : {}),
+          })
+        : await createFolder(newName, "", coverDraft ? coverDraft : undefined);
       if (isStale()) return;
       if (!res.ok) {
-        Alert.alert("สร้างโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(targetEditId ? "แก้ไขโฟลเดอร์ไม่สำเร็จ" : "สร้างโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
         return;
       }
       setNewName("");
-      setNewIcon("📁");
+      setCoverDraft(null);
+      setHasExistingCustomCover(false);
+      setResetCover(false);
+      setEditingFolderId(null);
       setModalOpen(false);
       void loadData();
     });
   }
 
-  const unfolderedCount = items.filter((it) => !it.folder_id).length;
+  const cards = useMemo<FolderCardRow[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const unfolderedItems = items.filter((it) => !it.folder_id);
+    const unfolderedThumbs = unfolderedItems
+      .map((it) => resolveMobileThumbUrl(it))
+      .filter(Boolean)
+      .slice(0, 4);
 
-  const cards: Array<{ id: string; name: string; icon: string; count: number }> = [
-    { id: "virtual-inbox", name: "รวมไว้ดูทีหลัง", icon: "🔖", count: unfolderedCount },
-    ...folders.map((f) => ({
-      id: f.id,
-      name: f.name,
-      icon: f.emoji || f.icon || "📁",
-      count: typeof f.item_count === "number" ? f.item_count : items.filter((it) => it.folder_id === f.id).length,
-    })),
-  ];
+    const allCards: FolderCardRow[] = [
+      {
+        id: "virtual-inbox",
+        name: "รวมไว้ดูทีหลัง",
+        count: unfolderedItems.length,
+        cover: unfolderedThumbs[0] || "",
+        collageThumbs: unfolderedThumbs,
+        customCoverUrl: null,
+        isVirtual: true,
+        isShared: false,
+      },
+      ...folders.map((f) => {
+        const folderItems = items.filter((it) => it.folder_id === f.id);
+        const thumbs = folderItems.map((it) => resolveMobileThumbUrl(it)).filter(Boolean).slice(0, 4);
+        const explicitCover = resolveFolderCoverUrl(f.cover_url);
+        return {
+          id: f.id,
+          name: f.name,
+          count: typeof f.item_count === "number" ? f.item_count : folderItems.length,
+          cover: explicitCover || thumbs[0] || "",
+          collageThumbs: explicitCover ? [] : thumbs,
+          customCoverUrl: f.cover_url ?? null,
+          isVirtual: false,
+          isShared: Boolean(f.role && f.role !== "owner"),
+        };
+      }),
+    ];
+
+    if (!q) return allCards;
+    return allCards.filter((c) => c.name.toLowerCase().includes(q));
+  }, [folders, items, searchQuery]);
+
+  const isEditing = Boolean(editingFolderId);
 
   return (
-    <View style={styles.root}>
-      <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.heading}>โฟลเดอร์ทั้งหมด</Text>
-          <Text style={styles.subheading}>{folders.length} โฟลเดอร์ส่วนตัว & แชร์</Text>
-        </View>
-        <Pressable style={styles.createBtn} onPress={() => setModalOpen(true)}>
-          <Text style={styles.createBtnText}>+ สร้างโฟลเดอร์</Text>
+    <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
+      <View style={styles.topbar}>
+        <Text style={styles.brandHeading}>โฟลเดอร์</Text>
+        <Pressable
+          style={[styles.createBtn, { backgroundColor: theme.accent }]}
+          onPress={openCreateModal}
+        >
+          <Ionicons name="add" size={16} color="#FFFFFF" />
+          <Text style={styles.createBtnText}>สร้างโฟลเดอร์</Text>
         </Pressable>
+      </View>
+
+      <View style={styles.searchWrap}>
+        <View style={styles.searchBox}>
+          <Ionicons name="search-outline" size={18} color={ink.inkStrong} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="ค้นหาชื่อโฟลเดอร์"
+            placeholderTextColor={ink.inkSecondary}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+          />
+          {searchQuery ? (
+            <Pressable hitSlop={8} onPress={() => setSearchQuery("")}>
+              <Ionicons name="close-circle" size={17} color={ink.inkSecondary} />
+            </Pressable>
+          ) : null}
+        </View>
+        <Text style={styles.sectionTitle}>โฟลเดอร์ทั้งหมด</Text>
       </View>
 
       {loading ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#9B2C2C" />
+          <ActivityIndicator size="large" color={theme.accent} />
         </View>
       ) : (
         <FlatList
@@ -129,135 +339,454 @@ export default function FoldersScreen() {
           keyExtractor={(c) => c.id}
           numColumns={2}
           columnWrapperStyle={styles.gridRow}
-          contentContainerStyle={styles.gridContent}
+          contentContainerStyle={[
+            styles.gridContent,
+            { paddingBottom: 112 + insets.bottom },
+          ]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              tintColor="#9B2C2C"
+              tintColor={theme.accent}
               onRefresh={() => {
                 setRefreshing(true);
                 void loadData();
               }}
             />
           }
-          renderItem={({ item }) => (
-            <Pressable
-              style={styles.folderCard}
-              onPress={() => router.push(`/folder/${encodeURIComponent(item.id)}`)}
-            >
-              <Text style={styles.folderIcon}>{item.icon}</Text>
-              <Text style={styles.folderName} numberOfLines={2}>
-                {item.name}
-              </Text>
-              <Text style={styles.folderCount}>{item.count} รายการ</Text>
-            </Pressable>
-          )}
+          ListEmptyComponent={
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>ไม่พบโฟลเดอร์ที่ตรงกับคำค้นหา</Text>
+            </View>
+          }
+          renderItem={({ item }) => {
+            const showCollage =
+              !resolveFolderCoverUrl(item.customCoverUrl) &&
+              (item.isVirtual || item.collageThumbs.length >= 2);
+            const subtitle = item.isVirtual
+              ? `${item.count} ลิงก์ · ยังไม่จัดหมวด`
+              : `${item.count} ลิงก์ · ${item.isShared ? "โฟลเดอร์ที่แชร์" : "ส่วนตัว"}`;
+
+            return (
+              <Pressable
+                style={styles.folderCard}
+                onPress={() => router.push(`/folder/${encodeURIComponent(item.id)}`)}
+              >
+                <View style={styles.coverBox}>
+                  {showCollage ? (
+                    <View style={styles.collageGrid}>
+                      {[0, 1, 2, 3].map((idx) => (
+                        <View key={`cell-${item.id}-${idx}`} style={styles.collageCell}>
+                          {item.collageThumbs[idx] ? (
+                            <Image
+                              source={{ uri: item.collageThumbs[idx] }}
+                              style={styles.folderCoverImg}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <Ionicons name="image-outline" size={14} color={ink.inkSecondary} />
+                          )}
+                        </View>
+                      ))}
+                    </View>
+                  ) : item.cover ? (
+                    <Image source={{ uri: item.cover }} style={styles.folderCoverImg} resizeMode="cover" />
+                  ) : (
+                    <Ionicons
+                      name={item.isVirtual ? "bookmark-outline" : "folder-outline"}
+                      size={28}
+                      color={ink.inkSecondary}
+                    />
+                  )}
+                  {!item.isVirtual && !item.isShared ? (
+                    <Pressable
+                      style={styles.cardEditBtn}
+                      hitSlop={8}
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        openEditModal(item);
+                      }}
+                    >
+                      <Ionicons name="pencil-outline" size={14} color={ink.inkStrong} />
+                    </Pressable>
+                  ) : null}
+                </View>
+                <Text style={styles.folderName} numberOfLines={2}>
+                  {item.name}
+                </Text>
+                <Text style={styles.folderMeta} numberOfLines={1}>
+                  {subtitle}
+                </Text>
+              </Pressable>
+            );
+          }}
         />
       )}
 
-      <Modal visible={modalOpen} animationType="fade" transparent>
-        <View style={styles.backdrop}>
+      <Modal visible={modalOpen} animationType="fade" transparent onRequestClose={closeModal}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>+ สร้างโฟลเดอร์ใหม่</Text>
-            <Text style={styles.label}>เลือกไอคอน</Text>
-            <View style={styles.iconRow}>
-              {ICON_CHOICES.map((ic) => (
-                <Pressable
-                  key={ic}
-                  style={[styles.iconChip, newIcon === ic && styles.iconChipActive]}
-                  onPress={() => setNewIcon(ic)}
-                >
-                  <Text style={styles.iconText}>{ic}</Text>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <View style={styles.modalHeadRow}>
+                <Text style={styles.modalTitle}>
+                  {isEditing ? "แก้ไขโฟลเดอร์" : "+ สร้างโฟลเดอร์ใหม่"}
+                </Text>
+                <Pressable hitSlop={8} onPress={closeModal}>
+                  <Ionicons name="close" size={20} color={ink.inkSecondary} />
                 </Pressable>
-              ))}
-            </View>
-            <Text style={styles.label}>ชื่อโฟลเดอร์</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="เช่น คาเฟ่ห้ามพลาด"
-              placeholderTextColor="#A8A29E"
-              value={newName}
-              onChangeText={setNewName}
-            />
-            <View style={styles.modalActions}>
-              <Pressable style={styles.cancelBtn} onPress={() => setModalOpen(false)}>
-                <Text style={styles.cancelBtnText}>ยกเลิก</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.confirmBtn, creating && { opacity: 0.7 }]}
-                disabled={creating}
-                onPress={() => void handleCreate()}
-              >
-                <Text style={styles.confirmBtnText}>{creating ? "กำลังสร้าง..." : "สร้าง"}</Text>
-              </Pressable>
-            </View>
+              </View>
+              <Text style={styles.label}>ภาพปกโฟลเดอร์ (อัปโหลดเองหรือใช้อัตโนมัติ)</Text>
+              <View style={styles.modalCoverRow}>
+                <View style={styles.modalCoverPreview}>
+                  {coverDraft && !resetCover ? (
+                    <Image source={{ uri: resolveFolderCoverUrl(coverDraft) || coverDraft }} style={styles.folderCoverImg} resizeMode="cover" />
+                  ) : (
+                    <Ionicons name="folder-outline" size={24} color={ink.inkSecondary} />
+                  )}
+                </View>
+                <View style={styles.modalCoverActions}>
+                  <Pressable
+                    style={[styles.coverPickBtn, coverUploading && { opacity: 0.7 }]}
+                    disabled={coverUploading}
+                    onPress={() => void handlePickCover()}
+                  >
+                    <View style={styles.coverPickInner}>
+                      <Ionicons name="image-outline" size={14} color={ink.aiInk} />
+                      <Text style={styles.coverPickBtnText}>
+                        {coverUploading ? "กำลังอัปโหลด..." : "เลือกรูปจากเครื่อง"}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  {coverDraft || (hasExistingCustomCover && !resetCover) ? (
+                    <Pressable style={styles.coverResetBtn} onPress={handleResetCover}>
+                      <Text style={styles.coverResetBtnText}>ใช้ภาพปกอัตโนมัติ</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+
+              <Text style={styles.label}>ชื่อโฟลเดอร์</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="เช่น คาเฟ่ห้ามพลาด"
+                placeholderTextColor={ink.inkSecondary}
+                value={newName}
+                onChangeText={setNewName}
+              />
+              <View style={styles.modalActions}>
+                <Pressable style={styles.cancelBtn} onPress={closeModal}>
+                  <Text style={styles.cancelBtnText}>ยกเลิก</Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.confirmBtn,
+                    { backgroundColor: theme.accent },
+                    (saving || coverUploading) && { opacity: 0.7 },
+                  ]}
+                  disabled={saving || coverUploading}
+                  onPress={() => void handleSaveFolder()}
+                >
+                  <Text style={styles.confirmBtnText}>
+                    {saving ? "กำลังบันทึก..." : isEditing ? "บันทึก" : "สร้าง"}
+                  </Text>
+                </Pressable>
+              </View>
+              {isEditing ? (
+                <Pressable
+                  style={styles.deleteFolderBtn}
+                  disabled={saving}
+                  onPress={handleDeleteEditingFolder}
+                >
+                  <Ionicons name="trash-outline" size={15} color={ink.dangerText} />
+                  <Text style={styles.deleteFolderBtnText}>ลบโฟลเดอร์นี้</Text>
+                </Pressable>
+              ) : null}
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "transparent" },
-  headerRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: "#FDFBF7",
-    borderBottomWidth: 1,
-    borderBottomColor: "#EAE4DB",
-  },
-  heading: { fontSize: 18, fontWeight: "800", color: "#1C1917" },
-  subheading: { fontSize: 12, color: "#78716C", marginTop: 2 },
-  createBtn: { backgroundColor: "#9B2C2C", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
-  createBtnText: { color: "#FDFBF7", fontWeight: "700", fontSize: 13 },
-  centerBox: { flex: 1, alignItems: "center", justifyContent: "center" },
-  gridContent: { padding: 14, gap: 12 },
-  gridRow: { gap: 12 },
-  folderCard: {
-    flex: 1,
-    backgroundColor: "#FDFBF7",
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#EAE4DB",
-    minHeight: 130,
-    justifyContent: "space-between",
-  },
-  folderIcon: { fontSize: 30 },
-  folderName: { fontSize: 15, fontWeight: "700", color: "#1C1917", marginTop: 10 },
-  folderCount: { fontSize: 12, color: "#78716C", marginTop: 4 },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 20 },
-  modalCard: { backgroundColor: "#FDFBF7", borderRadius: 20, padding: 20 },
-  modalTitle: { fontSize: 18, fontWeight: "800", color: "#1C1917", marginBottom: 12 },
-  label: { fontSize: 13, fontWeight: "600", color: "#44403C", marginBottom: 6, marginTop: 8 },
-  iconRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 6 },
-  iconChip: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: "#F3EFE6",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  iconChipActive: { backgroundColor: "#FEF2F2", borderWidth: 2, borderColor: "#9B2C2C" },
-  iconText: { fontSize: 20 },
-  input: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E7E0D5",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: "#1C1917",
-  },
-  modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 16 },
-  cancelBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, backgroundColor: "#F3EFE6" },
-  cancelBtnText: { color: "#44403C", fontWeight: "600" },
-  confirmBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12, backgroundColor: "#9B2C2C" },
-  confirmBtnText: { color: "#FDFBF7", fontWeight: "700" },
-});
+const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    topbar: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      paddingBottom: 8,
+    },
+    brandHeading: {
+      fontSize: 26,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+      letterSpacing: -0.4,
+    },
+    createBtn: {
+      height: 38,
+      paddingHorizontal: 14,
+      borderRadius: 19,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    createBtnText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 13.5,
+    },
+    searchWrap: {
+      paddingHorizontal: 16,
+      paddingTop: 2,
+      paddingBottom: 10,
+      gap: 12,
+    },
+    searchBox: {
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderInput,
+      paddingHorizontal: 13,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 14,
+      color: ink.inkStrong,
+      paddingVertical: 0,
+    },
+    sectionTitle: {
+      fontSize: 16.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    centerBox: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    gridContent: {
+      paddingHorizontal: 16,
+      gap: 12,
+    },
+    gridRow: {
+      gap: 12,
+    },
+    folderCard: {
+      flex: 1,
+      backgroundColor: ink.bgCard,
+      borderRadius: 14,
+      padding: 8,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      minHeight: 168,
+    },
+    coverBox: {
+      height: 100,
+      borderRadius: 10,
+      backgroundColor: ink.bgMuted,
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
+      position: "relative",
+    },
+    collageGrid: {
+      width: "100%",
+      height: "100%",
+      flexDirection: "row",
+      flexWrap: "wrap",
+    },
+    collageCell: {
+      width: "50%",
+      height: "50%",
+      backgroundColor: ink.bgThumb,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 0.5,
+      borderColor: ink.bgCard,
+    },
+    folderCoverImg: {
+      width: "100%",
+      height: "100%",
+    },
+    cardEditBtn: {
+      position: "absolute",
+      top: 6,
+      right: 6,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: isDark ? "rgba(26, 30, 40, 0.92)" : "rgba(255, 255, 255, 0.94)",
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    folderName: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+      marginTop: 8,
+    },
+    folderMeta: {
+      fontSize: 12,
+      color: ink.inkSubtle,
+      marginTop: 2,
+    },
+    emptyBox: {
+      padding: 36,
+      alignItems: "center",
+    },
+    emptyText: {
+      fontSize: 14,
+      color: ink.inkSecondary,
+    },
+    modalCoverRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginBottom: 4,
+    },
+    modalCoverPreview: {
+      width: 96,
+      height: 62,
+      borderRadius: 12,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
+    },
+    modalCoverActions: {
+      flex: 1,
+      gap: 6,
+    },
+    coverPickBtn: {
+      backgroundColor: ink.lavenderBg,
+      borderWidth: 1,
+      borderColor: ink.lavenderBorder,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      alignItems: "center",
+    },
+    coverPickInner: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    coverPickBtnText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: ink.aiInk,
+    },
+    coverResetBtn: {
+      backgroundColor: ink.bgMuted,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      alignItems: "center",
+    },
+    coverResetBtnText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: ink.inkSecondary,
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.45)",
+      justifyContent: "center",
+      padding: 20,
+    },
+    modalCard: {
+      backgroundColor: ink.bgElevated,
+      borderRadius: 20,
+      borderWidth: isDark ? 1 : 0,
+      borderColor: ink.borderCard,
+      padding: 20,
+      maxHeight: "88%",
+    },
+    modalHeadRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 10,
+    },
+    modalTitle: {
+      fontSize: 18,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      marginBottom: 6,
+      marginTop: 8,
+    },
+    input: {
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 15,
+      color: ink.inkStrong,
+    },
+    modalActions: {
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      gap: 10,
+      marginTop: 16,
+    },
+    cancelBtn: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 999,
+      backgroundColor: ink.bgChip,
+    },
+    cancelBtnText: {
+      color: ink.inkPrimary,
+      fontWeight: "600",
+    },
+    confirmBtn: {
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 999,
+    },
+    confirmBtnText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+    },
+    deleteFolderBtn: {
+      marginTop: 14,
+      paddingVertical: 11,
+      borderRadius: 12,
+      backgroundColor: ink.dangerBg,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+    },
+    deleteFolderBtnText: {
+      color: ink.dangerText,
+      fontSize: 13.5,
+      fontWeight: "700",
+    },
+  });
