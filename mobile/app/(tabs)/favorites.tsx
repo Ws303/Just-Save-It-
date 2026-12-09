@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -16,6 +16,7 @@ import {
   patchLinkItem,
   type LocalSyncOccurrence,
 } from "../../src/api";
+import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { formatCardDisplayTitle, inferMobilePlatform } from "../../src/itemHelpers";
 import { useAppColors } from "../../src/useAppColors";
 import {
@@ -33,6 +34,8 @@ import {
 
 export default function FavoritesScreen() {
   const router = useRouter();
+  const { ink, theme, isDark } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
   const initialCache = getMemoryCachedWorkspace();
   const [favorites, setFavorites] = useState<MobileLinkItem[]>(() =>
     (initialCache?.items || []).filter((it) => Boolean(it.is_favorite)),
@@ -98,7 +101,6 @@ export default function FavoritesScreen() {
     }
   }
 
-  const { ink } = useAppColors();
   const plannedNotifications = planIosLocalNotifications(
     (serverOccurrences ?? reminders) as ReminderInput[],
     Date.now(),
@@ -106,7 +108,7 @@ export default function FavoritesScreen() {
   );
 
   return (
-    <View style={[styles.root, { backgroundColor: ink.bgApp }]}>
+    <View style={styles.root}>
       <View style={styles.segmentWrap}>
         <Pressable
           style={[styles.segBtn, tab === "fav" && styles.segBtnActive]}
@@ -116,7 +118,7 @@ export default function FavoritesScreen() {
             <Ionicons
               name={tab === "fav" ? "heart" : "heart-outline"}
               size={14}
-              color={tab === "fav" ? "#FDFBF7" : "#E24C4B"}
+              color={tab === "fav" ? "#FFFFFF" : theme.accent}
             />
             <Text style={[styles.segText, tab === "fav" && styles.segTextActive]}>
               ชื่นชอบ ({favorites.length})
@@ -131,7 +133,7 @@ export default function FavoritesScreen() {
             <Ionicons
               name="notifications-outline"
               size={14}
-              color={tab === "rem" ? "#FDFBF7" : "#57534E"}
+              color={tab === "rem" ? "#FFFFFF" : ink.inkSecondary}
             />
             <Text style={[styles.segText, tab === "rem" && styles.segTextActive]}>
               เตือนความจำ ({plannedNotifications.length}/64)
@@ -142,7 +144,7 @@ export default function FavoritesScreen() {
 
       {loading ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#9B2C2C" />
+          <ActivityIndicator size="large" color={theme.accent} />
         </View>
       ) : tab === "fav" ? (
         <FlatList
@@ -151,7 +153,7 @@ export default function FavoritesScreen() {
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              tintColor="#9B2C2C"
+              tintColor={theme.accent}
               onRefresh={() => {
                 setRefreshing(true);
                 void loadData();
@@ -173,7 +175,7 @@ export default function FavoritesScreen() {
               <View style={styles.cardTop}>
                 <Text style={styles.platform}>{inferMobilePlatform(item) || "web"}</Text>
                 <Pressable onPress={() => void removeFavorite(item)}>
-                  <Ionicons name="heart" size={18} color="#E24C4B" />
+                  <Ionicons name="heart" size={18} color={theme.accent} />
                 </Pressable>
               </View>
               <Text style={styles.cardTitle} numberOfLines={2}>
@@ -192,7 +194,7 @@ export default function FavoritesScreen() {
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              tintColor="#9B2C2C"
+              tintColor={theme.accent}
               onRefresh={() => {
                 setRefreshing(true);
                 void loadData();
@@ -214,7 +216,7 @@ export default function FavoritesScreen() {
               }}
             >
               <View style={[styles.inlineRow, { marginBottom: 4 }]}>
-                <Ionicons name="time-outline" size={13} color="#9B2C2C" />
+                <Ionicons name="time-outline" size={13} color={theme.accentText} />
                 <Text style={[styles.remTime, { marginBottom: 0 }]}>
                   {new Date(item.triggerAtMs).toLocaleString("th-TH")}
                 </Text>
@@ -235,45 +237,46 @@ export default function FavoritesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "transparent" },
-  segmentWrap: {
-    flexDirection: "row",
-    margin: 14,
-    backgroundColor: "#EAE4DB",
-    borderRadius: 14,
-    padding: 4,
-  },
-  segBtn: { flex: 1, paddingVertical: 10, borderRadius: 11, alignItems: "center" },
-  segBtnActive: { backgroundColor: "#9B2C2C" },
-  segText: { fontSize: 13, fontWeight: "700", color: "#57534E" },
-  segTextActive: { color: "#FDFBF7" },
-  centerBox: { flex: 1, alignItems: "center", justifyContent: "center" },
-  listContent: { paddingHorizontal: 14, paddingBottom: 24, gap: 10 },
-  emptyBox: { padding: 36, alignItems: "center" },
-  emptyTitle: { fontSize: 16, fontWeight: "700", color: "#44403C" },
-  emptySub: { fontSize: 13, color: "#78716C", textAlign: "center", marginTop: 6 },
-  card: {
-    backgroundColor: "#FDFBF7",
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: "#EAE4DB",
-  },
-  cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 },
-  platform: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#9B2C2C",
-    backgroundColor: "#FEF2F2",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    textTransform: "uppercase",
-  },
-  star: { fontSize: 18 },
-  inlineRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
-  remTime: { fontSize: 12, fontWeight: "700", color: "#9B2C2C", marginBottom: 4 },
-  cardTitle: { fontSize: 15, fontWeight: "700", color: "#1C1917" },
-  cardUrl: { fontSize: 12, color: "#78716C", marginTop: 4 },
-});
+const createStyles = (ink: AppInkPalette, theme: AppTheme, _isDark: boolean) =>
+  StyleSheet.create({
+    root: { flex: 1, backgroundColor: ink.bgApp },
+    segmentWrap: {
+      flexDirection: "row",
+      margin: 14,
+      backgroundColor: ink.bgMuted,
+      borderRadius: 14,
+      padding: 4,
+    },
+    segBtn: { flex: 1, paddingVertical: 10, borderRadius: 11, alignItems: "center" },
+    segBtnActive: { backgroundColor: theme.accent },
+    segText: { fontSize: 13, fontWeight: "700", color: ink.inkSecondary },
+    segTextActive: { color: "#FFFFFF" },
+    centerBox: { flex: 1, alignItems: "center", justifyContent: "center" },
+    listContent: { paddingHorizontal: 14, paddingBottom: 24, gap: 10 },
+    emptyBox: { padding: 36, alignItems: "center" },
+    emptyTitle: { fontSize: 16, fontWeight: "700", color: ink.inkPrimary },
+    emptySub: { fontSize: 13, color: ink.inkSecondary, textAlign: "center", marginTop: 6 },
+    card: {
+      backgroundColor: ink.bgCard,
+      borderRadius: 16,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+    },
+    cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 },
+    platform: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: theme.accentText,
+      backgroundColor: theme.soft,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 8,
+      textTransform: "uppercase",
+    },
+    star: { fontSize: 18 },
+    inlineRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
+    remTime: { fontSize: 12, fontWeight: "700", color: theme.accentText, marginBottom: 4 },
+    cardTitle: { fontSize: 15, fontWeight: "700", color: ink.inkStrong },
+    cardUrl: { fontSize: 12, color: ink.inkSecondary, marginTop: 4 },
+  });

@@ -195,7 +195,7 @@ test("offline queue drops permanent 4xx poison-pill entries while retaining retr
 test("L-RES-2 / L-RES-3 / L-RES-1: theme subscription, valid bounded PDPA JSON, and expo-router query-string runtime requirement", async () => {
   assert.equal(getThemePageBg("cream"), "#F6F3EC");
   assert.equal(getThemePageBg("white"), "#FFFFFF");
-  assert.equal(getThemePageBg("dark"), "#1C1917");
+  assert.equal(getThemePageBg("dark"), "#111318");
 
   const seenModes = [];
   const unsub = subscribeThemeMode((mode) => seenModes.push(mode));
@@ -2442,11 +2442,24 @@ test("Sherlink Figma: saveAiConfig/loadAiConfig clearing on clearSession and Dis
 });
 
 test("23. Sherlink Figma 1:1 Mobile UI: rasterized assets, theme presets, and zero legacy #880808 chrome", async () => {
-  const { getFigmaTheme } = await import("../figmaTheme.ts");
+  const {
+    APPEARANCE_MODE_OPTIONS,
+    FIGMA_INK,
+    FIGMA_INK_DARK,
+    getFigmaTheme,
+    resolveIsDarkMode,
+  } = await import("../figmaTheme.ts");
   assert.equal(getFigmaTheme("sharely").accent, "#C72D2D");
-  assert.equal(getFigmaTheme("christmas").accent, "#9B3976");
-  assert.equal(getFigmaTheme("collab").accent, "#16756A");
   assert.equal(getFigmaTheme("unknown").accent, "#C72D2D");
+  assert.deepEqual(
+    APPEARANCE_MODE_OPTIONS.map((o) => o.id),
+    ["light", "dark"],
+  );
+  assert.deepEqual(Object.keys(FIGMA_INK_DARK).sort(), Object.keys(FIGMA_INK).sort());
+  assert.equal(FIGMA_INK_DARK.bgApp, "#111318");
+  assert.equal(FIGMA_INK_DARK.bgCard, "#1A1E28");
+  assert.equal(resolveIsDarkMode("dark", "light"), true);
+  assert.equal(resolveIsDarkMode("light", "dark"), false);
 
   const testDir = dirname(fileURLToPath(import.meta.url));
   const figmaDir = resolve(testDir, "../../assets/figma");

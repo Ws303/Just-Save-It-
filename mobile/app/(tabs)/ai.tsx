@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
 import { runGuardedBusyAction } from "../../src/actionGuards";
 import { apiFetch, testAiConnection } from "../../src/api";
-import { FIGMA_INK } from "../../src/figmaTheme";
+import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import {
   getAuthGeneration,
@@ -80,7 +80,8 @@ const VENDOR_PRESETS: VendorPreset[] = [
 
 export default function AiSettingsScreen() {
   const insets = useSafeAreaInsets();
-  const { ink, theme } = useAppColors();
+  const { ink, theme, isDark } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
 
   const [provider, setProvider] = useState<"built-in" | "byok" | "custom">("built-in");
   const [vendor, setVendor] = useState("built-in");
@@ -239,7 +240,7 @@ export default function AiSettingsScreen() {
           <Text style={styles.fieldLabel}>ผู้ให้บริการ AI</Text>
           <Pressable style={styles.selectTrigger} onPress={() => setPickerOpen("provider")}>
             <Text style={styles.selectTriggerText}>{activePreset.label}</Text>
-            <Ionicons name="chevron-down" size={18} color={FIGMA_INK.inkPrimary} />
+            <Ionicons name="chevron-down" size={18} color={ink.inkPrimary} />
           </Pressable>
         </View>
 
@@ -250,12 +251,12 @@ export default function AiSettingsScreen() {
             <Text
               style={[
                 styles.selectTriggerText,
-                !model && { color: FIGMA_INK.inkSecondary },
+                !model && { color: ink.inkSecondary },
               ]}
             >
               {model || "เลือกโมเดล"}
             </Text>
-            <Ionicons name="chevron-down" size={18} color={FIGMA_INK.inkPrimary} />
+            <Ionicons name="chevron-down" size={18} color={ink.inkPrimary} />
           </Pressable>
           {isCustom ? (
             <TextInput
@@ -263,7 +264,7 @@ export default function AiSettingsScreen() {
               value={model}
               onChangeText={setModel}
               placeholder="ระบุชื่อโมเดล เช่น llama3.2"
-              placeholderTextColor="#9CA3AF"
+              placeholderTextColor={ink.inkSecondary}
               autoCapitalize="none"
             />
           ) : null}
@@ -278,7 +279,7 @@ export default function AiSettingsScreen() {
                 value={baseUrl}
                 onChangeText={setBaseUrl}
                 placeholder="https://api.example.com/v1"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 autoCapitalize="none"
                 keyboardType="url"
               />
@@ -311,7 +312,7 @@ export default function AiSettingsScreen() {
               placeholder={
                 isCustom && keyless ? "ไม่จำเป็นสำหรับโหมด Keyless" : "กรอก API Key ของคุณ"
               }
-              placeholderTextColor="#9CA3AF"
+              placeholderTextColor={ink.inkSecondary}
               editable={!(isCustom && keyless)}
               autoCapitalize="none"
               secureTextEntry
@@ -362,19 +363,21 @@ export default function AiSettingsScreen() {
             style={[
               styles.resultCard,
               testResult.ok
-                ? { backgroundColor: "#F0FDF4", borderColor: "#BBF7D0" }
-                : { backgroundColor: "#FEF2F2", borderColor: "#FECACA" },
+                ? isDark
+                  ? { backgroundColor: "#142B1F", borderColor: "#22543D" }
+                  : { backgroundColor: "#F0FDF4", borderColor: "#BBF7D0" }
+                : { backgroundColor: ink.dangerBg, borderColor: ink.dangerBorder },
             ]}
           >
             <Ionicons
               name={testResult.ok ? "checkmark-circle" : "warning-outline"}
               size={18}
-              color={testResult.ok ? "#166534" : "#991B1B"}
+              color={testResult.ok ? ink.successText : ink.dangerText}
             />
             <Text
               style={[
                 styles.resultText,
-                { color: testResult.ok ? "#166534" : "#991B1B" },
+                { color: testResult.ok ? ink.successText : ink.dangerText },
               ]}
             >
               {testResult.message}
@@ -451,201 +454,204 @@ export default function AiSettingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: FIGMA_INK.bgApp,
-  },
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: FIGMA_INK.bgApp,
-  },
-  content: {
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    gap: 14,
-  },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  aiIconTile: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  pageHeading: {
-    fontSize: 24,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-  },
-  pageSub: {
-    fontSize: 13.5,
-    color: FIGMA_INK.inkSecondary,
-    lineHeight: 20,
-    marginTop: -4,
-  },
-  fieldGroup: {
-    gap: 6,
-  },
-  fieldLabel: {
-    fontSize: 13.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  selectTrigger: {
-    height: 48,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  selectTriggerText: {
-    fontSize: 14.5,
-    fontWeight: "600",
-    color: FIGMA_INK.inkStrong,
-  },
-  input: {
-    height: 48,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    fontSize: 14.5,
-    color: FIGMA_INK.inkStrong,
-  },
-  inputDisabled: {
-    opacity: 0.55,
-  },
-  keylessBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 14,
-    padding: 13,
-  },
-  keylessCheckbox: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 1.5,
-    borderColor: "#9CA3AF",
-    backgroundColor: "#FFFFFF",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  keylessTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  tierCard: {
-    backgroundColor: "#F9FAFB",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderLight,
-    borderRadius: 16,
-    padding: 14,
-    gap: 8,
-  },
-  tierHeadRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  tierTitle: {
-    fontSize: 13.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  tierQuota: {
-    fontSize: 12.5,
-    fontWeight: "700",
-  },
-  quotaTrack: {
-    height: 6,
-    borderRadius: 999,
-    overflow: "hidden",
-  },
-  quotaFill: {
-    height: "100%",
-    borderRadius: 999,
-  },
-  tinyHint: {
-    fontSize: 12,
-    color: FIGMA_INK.inkSecondary,
-    lineHeight: 18,
-  },
-  connectBtn: {
-    height: 48,
-    borderRadius: 24,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 4,
-  },
-  connectBtnText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  resultCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  resultText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  pickerBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(23, 23, 33, 0.45)",
-    justifyContent: "center",
-    padding: 20,
-  },
-  pickerCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 16,
-    gap: 6,
-  },
-  pickerTitle: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-    marginBottom: 6,
-  },
-  pickerOption: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-  },
-  pickerOptionTitle: {
-    fontSize: 14.5,
-    fontWeight: "600",
-    color: FIGMA_INK.inkStrong,
-  },
-  pickerOptionSub: {
-    fontSize: 12,
-    color: FIGMA_INK.inkSecondary,
-  },
-});
+const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    center: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: ink.bgApp,
+    },
+    content: {
+      paddingHorizontal: 16,
+      paddingTop: 10,
+      gap: 14,
+    },
+    headerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+    },
+    aiIconTile: {
+      width: 42,
+      height: 42,
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    pageHeading: {
+      fontSize: 24,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    pageSub: {
+      fontSize: 13.5,
+      color: ink.inkSecondary,
+      lineHeight: 20,
+      marginTop: -4,
+    },
+    fieldGroup: {
+      gap: 6,
+    },
+    fieldLabel: {
+      fontSize: 13.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    selectTrigger: {
+      height: 48,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    selectTriggerText: {
+      fontSize: 14.5,
+      fontWeight: "600",
+      color: ink.inkStrong,
+    },
+    input: {
+      height: 48,
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      fontSize: 14.5,
+      color: ink.inkStrong,
+    },
+    inputDisabled: {
+      opacity: 0.55,
+    },
+    keylessBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 14,
+      padding: 13,
+    },
+    keylessCheckbox: {
+      width: 22,
+      height: 22,
+      borderRadius: 6,
+      borderWidth: 1.5,
+      borderColor: ink.borderInput,
+      backgroundColor: ink.bgCard,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    keylessTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    tierCard: {
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      borderRadius: 16,
+      padding: 14,
+      gap: 8,
+    },
+    tierHeadRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+    },
+    tierTitle: {
+      fontSize: 13.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    tierQuota: {
+      fontSize: 12.5,
+      fontWeight: "700",
+    },
+    quotaTrack: {
+      height: 6,
+      borderRadius: 999,
+      overflow: "hidden",
+    },
+    quotaFill: {
+      height: "100%",
+      borderRadius: 999,
+    },
+    tinyHint: {
+      fontSize: 12,
+      color: ink.inkSecondary,
+      lineHeight: 18,
+    },
+    connectBtn: {
+      height: 48,
+      borderRadius: 24,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: 4,
+    },
+    connectBtnText: {
+      color: "#FFFFFF",
+      fontSize: 15,
+      fontWeight: "700",
+    },
+    resultCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      padding: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+    },
+    resultText: {
+      flex: 1,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    pickerBackdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.45)",
+      justifyContent: "center",
+      padding: 20,
+    },
+    pickerCard: {
+      backgroundColor: ink.bgElevated,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      padding: 16,
+      gap: 6,
+    },
+    pickerTitle: {
+      fontSize: 16,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+      marginBottom: 6,
+    },
+    pickerOption: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingVertical: 12,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+    },
+    pickerOptionTitle: {
+      fontSize: 14.5,
+      fontWeight: "600",
+      color: ink.inkStrong,
+    },
+    pickerOptionSub: {
+      fontSize: 12,
+      color: ink.inkSecondary,
+    },
+  });

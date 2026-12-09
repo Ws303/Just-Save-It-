@@ -355,7 +355,7 @@ export function renderFolderSheets(state) {
       <div class="modal-backdrop" data-close-sheet="1">
         <div class="bottom-sheet figma-white-sheet">
           <div class="figma-sheet-handle"></div>
-          <h3 style="margin:0;font-size:20px;color:#142433;">เลือกรูปปก</h3>
+          <h3 style="margin:0;font-size:20px;color:var(--ink-primary);">เลือกรูปปก</h3>
           <p class="tiny-hint" style="margin:0;">${escHtml(sheet.returnSheet.nameDraft || "โฟลเดอร์")}</p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
             ${COVER_CHOICES.map((c) => {
@@ -364,13 +364,13 @@ export function renderFolderSheets(state) {
                 <button
                   type="button"
                   class="folder-card"
-                  style="padding:6px;border-color:${selected ? "var(--theme-accent)" : "#dbe0e3"};"
+                  style="padding:6px;border-color:${selected ? "var(--theme-accent)" : "var(--border-card)"};"
                   data-select-cover="${escHtml(c.src)}"
                 >
                   <div class="folder-cover-wrap" style="height:76px;">
                     <img src="${escHtml(safeImgUrl(c.src))}" alt="${escHtml(c.label)}" />
                   </div>
-                  <span style="font-size:12.5px;font-weight:600;color:#142433;">${escHtml(c.label)}</span>
+                  <span style="font-size:12.5px;font-weight:600;color:var(--ink-primary);">${escHtml(c.label)}</span>
                 </button>`;
             }).join("")}
           </div>
@@ -637,8 +637,8 @@ export function renderFolderSheets(state) {
             <h3 class="figma-share-title">ตัวอย่างข้อความเชิญ</h3>
             <button type="button" class="figma-share-close-btn" data-close-sheet="1" aria-label="ปิด">×</button>
           </div>
-          <span style="font-size:13px;font-weight:700;color:#55596a;">ผ่าน ${escHtml(sheet.appName || "LINE")}</span>
-          <div style="background:#f7f5f0;border-radius:12px;padding:12px;font-size:13px;width:100%;">
+          <span style="font-size:13px;font-weight:700;color:var(--ink-secondary);">ผ่าน ${escHtml(sheet.appName || "LINE")}</span>
+          <div style="background:var(--bg-muted);border-radius:12px;padding:12px;font-size:13px;width:100%;">
             <div>ชวนมาดูและช่วยกันเก็บลิงก์ในโฟลเดอร์ "${escHtml(folder.name)}" บน Sherlink</div>
             <div style="color:var(--theme-accent-text);margin-top:4px;font-weight:600;word-break:break-all;">${escHtml(inviteUrl)}</div>
           </div>

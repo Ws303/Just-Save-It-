@@ -47,6 +47,12 @@ def test_health_check_includes_auth():
     assert data["auth_enabled"] is True
 
 
+def test_health_check_supports_head():
+    """Verify health endpoint accepts HEAD requests for UptimeRobot keep-alive."""
+    resp = client.head("/health")
+    assert resp.status_code == 200
+
+
 def test_register_user_success():
     """Test standard user registration with email, password, and display name."""
     email = "tester_reg_01@example.com"

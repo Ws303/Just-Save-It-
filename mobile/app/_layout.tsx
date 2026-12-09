@@ -99,7 +99,7 @@ function RootLayoutContent() {
   const pendingDeepLinkRef = useRef<string | null>(null);
   const pendingColdShareRef = useRef<{ url: string; title: string } | null>(null);
   const systemScheme = useColorScheme();
-  const [themeMode, setThemeMode] = useState<AppThemeMode>("system");
+  const [themeMode, setThemeMode] = useState<AppThemeMode>("light");
   const [bootState, setBootState] = useState<{ ready: boolean; hasSession: boolean }>({
     ready: false,
     hasSession: false,
@@ -403,7 +403,7 @@ function RootLayoutContent() {
       <View style={[debugStyles.bootGate, { backgroundColor: bgColor }]}>
         <StatusBar style={statusBarStyle} backgroundColor={bgColor} />
         <ActivityIndicator size="large" color="#C72D2D" />
-        <Text style={debugStyles.bootText}>กำลังเตรียม Sherlink...</Text>
+        <Text style={[debugStyles.bootText, isDark && { color: "#F4F6FA" }]}>กำลังเตรียม Sherlink...</Text>
       </View>
     );
   }
@@ -497,7 +497,7 @@ const debugStyles = StyleSheet.create({
   },
   crashMsg: {
     fontSize: 13,
-    color: "#44403C",
+    color: "#233642",
     lineHeight: 19,
   },
   crashBtn: {

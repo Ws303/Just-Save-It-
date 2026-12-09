@@ -157,19 +157,12 @@ export function resolveDefaultViewportMode(runtimeWindow = typeof window !== "un
 }
 
 function normalizeWebThemePref(raw) {
-  if (raw === "light" || raw === "dark" || raw === "system") return raw;
-  return "system";
+  if (raw === "dark") return "dark";
+  return "light";
 }
 
-export function resolveEffectiveWebTheme(pref, runtimeWindow = typeof window !== "undefined" ? window : undefined) {
-  const norm = normalizeWebThemePref(pref);
-  if (norm === "light" || norm === "dark") return norm;
-  try {
-    if (runtimeWindow && typeof runtimeWindow.matchMedia === "function") {
-      return runtimeWindow.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    }
-  } catch {}
-  return "light";
+export function resolveEffectiveWebTheme(pref, _runtimeWindow = typeof window !== "undefined" ? window : undefined) {
+  return normalizeWebThemePref(pref);
 }
 
 function loadAppearancePrefs() {
@@ -186,7 +179,7 @@ function loadAppearancePrefs() {
       }
     }
   } catch {}
-  return { theme: "system", textSize: "normal", notificationsEnabled: true };
+  return { theme: "light", textSize: "normal", notificationsEnabled: true };
 }
 
 export function createEmptyWorkspace(userPatch = {}) {
@@ -523,7 +516,7 @@ export const store = {
 
   save() {
     try {
-      const app = this.state.data.appearance || { theme: "system", textSize: "normal" };
+      const app = this.state.data.appearance || { theme: "light", textSize: "normal" };
       localStorage.setItem(
         APPEARANCE_STORAGE_KEY,
         JSON.stringify({

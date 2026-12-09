@@ -181,7 +181,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
             ? `<img src="${escHtml(thumbImg)}" alt="" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover;" />`
             : folder?.cover
             ? `<img src="${escHtml(safeImgUrl(folder.cover))}" alt="" style="opacity:0.38; position:absolute; inset:0; width:100%; height:100%; object-fit:cover;" />`
-            : `<span style="font-size:11px; font-weight:700; color:#667085;">${escHtml(thumbCode)}</span>`
+            : `<span style="font-size:11px; font-weight:700; color:var(--ink-secondary);">${escHtml(thumbCode)}</span>`
         }
       </div>
       <div class="link-body" data-open-link="${safeId}">

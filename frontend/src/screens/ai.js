@@ -155,8 +155,8 @@ export function renderAiPanelBody(state) {
         ${
           cfg.lastTestedAt
             ? `
-          <div class="settings-card" style="padding:10px 12px;border-color:${cfg.connected ? "#bbf7d0" : "#fecaca"};background:${cfg.connected ? "#f0fdf4" : "#fef2f2"};">
-            <strong style="font-size:12.5px;color:${cfg.connected ? "#166534" : "#991b1b"};display:flex;align-items:center;gap:6px;">
+          <div class="settings-card" style="padding:10px 12px;border-color:${cfg.connected ? "var(--border-success-soft)" : "var(--border-danger-soft)"};background:${cfg.connected ? "var(--bg-success-soft)" : "var(--bg-danger-soft)"};">
+            <strong style="font-size:12.5px;color:${cfg.connected ? "var(--ink-success)" : "var(--ink-danger)"};display:flex;align-items:center;gap:6px;">
               ${cfg.connected ? `${icons.check(15)}<span>เชื่อมต่อ AI พร้อมใช้งาน</span>` : `${icons.alertTriangle(15)}<span>${escHtml(cfg.lastTestError || "ทดสอบการเชื่อมต่อไม่สำเร็จ")}</span>`}
             </strong>
           </div>`

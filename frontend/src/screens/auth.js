@@ -22,13 +22,13 @@ function renderAuthBanner(state) {
         : "Mock Simulator";
 
   const redirectNote = postAuthRedirect?.screen
-    ? `<div style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;">
+    ? `<div style="background:var(--bg-warn-soft);color:var(--ink-warn);border:1px solid var(--border-warn-soft);border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;">
         หน้า "${escHtml(postAuthRedirect.screen)}" ต้องเข้าสู่ระบบก่อนใช้งาน
       </div>`
     : "";
 
   const errNote = authError
-    ? `<div style="background:#fee2e2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;">
+    ? `<div style="background:var(--bg-danger-soft);color:var(--ink-danger);border:1px solid var(--border-danger-soft);border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;">
         ${escHtml(authError)}
       </div>`
     : "";
@@ -491,7 +491,7 @@ export function renderInviteLandingScreen(state) {
 
         ${
           isInvalidInvite
-            ? `<div style="background:#fee2e2;color:#991b1b;border:1px solid #fecaca;border-radius:12px;padding:12px;font-size:13px;font-weight:600;">
+            ? `<div style="background:var(--bg-danger-soft);color:var(--ink-danger);border:1px solid var(--border-danger-soft);border-radius:12px;padding:12px;font-size:13px;font-weight:600;">
                  ${escHtml(invalidMessage)}
                </div>`
             : ""

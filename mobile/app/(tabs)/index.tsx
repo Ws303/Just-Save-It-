@@ -34,7 +34,7 @@ import {
   syncRemindersFromServer,
   type PreviewUrlResponsePayload,
 } from "../../src/api";
-import { FIGMA_INK } from "../../src/figmaTheme";
+import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import {
   formatCardDisplayTitle,
@@ -90,7 +90,8 @@ export default function HomeFeedScreen() {
   const params = useLocalSearchParams<{ sharedUrl?: string; sharedTitle?: string; addToFolderId?: string }>();
   const initialCache = getMemoryCachedWorkspace();
 
-  const { ink, theme } = useAppColors();
+  const { ink, theme, isDark } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
 
   const [items, setItems] = useState<MobileLinkItem[]>(() => initialCache?.items || []);
   const [folders, setFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
@@ -443,15 +444,14 @@ export default function HomeFeedScreen() {
     list.map((it) => (it.id === id ? { ...it, is_favorite: v } : it));
 
   async function toggleFavorite(item: MobileLinkItem) {
-    const startGen = getAuthGeneration();
-    const pending = favInFlightRef.current;
-    if (!item.id || pending.has(item.id)) return;
-    pending.add(item.id);
-    const nextFav = !item.is_favorite;
-    setItems((p) => flipFav(p, item.id, nextFav));
-    const res = await patchLinkItem(item.id, { is_favorite: nextFav }).finally(() => pending.delete(item.id));
+    const startGen = getAuthGeneration(), q = favInFlightRef.current;
+    if (!item.id || q.has(item.id)) return;
+    q.add(item.id);
+    const v = !item.is_favorite;
+    setItems((p) => flipFav(p, item.id, v));
+    const res = await patchLinkItem(item.id, { is_favorite: v }).finally(() => q.delete(item.id));
     if (getAuthGeneration() !== startGen) return;
-    if (!res.ok) setItems((p) => flipFav(p, item.id, !nextFav));
+    if (!res.ok) setItems((p) => flipFav(p, item.id, !v));
   }
 
   async function handleToggleSeenMenu(item: MobileLinkItem) {
@@ -543,7 +543,7 @@ export default function HomeFeedScreen() {
               <Text style={styles.resumeTitle}>{"กลับมาดู\nสิ่งที่บันทึกไว้กันเถอะ"}</Text>
               <Pressable style={styles.resumeCta} onPress={handleResumeUnread}>
                 <Text style={styles.resumeCtaText}>ดูรายการที่ยังไม่ได้ดู</Text>
-                <Ionicons name="chevron-forward" size={14} color={FIGMA_INK.inkPrimary} />
+                <Ionicons name="chevron-forward" size={14} color={ink.inkPrimary} />
               </Pressable>
             </View>
             <Image source={HOME_MASCOT_IMG} style={styles.resumeMascot} resizeMode="contain" />
@@ -586,7 +586,7 @@ export default function HomeFeedScreen() {
                               {thumbs[idx] ? (
                                 <Image source={{ uri: thumbs[idx] }} style={styles.fullImg} resizeMode="cover" />
                               ) : (
-                                <Ionicons name="image-outline" size={11} color="#9CA3AF" />
+                                <Ionicons name="image-outline" size={11} color={ink.inkSecondary} />
                               )}
                             </View>
                           ))}
@@ -594,7 +594,7 @@ export default function HomeFeedScreen() {
                       ) : thumbs[0] ? (
                         <Image source={{ uri: thumbs[0] }} style={styles.fullImg} resizeMode="cover" />
                       ) : (
-                        <Ionicons name="folder-outline" size={22} color="#6E675F" />
+                        <Ionicons name="folder-outline" size={22} color={ink.inkSecondary} />
                       )}
                     </View>
                     <Text style={styles.homeFolderName} numberOfLines={1}>
@@ -653,7 +653,7 @@ export default function HomeFeedScreen() {
             <Text style={styles.addPillText}>เพิ่มลิงก์</Text>
           </Pressable>
           <Pressable style={styles.bellBtn} onPress={() => setNotifOpen(true)}>
-            <Ionicons name="notifications-outline" size={19} color={FIGMA_INK.inkPrimary} />
+            <Ionicons name="notifications-outline" size={19} color={ink.inkPrimary} />
             {activeReminders.length > 0 ? (
               <View style={[styles.bellDot, { backgroundColor: theme.accent }]} />
             ) : null}
@@ -663,17 +663,17 @@ export default function HomeFeedScreen() {
 
       <View style={styles.searchWrap}>
         <View style={styles.searchBox}>
-          <Ionicons name="search-outline" size={18} color={FIGMA_INK.inkPrimary} />
+          <Ionicons name="search-outline" size={18} color={ink.inkPrimary} />
           <TextInput
             style={styles.searchInput}
             placeholder="ค้นหาลิงก์ โน้ต หรือแท็ก"
-            placeholderTextColor="#8B9199"
+            placeholderTextColor={ink.inkSecondary}
             value={searchText}
             onChangeText={setSearchText}
           />
           {searchText ? (
             <Pressable hitSlop={8} onPress={() => setSearchText("")}>
-              <Ionicons name="close-circle" size={17} color="#9CA3AF" />
+              <Ionicons name="close-circle" size={17} color={ink.inkSecondary} />
             </Pressable>
           ) : null}
         </View>
@@ -817,7 +817,7 @@ export default function HomeFeedScreen() {
                       setMenuItem(item);
                     }}
                   >
-                    <Ionicons name="ellipsis-vertical" size={16} color="#5C6269" />
+                    <Ionicons name="ellipsis-vertical" size={16} color={ink.inkSecondary} />
                   </Pressable>
                 </View>
               </Pressable>
@@ -852,12 +852,12 @@ export default function HomeFeedScreen() {
                     setMoveFolderItem(target);
                   }}
                 >
-                  <Ionicons name="folder-outline" size={18} color={FIGMA_INK.inkPrimary} />
+                  <Ionicons name="folder-outline" size={18} color={ink.inkPrimary} />
                   <Text style={styles.actionSheetRowText}>ย้ายไปโฟลเดอร์อื่น</Text>
                 </Pressable>
                 <Pressable style={[styles.actionSheetRow, styles.actionSheetDanger]} onPress={() => handleDeleteFromMenu(menuItem)}>
-                  <Ionicons name="trash-outline" size={18} color="#B91C1C" />
-                  <Text style={[styles.actionSheetRowText, { color: "#B91C1C" }]}>ลบโพสต์</Text>
+                  <Ionicons name="trash-outline" size={18} color={ink.dangerText} />
+                  <Text style={[styles.actionSheetRowText, { color: ink.dangerText }]}>ลบโพสต์</Text>
                 </Pressable>
               </View>
             ) : null}
@@ -893,12 +893,12 @@ export default function HomeFeedScreen() {
                   <Ionicons
                     name="time-outline"
                     size={18}
-                    color={!moveFolderItem.folder_id ? theme.accent : FIGMA_INK.inkPrimary}
+                    color={!moveFolderItem.folder_id ? theme.accentText : ink.inkPrimary}
                   />
                   <Text
                     style={[
                       styles.actionSheetRowText,
-                      !moveFolderItem.folder_id && { color: theme.accent },
+                      !moveFolderItem.folder_id && { color: theme.accentText },
                     ]}
                   >
                     ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)
@@ -919,12 +919,12 @@ export default function HomeFeedScreen() {
                       <Ionicons
                         name="folder-outline"
                         size={18}
-                        color={selected ? theme.accent : FIGMA_INK.inkPrimary}
+                        color={selected ? theme.accentText : ink.inkPrimary}
                       />
                       <Text
                         style={[
                           styles.actionSheetRowText,
-                          selected && { color: theme.accent },
+                          selected && { color: theme.accentText },
                         ]}
                         numberOfLines={1}
                       >
@@ -949,18 +949,18 @@ export default function HomeFeedScreen() {
         <View style={[styles.notifRoot, { paddingTop: Math.max(12, insets.top) }]}>
           <View style={styles.notifHeader}>
             <Pressable style={styles.notifBackBtn} onPress={() => setNotifOpen(false)}>
-              <Ionicons name="chevron-back" size={22} color={FIGMA_INK.inkPrimary} />
+              <Ionicons name="chevron-back" size={22} color={ink.inkPrimary} />
               <Text style={styles.notifHeaderTitle}>การแจ้งเตือน</Text>
             </Pressable>
             <Pressable hitSlop={8} onPress={() => setNotifOpen(false)}>
-              <Ionicons name="close" size={22} color="#666666" />
+              <Ionicons name="close" size={22} color={ink.inkSecondary} />
             </Pressable>
           </View>
           <Text style={styles.notifSub}>รวมแจ้งเตือนความจำที่ตั้งเวลาไว้ใน Sherlink</Text>
           <ScrollView contentContainerStyle={styles.notifList}>
             {activeReminders.length === 0 ? (
               <View style={styles.notifEmptyCard}>
-                <Ionicons name="notifications-off-outline" size={26} color="#9CA3AF" />
+                <Ionicons name="notifications-off-outline" size={26} color={ink.inkSecondary} />
                 <Text style={styles.notifEmptyText}>ยังไม่มีรายการแจ้งเตือนความจำที่ตั้งไว้</Text>
               </View>
             ) : (
@@ -987,7 +987,7 @@ export default function HomeFeedScreen() {
                       </Text>
                       <Text style={styles.notifItemMeta}>{whenStr}</Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={16} color="#9CA3AF" />
+                    <Ionicons name="chevron-forward" size={16} color={ink.inkSecondary} />
                   </Pressable>
                 );
               })
@@ -1007,7 +1007,7 @@ export default function HomeFeedScreen() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>บันทึกลิงก์</Text>
               <Pressable hitSlop={8} onPress={closeQuickSaveModal}>
-                <Ionicons name="close" size={22} color="#666666" />
+                <Ionicons name="close" size={22} color={ink.inkSecondary} />
               </Pressable>
             </View>
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -1029,7 +1029,7 @@ export default function HomeFeedScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="https://..."
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 autoCapitalize="none"
                 value={saveUrl}
                 onChangeText={(next) => {
@@ -1042,7 +1042,7 @@ export default function HomeFeedScreen() {
               {socialWarning ? (
                 <View style={styles.warningBox}>
                   <View style={styles.warningHeadRow}>
-                    <Ionicons name="warning-outline" size={15} color="#92400E" />
+                    <Ionicons name="warning-outline" size={15} color={isDark ? "#FCD34D" : "#92400E"} />
                     <Text style={styles.warningTitle}>ลิงก์หน้าฟีด {socialWarning.platform}</Text>
                   </View>
                   <Text style={styles.warningText}>{socialWarning.message}</Text>
@@ -1073,7 +1073,7 @@ export default function HomeFeedScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="ระบบจะดึงชื่อให้อัตโนมัติหากเว้นว่าง"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 value={saveTitle}
                 onChangeText={setSaveTitle}
               />
@@ -1083,14 +1083,14 @@ export default function HomeFeedScreen() {
                 <Pressable
                   style={[
                     styles.smallChip,
-                    saveFolderId === null && { backgroundColor: "#1C1917", borderColor: "#1C1917" },
+                    saveFolderId === null && { backgroundColor: ink.inkStrong, borderColor: ink.inkStrong },
                   ]}
                   onPress={() => setSaveFolderId(null)}
                 >
                   <Text
                     style={[
                       styles.chipText,
-                      saveFolderId === null && { color: "#FFFFFF", fontWeight: "700" },
+                      saveFolderId === null && { color: ink.bgApp, fontWeight: "700" },
                     ]}
                   >
                     ไม่ใส่โฟลเดอร์
@@ -1111,7 +1111,7 @@ export default function HomeFeedScreen() {
                         <Ionicons
                           name="folder-outline"
                           size={13}
-                          color={active ? theme.accentText : "#57534E"}
+                          color={active ? theme.accentText : ink.inkSecondary}
                         />
                         <Text
                           style={[
@@ -1150,7 +1150,7 @@ export default function HomeFeedScreen() {
                     <TextInput
                       style={[styles.input, { flex: 1 }]}
                       placeholder="ชื่อโฟลเดอร์ใหม่ เช่น คาเฟ่"
-                      placeholderTextColor="#9CA3AF"
+                      placeholderTextColor={ink.inkSecondary}
                       value={inlineFolderName}
                       onChangeText={setInlineFolderName}
                     />
@@ -1226,7 +1226,7 @@ export default function HomeFeedScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="#คาเฟ่ #ไอเดีย"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 value={saveTags}
                 onChangeText={setSaveTags}
               />
@@ -1275,7 +1275,7 @@ export default function HomeFeedScreen() {
               <TextInput
                 style={[styles.input, styles.textArea]}
                 placeholder="จดโน้ตสั้นๆ..."
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 multiline
                 value={saveNote}
                 onChangeText={setSaveNote}
@@ -1300,683 +1300,684 @@ export default function HomeFeedScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: FIGMA_INK.bgApp,
-  },
-  homeHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    paddingBottom: 6,
-  },
-  brandCol: {
-    flexDirection: "column",
-  },
-  brandHeading: {
-    fontSize: 26,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-    letterSpacing: -0.4,
-  },
-  syncHint: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#B45309",
-    marginTop: 1,
-  },
-  headerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  addPillBtn: {
-    height: 38,
-    paddingHorizontal: 14,
-    borderRadius: 19,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-  },
-  addPillText: {
-    color: "#FFFFFF",
-    fontSize: 13.5,
-    fontWeight: "700",
-  },
-  bellBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    backgroundColor: FIGMA_INK.bgMuted,
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-  },
-  bellDot: {
-    position: "absolute",
-    top: 7,
-    right: 8,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    borderColor: "#FFFFFF",
-  },
-  searchWrap: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
-    paddingBottom: 8,
-    gap: 10,
-  },
-  searchBox: {
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderInput,
-    paddingHorizontal: 13,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: FIGMA_INK.inkStrong,
-    paddingVertical: 0,
-  },
-  filterRow: {
-    gap: 7,
-    alignItems: "center",
-  },
-  filterPill: {
-    height: 34,
-    paddingHorizontal: 13,
-    borderRadius: 17,
-    backgroundColor: FIGMA_INK.bgChip,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-  },
-  chipCherry: {
-    width: 14,
-    height: 14,
-  },
-  filterPillText: {
-    fontSize: 12.5,
-    fontWeight: "500",
-    color: "#444444",
-  },
-  centerBox: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  listContent: {
-    paddingHorizontal: 16,
-    paddingTop: 2,
-    gap: 8,
-  },
-  feedHeaderBlock: {
-    gap: 12,
-    marginBottom: 4,
-  },
-  resumeBanner: {
-    backgroundColor: "#F8F8F9",
-    borderWidth: 1,
-    borderColor: "#E4E4E7",
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  resumeCopy: {
-    flex: 1,
-    alignItems: "flex-start",
-    gap: 8,
-  },
-  resumeTitle: {
-    fontSize: 14.5,
-    fontWeight: "800",
-    lineHeight: 20,
-    color: "#1D2430",
-  },
-  resumeCta: {
-    height: 29,
-    paddingHorizontal: 11,
-    borderRadius: 15,
-    borderWidth: 1,
-    borderColor: "#D4D4D8",
-    backgroundColor: "#FFFFFF",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  resumeCtaText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: FIGMA_INK.inkPrimary,
-  },
-  resumeMascot: {
-    width: 76,
-    height: 76,
-  },
-  sectionBlock: {
-    gap: 8,
-  },
-  sectionHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  sectionTitle: {
-    fontSize: 16.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  sectionActionLink: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-    textDecorationLine: "underline",
-  },
-  sectionHint: {
-    fontSize: 12,
-    color: FIGMA_INK.inkSubtle,
-  },
-  folderStripRow: {
-    gap: 10,
-    paddingRight: 4,
-  },
-  homeFolderCard: {
-    width: 148,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#E2E2E6",
-    padding: 7,
-    gap: 3,
-  },
-  homeFolderThumbWrap: {
-    width: "100%",
-    height: 54,
-    borderRadius: 8,
-    overflow: "hidden",
-    backgroundColor: FIGMA_INK.bgThumb,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 3,
-  },
-  collageGrid: {
-    width: "100%",
-    height: "100%",
-    flexDirection: "row",
-    flexWrap: "wrap",
-  },
-  collageCell: {
-    width: "50%",
-    height: "50%",
-    backgroundColor: "#E5E7EB",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 0.5,
-    borderColor: "#FFFFFF",
-  },
-  fullImg: {
-    width: "100%",
-    height: "100%",
-  },
-  homeFolderName: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  homeFolderCount: {
-    fontSize: 12,
-    color: FIGMA_INK.inkSubtle,
-  },
-  emptyFolderCard: {
-    height: 68,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#E2E2E6",
-    backgroundColor: "#FAFAFA",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  emptyFolderCardText: {
-    fontSize: 13.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  figmaLinkCard: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  figmaLinkThumb: {
-    width: 54,
-    height: 54,
-    borderRadius: 10,
-    backgroundColor: FIGMA_INK.bgThumb,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-  },
-  figmaThumbCode: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: "#55596A",
-  },
-  figmaLinkMain: {
-    flex: 1,
-    minWidth: 0,
-  },
-  figmaLinkPlatform: {
-    fontSize: 11,
-    fontWeight: "500",
-    color: "#777777",
-  },
-  figmaLinkTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-    lineHeight: 19,
-  },
-  figmaLinkMeta: {
-    fontSize: 11,
-    color: FIGMA_INK.inkSubtle,
-    marginTop: 2,
-  },
-  figmaLinkActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 2,
-    flexShrink: 0,
-  },
-  cardActionIconBtn: {
-    width: 30,
-    height: 30,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cherryActionImg: {
-    width: 20,
-    height: 20,
-  },
-  emptyBox: {
-    paddingVertical: 32,
-    paddingHorizontal: 20,
-    alignItems: "center",
-    backgroundColor: "#F9FAFB",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#EFEFEF",
-    marginTop: 6,
-    gap: 6,
-  },
-  emptyIconBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "#FCF0F0",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 4,
-  },
-  emptyTitle: {
-    fontSize: 15.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  emptySub: {
-    fontSize: 13,
-    color: FIGMA_INK.inkSecondary,
-    textAlign: "center",
-    lineHeight: 19,
-  },
-  emptyCtaBtn: {
-    marginTop: 8,
-    height: 40,
-    paddingHorizontal: 18,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emptyCtaText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-    fontSize: 13.5,
-  },
-  sheetOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(23, 23, 33, 0.43)",
-    justifyContent: "flex-end",
-  },
-  sheetDragBar: {
-    alignSelf: "center",
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#D1D5DB",
-    marginBottom: 10,
-  },
-  actionSheetCard: {
-    backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 10,
-  },
-  actionSheetTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-    marginBottom: 12,
-  },
-  actionSheetList: {
-    gap: 6,
-  },
-  actionSheetRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingVertical: 13,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: FIGMA_INK.bgMuted,
-  },
-  actionSheetDanger: {
-    backgroundColor: "#FEF2F2",
-  },
-  actionSheetRowText: {
-    fontSize: 14.5,
-    fontWeight: "600",
-    color: FIGMA_INK.inkPrimary,
-  },
-  notifRoot: {
-    flex: 1,
-    backgroundColor: "#FFFFFF",
-  },
-  notifHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  notifBackBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  notifHeaderTitle: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-  },
-  notifSub: {
-    fontSize: 13,
-    color: FIGMA_INK.inkSecondary,
-    paddingHorizontal: 16,
-    marginBottom: 10,
-  },
-  notifList: {
-    paddingHorizontal: 16,
-    paddingBottom: 32,
-    gap: 10,
-  },
-  notifEmptyCard: {
-    padding: 36,
-    borderRadius: 16,
-    backgroundColor: "#F9FAFB",
-    borderWidth: 1,
-    borderColor: "#EFEFEF",
-    alignItems: "center",
-    gap: 8,
-  },
-  notifEmptyText: {
-    fontSize: 14,
-    color: FIGMA_INK.inkSecondary,
-  },
-  notifCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    backgroundColor: "#FFFFFF",
-  },
-  notifIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  notifContent: {
-    flex: 1,
-    gap: 3,
-  },
-  notifItemTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  notifItemMeta: {
-    fontSize: 12,
-    color: FIGMA_INK.inkSecondary,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(23, 23, 33, 0.43)",
-    justifyContent: "flex-end",
-  },
-  modalCard: {
-    backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    maxHeight: "88%",
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 10,
-  },
-  modalTitle: {
-    fontSize: 19,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-  },
-  urlLabelRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 4,
-    marginBottom: 6,
-  },
-  previewBtn: {
-    backgroundColor: FIGMA_INK.bgMuted,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-  },
-  previewBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  chipInner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-  },
-  warningHeadRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  warningBox: {
-    backgroundColor: "#FFFBEB",
-    borderWidth: 1,
-    borderColor: "#FDE68A",
-    borderRadius: 12,
-    padding: 12,
-    marginTop: 8,
-    gap: 4,
-  },
-  warningTitle: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: "#92400E",
-  },
-  warningText: {
-    fontSize: 12,
-    color: "#78350F",
-    lineHeight: 18,
-  },
-  warningHint: {
-    fontSize: 11,
-    color: "#B45309",
-    fontWeight: "600",
-  },
-  previewCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderRadius: 12,
-    padding: 10,
-    marginTop: 8,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-  },
-  previewThumb: {
-    width: 54,
-    height: 54,
-    borderRadius: 10,
-    backgroundColor: FIGMA_INK.bgThumb,
-  },
-  previewBody: {
-    flex: 1,
-    gap: 2,
-  },
-  previewPlat: {
-    fontSize: 10,
-    fontWeight: "700",
-    textTransform: "uppercase",
-  },
-  previewTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-    marginTop: 12,
-    marginBottom: 6,
-  },
-  input: {
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14.5,
-    color: FIGMA_INK.inkStrong,
-  },
-  textArea: {
-    minHeight: 68,
-    textAlignVertical: "top",
-  },
-  inlinePills: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  subStrip: {
-    marginTop: 2,
-  },
-  smallChip: {
-    backgroundColor: "#EEEEEE",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 999,
-    marginRight: 8,
-  },
-  chipText: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: "#444444",
-  },
-  newFolderChip: {
-    backgroundColor: "#FFFFFF",
-    borderColor: "#D4D4D8",
-  },
-  inlineFolderBox: {
-    marginTop: 10,
-    padding: 10,
-    borderRadius: 12,
-    backgroundColor: "#F9FAFB",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-  },
-  inlineFolderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  inlineCreateBtn: {
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  inlineCreateBtnText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-    fontSize: 13,
-  },
-  saveCta: {
-    height: 48,
-    borderRadius: 24,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 18,
-    marginBottom: 8,
-  },
-  saveCtaText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-    fontSize: 15.5,
-  },
-});
+const createStyles = (ink: AppInkPalette, theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    homeHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      paddingBottom: 6,
+    },
+    brandCol: {
+      flexDirection: "column",
+    },
+    brandHeading: {
+      fontSize: 26,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+      letterSpacing: -0.4,
+    },
+    syncHint: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: isDark ? "#FBBF24" : "#B45309",
+      marginTop: 1,
+    },
+    headerActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    addPillBtn: {
+      height: 38,
+      paddingHorizontal: 14,
+      borderRadius: 19,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 4,
+    },
+    addPillText: {
+      color: "#FFFFFF",
+      fontSize: 13.5,
+      fontWeight: "700",
+    },
+    bellBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgMuted,
+      alignItems: "center",
+      justifyContent: "center",
+      position: "relative",
+    },
+    bellDot: {
+      position: "absolute",
+      top: 7,
+      right: 8,
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      borderWidth: 1.5,
+      borderColor: ink.bgApp,
+    },
+    searchWrap: {
+      paddingHorizontal: 16,
+      paddingTop: 4,
+      paddingBottom: 8,
+      gap: 10,
+    },
+    searchBox: {
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderInput,
+      paddingHorizontal: 13,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 14,
+      color: ink.inkStrong,
+      paddingVertical: 0,
+    },
+    filterRow: {
+      gap: 7,
+      alignItems: "center",
+    },
+    filterPill: {
+      height: 34,
+      paddingHorizontal: 13,
+      borderRadius: 17,
+      backgroundColor: ink.bgChip,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+    },
+    chipCherry: {
+      width: 14,
+      height: 14,
+    },
+    filterPillText: {
+      fontSize: 12.5,
+      fontWeight: "500",
+      color: ink.inkNav,
+    },
+    centerBox: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    listContent: {
+      paddingHorizontal: 16,
+      paddingTop: 2,
+      gap: 8,
+    },
+    feedHeaderBlock: {
+      gap: 12,
+      marginBottom: 4,
+    },
+    resumeBanner: {
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+    },
+    resumeCopy: {
+      flex: 1,
+      alignItems: "flex-start",
+      gap: 8,
+    },
+    resumeTitle: {
+      fontSize: 14.5,
+      fontWeight: "800",
+      lineHeight: 20,
+      color: ink.inkPrimary,
+    },
+    resumeCta: {
+      height: 29,
+      paddingHorizontal: 11,
+      borderRadius: 15,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    resumeCtaText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    resumeMascot: {
+      width: 76,
+      height: 76,
+    },
+    sectionBlock: {
+      gap: 8,
+    },
+    sectionHead: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    sectionTitle: {
+      fontSize: 16.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    sectionActionLink: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+      textDecorationLine: "underline",
+    },
+    sectionHint: {
+      fontSize: 12,
+      color: ink.inkSubtle,
+    },
+    folderStripRow: {
+      gap: 10,
+      paddingRight: 4,
+    },
+    homeFolderCard: {
+      width: 148,
+      backgroundColor: ink.bgCard,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      padding: 7,
+      gap: 3,
+    },
+    homeFolderThumbWrap: {
+      width: "100%",
+      height: 54,
+      borderRadius: 8,
+      overflow: "hidden",
+      backgroundColor: ink.bgThumb,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 3,
+    },
+    collageGrid: {
+      width: "100%",
+      height: "100%",
+      flexDirection: "row",
+      flexWrap: "wrap",
+    },
+    collageCell: {
+      width: "50%",
+      height: "50%",
+      backgroundColor: ink.bgThumb,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 0.5,
+      borderColor: ink.bgCard,
+    },
+    fullImg: {
+      width: "100%",
+      height: "100%",
+    },
+    homeFolderName: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    homeFolderCount: {
+      fontSize: 12,
+      color: ink.inkSubtle,
+    },
+    emptyFolderCard: {
+      height: 68,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgMuted,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+    },
+    emptyFolderCardText: {
+      fontSize: 13.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    figmaLinkCard: {
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+    },
+    figmaLinkThumb: {
+      width: 54,
+      height: 54,
+      borderRadius: 10,
+      backgroundColor: ink.bgThumb,
+      overflow: "hidden",
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+    },
+    figmaThumbCode: {
+      fontSize: 12,
+      fontWeight: "800",
+      color: ink.inkSecondary,
+    },
+    figmaLinkMain: {
+      flex: 1,
+      minWidth: 0,
+    },
+    figmaLinkPlatform: {
+      fontSize: 11,
+      fontWeight: "500",
+      color: ink.inkSubtle,
+    },
+    figmaLinkTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+      lineHeight: 19,
+    },
+    figmaLinkMeta: {
+      fontSize: 11,
+      color: ink.inkSubtle,
+      marginTop: 2,
+    },
+    figmaLinkActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 2,
+      flexShrink: 0,
+    },
+    cardActionIconBtn: {
+      width: 30,
+      height: 30,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    cherryActionImg: {
+      width: 20,
+      height: 20,
+    },
+    emptyBox: {
+      paddingVertical: 32,
+      paddingHorizontal: 20,
+      alignItems: "center",
+      backgroundColor: ink.bgMuted,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      marginTop: 6,
+      gap: 6,
+    },
+    emptyIconBadge: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: theme.soft,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 4,
+    },
+    emptyTitle: {
+      fontSize: 15.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    emptySub: {
+      fontSize: 13,
+      color: ink.inkSecondary,
+      textAlign: "center",
+      lineHeight: 19,
+    },
+    emptyCtaBtn: {
+      marginTop: 8,
+      height: 40,
+      paddingHorizontal: 18,
+      borderRadius: 20,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emptyCtaText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 13.5,
+    },
+    sheetOverlay: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.43)",
+      justifyContent: "flex-end",
+    },
+    sheetDragBar: {
+      alignSelf: "center",
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: ink.borderInput,
+      marginBottom: 10,
+    },
+    actionSheetCard: {
+      backgroundColor: ink.bgElevated,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+    },
+    actionSheetTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      marginBottom: 12,
+    },
+    actionSheetList: {
+      gap: 6,
+    },
+    actionSheetRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      paddingVertical: 13,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+      backgroundColor: ink.bgMuted,
+    },
+    actionSheetDanger: {
+      backgroundColor: ink.dangerBg,
+    },
+    actionSheetRowText: {
+      fontSize: 14.5,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    notifRoot: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    notifHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+    },
+    notifBackBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    notifHeaderTitle: {
+      fontSize: 20,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    notifSub: {
+      fontSize: 13,
+      color: ink.inkSecondary,
+      paddingHorizontal: 16,
+      marginBottom: 10,
+    },
+    notifList: {
+      paddingHorizontal: 16,
+      paddingBottom: 32,
+      gap: 10,
+    },
+    notifEmptyCard: {
+      padding: 36,
+      borderRadius: 16,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      alignItems: "center",
+      gap: 8,
+    },
+    notifEmptyText: {
+      fontSize: 14,
+      color: ink.inkSecondary,
+    },
+    notifCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      padding: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+    },
+    notifIconCircle: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    notifContent: {
+      flex: 1,
+      gap: 3,
+    },
+    notifItemTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    notifItemMeta: {
+      fontSize: 12,
+      color: ink.inkSecondary,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.43)",
+      justifyContent: "flex-end",
+    },
+    modalCard: {
+      backgroundColor: ink.bgElevated,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+      maxHeight: "88%",
+    },
+    modalHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 10,
+    },
+    modalTitle: {
+      fontSize: 19,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    urlLabelRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginTop: 4,
+      marginBottom: 6,
+    },
+    previewBtn: {
+      backgroundColor: ink.bgMuted,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+    },
+    previewBtnText: {
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    chipInner: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+    },
+    warningHeadRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    warningBox: {
+      backgroundColor: isDark ? "#332512" : "#FFFBEB",
+      borderWidth: 1,
+      borderColor: isDark ? "#6B4B1A" : "#FDE68A",
+      borderRadius: 12,
+      padding: 12,
+      marginTop: 8,
+      gap: 4,
+    },
+    warningTitle: {
+      fontSize: 13,
+      fontWeight: "800",
+      color: isDark ? "#FCD34D" : "#92400E",
+    },
+    warningText: {
+      fontSize: 12,
+      color: isDark ? "#FDE68A" : "#78350F",
+      lineHeight: 18,
+    },
+    warningHint: {
+      fontSize: 11,
+      color: isDark ? "#FBBF24" : "#B45309",
+      fontWeight: "600",
+    },
+    previewCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: ink.bgMuted,
+      borderRadius: 12,
+      padding: 10,
+      marginTop: 8,
+      gap: 10,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+    },
+    previewThumb: {
+      width: 54,
+      height: 54,
+      borderRadius: 10,
+      backgroundColor: ink.bgThumb,
+    },
+    previewBody: {
+      flex: 1,
+      gap: 2,
+    },
+    previewPlat: {
+      fontSize: 10,
+      fontWeight: "700",
+      textTransform: "uppercase",
+    },
+    previewTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      marginTop: 12,
+      marginBottom: 6,
+    },
+    input: {
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 14.5,
+      color: ink.inkStrong,
+    },
+    textArea: {
+      minHeight: 68,
+      textAlignVertical: "top",
+    },
+    inlinePills: {
+      flexDirection: "row",
+      gap: 8,
+    },
+    subStrip: {
+      marginTop: 2,
+    },
+    smallChip: {
+      backgroundColor: ink.bgChip,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+      borderRadius: 999,
+      marginRight: 8,
+    },
+    chipText: {
+      fontSize: 12.5,
+      fontWeight: "600",
+      color: ink.inkNav,
+    },
+    newFolderChip: {
+      backgroundColor: ink.bgCard,
+      borderColor: ink.borderCard,
+    },
+    inlineFolderBox: {
+      marginTop: 10,
+      padding: 10,
+      borderRadius: 12,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+    },
+    inlineFolderRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    inlineCreateBtn: {
+      borderRadius: 12,
+      paddingHorizontal: 16,
+      paddingVertical: 11,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    inlineCreateBtnText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 13,
+    },
+    saveCta: {
+      height: 48,
+      borderRadius: 24,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: 18,
+      marginBottom: 8,
+    },
+    saveCtaText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 15.5,
+    },
+  });

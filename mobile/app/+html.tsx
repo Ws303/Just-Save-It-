@@ -18,11 +18,11 @@ export default function Root({ children }: PropsWithChildren) {
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <meta name="apple-mobile-web-app-title" content="Sherlink" />
-        <meta name="theme-color" content="#FDFBF7" />
+        <meta name="theme-color" content="#FFFFFF" />
         <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
         <link rel="manifest" href="/manifest.webmanifest" />
         <ScrollViewStyleReset />
-        <style dangerouslySetInnerHTML={{ __html: "body { background-color: #FDFBF7; }" }} />
+        <style dangerouslySetInnerHTML={{ __html: "body { background-color: #FFFFFF; }" }} />
       </head>
       <body>{children}</body>
     </html>

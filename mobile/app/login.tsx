@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -28,7 +28,7 @@ import {
   signupWithPassword,
 } from "../src/api";
 import { ShareSheetLoginModal } from "../src/components/ShareSheetLoginModal";
-import { FIGMA_INK } from "../src/figmaTheme";
+import type { AppInkPalette, AppTheme } from "../src/figmaTheme";
 import { useAppColors } from "../src/useAppColors";
 import { parseOAuthCallbackUrl, setShareSheetLoginFlowActive } from "../src/shareIntent";
 import {
@@ -52,7 +52,8 @@ export default function LoginScreen() {
     sharedTitle?: string;
   }>();
   const [shareDismissed, setShareDismissed] = useState(false);
-  const { ink } = useAppColors();
+  const { ink, theme, isDark } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
   const [viewMode, setViewMode] = useState<AuthViewMode>("landing");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -329,7 +330,7 @@ export default function LoginScreen() {
                 onPress={() => void handleGoogleLogin()}
               >
                 {busy ? (
-                  <ActivityIndicator color="#1B2135" />
+                  <ActivityIndicator color={ink.inkStrong} />
                 ) : (
                   <>
                     <Image
@@ -376,7 +377,7 @@ export default function LoginScreen() {
             hitSlop={10}
             onPress={() => switchView(viewMode === "forgot" ? "email" : "landing")}
           >
-            <Ionicons name="chevron-back" size={20} color="#20283E" />
+            <Ionicons name="chevron-back" size={20} color={ink.inkPrimary} />
             <Text style={styles.backText}>กลับ</Text>
           </Pressable>
         </View>
@@ -413,7 +414,7 @@ export default function LoginScreen() {
             <TextInput
               style={styles.inputSoft}
               placeholder="เช่น มิน, แพรว"
-              placeholderTextColor="#9CA3AF"
+              placeholderTextColor={ink.inkSecondary}
               value={displayName}
               onChangeText={setDisplayName}
               autoCapitalize="words"
@@ -426,7 +427,7 @@ export default function LoginScreen() {
           <TextInput
             style={styles.inputSoft}
             placeholder="name@email.com"
-            placeholderTextColor="#9CA3AF"
+            placeholderTextColor={ink.inkSecondary}
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
@@ -442,7 +443,7 @@ export default function LoginScreen() {
               <TextInput
                 style={styles.passwordInput}
                 placeholder={viewMode === "signup" ? "อย่างน้อย 8 ตัวอักษร" : "••••••••"}
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 secureTextEntry={!showPw}
                 value={password}
                 onChangeText={setPassword}
@@ -468,7 +469,7 @@ export default function LoginScreen() {
               <TextInput
                 style={styles.passwordInput}
                 placeholder="กรอกรหัสผ่านอีกครั้ง"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 secureTextEntry={!showPw}
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
@@ -521,264 +522,266 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  landingRoot: {
-    flex: 1,
-    backgroundColor: FIGMA_INK.bgCreamLogin,
-    position: "relative",
-  },
-  waveRedCorner: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    width: 221,
-    height: 152,
-    zIndex: 0,
-  },
-  waveLavenderBottom: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    width: "100%",
-    height: 147,
-    zIndex: 0,
-  },
-  landingStage: {
-    flex: 1,
-    zIndex: 1,
-    paddingHorizontal: 24,
-    justifyContent: "space-between",
-  },
-  landingHero: {
-    alignItems: "center",
-    marginTop: 22,
-    gap: 10,
-  },
-  heroCherries: {
-    width: 205,
-    height: 168,
-  },
-  wordmarkWrap: {
-    position: "relative",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  wordmarkHero: {
-    fontSize: 54,
-    fontWeight: "800",
-    letterSpacing: -2,
-    color: FIGMA_INK.inkNavy,
-    lineHeight: 60,
-  },
-  wordmarkRays: {
-    position: "absolute",
-    top: -10,
-    right: -30,
-    width: 28,
-    height: 32,
-  },
-  landingSubtitle: {
-    fontSize: 14.5,
-    fontWeight: "500",
-    color: "#1B2135",
-    textAlign: "center",
-  },
-  landingBottom: {
-    width: "100%",
-    gap: 12,
-  },
-  landingActions: {
-    gap: 12,
-  },
-  redPillTall: {
-    height: 54,
-    borderRadius: 999,
-    backgroundColor: "#B80E23",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    shadowColor: "#B80E23",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.22,
-    shadowRadius: 16,
-    elevation: 6,
-  },
-  redPillText: {
-    color: "#FFFFFF",
-    fontSize: 15.5,
-    fontWeight: "700",
-  },
-  googlePillTall: {
-    height: 54,
-    borderRadius: 999,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1.5,
-    borderColor: "#E5D8C8",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-  },
-  googleIcon: {
-    width: 20,
-    height: 20,
-  },
-  googlePillText: {
-    color: "#1B2135",
-    fontSize: 15.5,
-    fontWeight: "600",
-  },
-  disabledBtn: {
-    opacity: 0.7,
-  },
-  footerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    marginTop: 10,
-  },
-  footerHint: {
-    fontSize: 14,
-    color: "#334155",
-  },
-  footerLink: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#B80E23",
-  },
-  formRoot: {
-    flex: 1,
-    backgroundColor: "#FFFFFF",
-  },
-  formScroll: {
-    flexGrow: 1,
-    paddingHorizontal: 24,
-  },
-  topbar: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 14,
-  },
-  backBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 2,
-    paddingVertical: 6,
-    paddingRight: 10,
-  },
-  backText: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#20283E",
-  },
-  subhead: {
-    alignItems: "center",
-    marginBottom: 22,
-    gap: 4,
-  },
-  smCherry: {
-    width: 28,
-    height: 28,
-    marginBottom: 2,
-  },
-  smWordmark: {
-    fontSize: 30,
-    fontWeight: "800",
-    letterSpacing: -1,
-    color: "#C8102E",
-  },
-  formTitle: {
-    fontSize: 22,
-    fontWeight: "800",
-    color: "#20283E",
-    marginTop: 6,
-  },
-  formSub: {
-    fontSize: 13.5,
-    color: FIGMA_INK.inkSecondary,
-    textAlign: "center",
-    lineHeight: 20,
-  },
-  fieldGroup: {
-    marginBottom: 14,
-  },
-  fieldLabel: {
-    fontSize: 13.5,
-    fontWeight: "700",
-    color: "#20283E",
-    marginBottom: 6,
-  },
-  inputSoft: {
-    height: 48,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    fontSize: 15,
-    color: FIGMA_INK.inkStrong,
-  },
-  passwordWrap: {
-    height: 48,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  passwordInput: {
-    flex: 1,
-    height: 46,
-    fontSize: 15,
-    color: FIGMA_INK.inkStrong,
-  },
-  pwToggleText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#B80E23",
-    paddingLeft: 10,
-  },
-  forgotWrap: {
-    alignItems: "flex-end",
-    marginTop: 8,
-  },
-  forgotLink: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#B80E23",
-  },
-  errorBanner: {
-    backgroundColor: "#FEF2F2",
-    borderWidth: 1,
-    borderColor: "#FECACA",
-    color: "#991B1B",
-    borderRadius: 12,
-    padding: 10,
-    fontSize: 13,
-    fontWeight: "600",
-    marginBottom: 12,
-    textAlign: "center",
-  },
-  infoBanner: {
-    backgroundColor: "#F0FDF4",
-    borderWidth: 1,
-    borderColor: "#BBF7D0",
-    color: "#166534",
-    borderRadius: 12,
-    padding: 10,
-    fontSize: 13,
-    fontWeight: "600",
-    marginBottom: 12,
-    textAlign: "center",
-    lineHeight: 19,
-  },
-  formSubmitBtn: {
-    marginTop: 6,
-  },
-});
+const createStyles = (ink: AppInkPalette, theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    landingRoot: {
+      flex: 1,
+      backgroundColor: ink.bgCreamLogin,
+      position: "relative",
+    },
+    waveRedCorner: {
+      position: "absolute",
+      top: 0,
+      right: 0,
+      width: 221,
+      height: 152,
+      zIndex: 0,
+    },
+    waveLavenderBottom: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+      width: "100%",
+      height: 147,
+      opacity: isDark ? 0.24 : 1,
+      zIndex: 0,
+    },
+    landingStage: {
+      flex: 1,
+      zIndex: 1,
+      paddingHorizontal: 24,
+      justifyContent: "space-between",
+    },
+    landingHero: {
+      alignItems: "center",
+      marginTop: 22,
+      gap: 10,
+    },
+    heroCherries: {
+      width: 205,
+      height: 168,
+    },
+    wordmarkWrap: {
+      position: "relative",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    wordmarkHero: {
+      fontSize: 54,
+      fontWeight: "800",
+      letterSpacing: -2,
+      color: ink.inkNavy,
+      lineHeight: 60,
+    },
+    wordmarkRays: {
+      position: "absolute",
+      top: -10,
+      right: -30,
+      width: 28,
+      height: 32,
+    },
+    landingSubtitle: {
+      fontSize: 14.5,
+      fontWeight: "500",
+      color: ink.inkNavy,
+      textAlign: "center",
+    },
+    landingBottom: {
+      width: "100%",
+      gap: 12,
+    },
+    landingActions: {
+      gap: 12,
+    },
+    redPillTall: {
+      height: 54,
+      borderRadius: 999,
+      backgroundColor: isDark ? theme.accentStrong : "#B80E23",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 10,
+      shadowColor: "#B80E23",
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.22,
+      shadowRadius: 16,
+      elevation: 6,
+    },
+    redPillText: {
+      color: "#FFFFFF",
+      fontSize: 15.5,
+      fontWeight: "700",
+    },
+    googlePillTall: {
+      height: 54,
+      borderRadius: 999,
+      backgroundColor: ink.bgCard,
+      borderWidth: 1.5,
+      borderColor: isDark ? ink.borderCard : "#E5D8C8",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 10,
+    },
+    googleIcon: {
+      width: 20,
+      height: 20,
+    },
+    googlePillText: {
+      color: ink.inkStrong,
+      fontSize: 15.5,
+      fontWeight: "600",
+    },
+    disabledBtn: {
+      opacity: 0.7,
+    },
+    footerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      marginTop: 10,
+    },
+    footerHint: {
+      fontSize: 14,
+      color: ink.inkSecondary,
+    },
+    footerLink: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: isDark ? theme.accentText : "#B80E23",
+    },
+    formRoot: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    formScroll: {
+      flexGrow: 1,
+      paddingHorizontal: 24,
+    },
+    topbar: {
+      flexDirection: "row",
+      alignItems: "center",
+      marginBottom: 14,
+    },
+    backBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 2,
+      paddingVertical: 6,
+      paddingRight: 10,
+    },
+    backText: {
+      fontSize: 15,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    subhead: {
+      alignItems: "center",
+      marginBottom: 22,
+      gap: 4,
+    },
+    smCherry: {
+      width: 28,
+      height: 28,
+      marginBottom: 2,
+    },
+    smWordmark: {
+      fontSize: 30,
+      fontWeight: "800",
+      letterSpacing: -1,
+      color: isDark ? theme.accent : "#C8102E",
+    },
+    formTitle: {
+      fontSize: 22,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+      marginTop: 6,
+    },
+    formSub: {
+      fontSize: 13.5,
+      color: ink.inkSecondary,
+      textAlign: "center",
+      lineHeight: 20,
+    },
+    fieldGroup: {
+      marginBottom: 14,
+    },
+    fieldLabel: {
+      fontSize: 13.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      marginBottom: 6,
+    },
+    inputSoft: {
+      height: 48,
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      fontSize: 15,
+      color: ink.inkStrong,
+    },
+    passwordWrap: {
+      height: 48,
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    passwordInput: {
+      flex: 1,
+      height: 46,
+      fontSize: 15,
+      color: ink.inkStrong,
+    },
+    pwToggleText: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: isDark ? theme.accentText : "#B80E23",
+      paddingLeft: 10,
+    },
+    forgotWrap: {
+      alignItems: "flex-end",
+      marginTop: 8,
+    },
+    forgotLink: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: isDark ? theme.accentText : "#B80E23",
+    },
+    errorBanner: {
+      backgroundColor: ink.dangerBg,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+      color: ink.dangerText,
+      borderRadius: 12,
+      padding: 10,
+      fontSize: 13,
+      fontWeight: "600",
+      marginBottom: 12,
+      textAlign: "center",
+    },
+    infoBanner: {
+      backgroundColor: ink.successBg,
+      borderWidth: 1,
+      borderColor: isDark ? "#22543D" : "#BBF7D0",
+      color: ink.successText,
+      borderRadius: 12,
+      padding: 10,
+      fontSize: 13,
+      fontWeight: "600",
+      marginBottom: 12,
+      textAlign: "center",
+      lineHeight: 19,
+    },
+    formSubmitBtn: {
+      marginTop: 6,
+    },
+  });

@@ -25,9 +25,10 @@ import {
   saveLinkItem,
   sendPasswordResetEmail,
 } from "../api";
-import { FIGMA_INK, FIGMA_THEME_PRESETS } from "../figmaTheme";
+import type { AppInkPalette, AppTheme } from "../figmaTheme";
 import { parseOAuthCallbackUrl } from "../shareIntent";
 import { loadSession, recordAuthDebugEvent } from "../storage";
+import { useAppColors } from "../useAppColors";
 
 export type ShareSheetLoginStep = "login" | "success" | "forgot" | "forgot_sent";
 
@@ -39,10 +40,6 @@ interface ShareSheetLoginModalProps {
   onOpenApp: () => void;
   onReturnToSourceApp: () => void;
 }
-
-const ACCENT = FIGMA_THEME_PRESETS.sharely.accent;
-const SOFT_BG = FIGMA_THEME_PRESETS.sharely.soft;
-const SOFT_BORDER = FIGMA_THEME_PRESETS.sharely.softBorder;
 
 function extractDisplayDomain(rawUrl: string): string {
   try {
@@ -62,6 +59,8 @@ export function ShareSheetLoginModal({
   onReturnToSourceApp,
 }: ShareSheetLoginModalProps) {
   const insets = useSafeAreaInsets();
+  const { ink, theme, isDark } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
   const mountedRef = useRef(true);
 
   const [step, setStep] = useState<ShareSheetLoginStep>("login");
@@ -373,7 +372,7 @@ export function ShareSheetLoginModal({
               <View style={styles.headerRow}>
                 <Text style={styles.headerTitle}>เข้าสู่ระบบ Sherlink</Text>
                 <Pressable hitSlop={10} onPress={anyBusy ? undefined : onClose} style={styles.closeBtn}>
-                  <Ionicons name="close" size={22} color={FIGMA_INK.inkSubtle} />
+                  <Ionicons name="close" size={22} color={ink.inkSubtle} />
                 </Pressable>
               </View>
               <Text style={styles.subtitle}>
@@ -419,7 +418,7 @@ export function ShareSheetLoginModal({
                   (focusedField === "email" || fieldError.email) && styles.inputHighlighted,
                 ]}
                 placeholder="name@example.com"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -444,7 +443,7 @@ export function ShareSheetLoginModal({
                 <TextInput
                   style={styles.passwordInput}
                   placeholder="กรอกรหัสผ่าน"
-                  placeholderTextColor="#9CA3AF"
+                  placeholderTextColor={ink.inkSecondary}
                   secureTextEntry={!showPassword}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -465,7 +464,7 @@ export function ShareSheetLoginModal({
                   <Ionicons
                     name={showPassword ? "eye-off-outline" : "eye-outline"}
                     size={20}
-                    color={FIGMA_INK.inkSubtle}
+                    color={ink.inkSubtle}
                   />
                 </Pressable>
               </View>
@@ -506,7 +505,7 @@ export function ShareSheetLoginModal({
           {step === "success" && (
             <View style={styles.centeredStepWrap}>
               <View style={styles.successCircle}>
-                <Ionicons name="checkmark" size={26} color="#2E7D32" />
+                <Ionicons name="checkmark" size={26} color={ink.successText} />
               </View>
               <Text style={styles.centeredTitle}>บันทึกลิงก์สำเร็จ</Text>
               <Text style={styles.centeredSubtitle}>
@@ -537,7 +536,7 @@ export function ShareSheetLoginModal({
               <View style={styles.headerRow}>
                 <Text style={styles.headerTitle}>ตั้งรหัสผ่านใหม่</Text>
                 <Pressable hitSlop={10} onPress={busy ? undefined : onClose} style={styles.closeBtn}>
-                  <Ionicons name="close" size={22} color={FIGMA_INK.inkSubtle} />
+                  <Ionicons name="close" size={22} color={ink.inkSubtle} />
                 </Pressable>
               </View>
               <Text style={styles.subtitle}>
@@ -553,7 +552,7 @@ export function ShareSheetLoginModal({
                   (focusedField === "forgot" || fieldError.forgot) && styles.inputHighlighted,
                 ]}
                 placeholder="name@example.com"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -595,7 +594,7 @@ export function ShareSheetLoginModal({
           {step === "forgot_sent" && (
             <View style={styles.centeredStepWrap}>
               <View style={styles.mailIconWrap}>
-                <Ionicons name="paper-plane-outline" size={32} color={FIGMA_INK.inkStrong} />
+                <Ionicons name="paper-plane-outline" size={32} color={ink.inkStrong} />
               </View>
               <Text style={styles.centeredTitle}>ส่งลิงก์ตั้งรหัสผ่านแล้ว</Text>
               <Text style={styles.centeredSubtitle}>
@@ -623,318 +622,319 @@ export function ShareSheetLoginModal({
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: "rgba(31, 36, 48, 0.56)",
-    justifyContent: "flex-end",
-  },
-  backdropArea: {
-    flex: 1,
-    paddingHorizontal: 18,
-  },
-  backdropHeader: {
-    gap: 12,
-  },
-  backdropHeaderText: {
-    color: "#1F2430",
-    fontSize: 16,
-    fontWeight: "700",
-    opacity: 0.72,
-  },
-  backdropMockCard: {
-    backgroundColor: "rgba(255,255,255,0.16)",
-    borderRadius: 14,
-    padding: 14,
-    gap: 4,
-  },
-  backdropMockTitle: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "700",
-    opacity: 0.88,
-  },
-  backdropMockSub: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    opacity: 0.65,
-  },
-  sheetOuter: {
-    width: "100%",
-  },
-  sheetCard: {
-    backgroundColor: FIGMA_INK.bgApp,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    maxHeight: "92%",
-    shadowColor: "#000000",
-    shadowOpacity: 0.16,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: -4 },
-    elevation: 14,
-  },
-  dragHandle: {
-    alignSelf: "center",
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: FIGMA_INK.borderCard,
-    marginBottom: 14,
-  },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  headerTitle: {
-    fontSize: 21,
-    fontWeight: "800",
-    color: FIGMA_INK.inkStrong,
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  subtitle: {
-    marginTop: 6,
-    marginBottom: 14,
-    fontSize: 13.5,
-    lineHeight: 20,
-    color: FIGMA_INK.inkSecondary,
-  },
-  errorBanner: {
-    backgroundColor: SOFT_BG,
-    borderWidth: 1,
-    borderColor: SOFT_BORDER,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 14,
-    gap: 4,
-  },
-  errorBannerTitle: {
-    fontSize: 13.5,
-    fontWeight: "700",
-    color: ACCENT,
-  },
-  errorBannerBody: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: FIGMA_INK.inkSecondary,
-  },
-  linkCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#F5F5F7",
-    borderRadius: 14,
-    padding: 10,
-    marginBottom: 14,
-    gap: 12,
-  },
-  linkThumbWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: FIGMA_INK.bgThumb,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  linkThumbImg: {
-    width: "100%",
-    height: "100%",
-  },
-  linkThumbInitial: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: FIGMA_INK.inkSecondary,
-  },
-  linkTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  linkTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  linkMeta: {
-    fontSize: 12,
-    color: FIGMA_INK.inkSubtle,
-  },
-  googleBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    height: 46,
-    borderRadius: 999,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    gap: 10,
-  },
-  googleLogo: {
-    width: 18,
-    height: 18,
-  },
-  googleBtnText: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: FIGMA_INK.inkStrong,
-  },
-  disabledBtn: {
-    opacity: 0.55,
-  },
-  dividerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginVertical: 14,
-    gap: 10,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: FIGMA_INK.borderLight,
-  },
-  dividerText: {
-    fontSize: 12,
-    color: FIGMA_INK.inkSubtle,
-  },
-  fieldLabel: {
-    fontSize: 13.5,
-    fontWeight: "600",
-    color: FIGMA_INK.inkStrong,
-    marginBottom: 6,
-  },
-  input: {
-    height: 46,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderLight,
-    backgroundColor: "#FFFFFF",
-    paddingHorizontal: 14,
-    fontSize: 15,
-    color: FIGMA_INK.inkStrong,
-    marginBottom: 12,
-  },
-  passwordWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    height: 46,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderLight,
-    backgroundColor: "#FFFFFF",
-    paddingLeft: 14,
-    paddingRight: 10,
-  },
-  passwordInput: {
-    flex: 1,
-    height: "100%",
-    fontSize: 15,
-    color: FIGMA_INK.inkStrong,
-  },
-  eyeBtn: {
-    padding: 4,
-  },
-  inputHighlighted: {
-    borderColor: ACCENT,
-    borderWidth: 1.4,
-  },
-  forgotRow: {
-    alignItems: "flex-end",
-    marginTop: 8,
-    marginBottom: 16,
-  },
-  forgotText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: FIGMA_INK.inkSecondary,
-  },
-  primaryPillBtn: {
-    height: 48,
-    borderRadius: 999,
-    backgroundColor: ACCENT,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  primaryPillBtnBusy: {
-    opacity: 0.55,
-  },
-  primaryPillBtnText: {
-    fontSize: 15.5,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-  secondaryPillBtn: {
-    height: 46,
-    borderRadius: 999,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 10,
-  },
-  secondaryPillBtnText: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: FIGMA_INK.inkStrong,
-  },
-  footerCaption: {
-    marginTop: 10,
-    textAlign: "center",
-    fontSize: 11.5,
-    color: FIGMA_INK.inkSubtle,
-  },
-  forgotSubmitBtn: {
-    marginTop: 8,
-  },
-  centeredStepWrap: {
-    alignItems: "center",
-    paddingTop: 10,
-    paddingBottom: 6,
-  },
-  successCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: "#E8F5E9",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 14,
-  },
-  mailIconWrap: {
-    marginBottom: 14,
-  },
-  centeredTitle: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: FIGMA_INK.inkStrong,
-    textAlign: "center",
-  },
-  centeredSubtitle: {
-    marginTop: 8,
-    marginBottom: 16,
-    fontSize: 13.5,
-    lineHeight: 20,
-    color: FIGMA_INK.inkSecondary,
-    textAlign: "center",
-  },
-  sentEmailText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-    marginBottom: 20,
-  },
-  fullWidthBlock: {
-    width: "100%",
-  },
-  fullWidthBtn: {
-    width: "100%",
-  },
-});
+const createStyles = (ink: AppInkPalette, theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.72)" : "rgba(31, 36, 48, 0.56)",
+      justifyContent: "flex-end",
+    },
+    backdropArea: {
+      flex: 1,
+      paddingHorizontal: 18,
+    },
+    backdropHeader: {
+      gap: 12,
+    },
+    backdropHeaderText: {
+      color: "#FFFFFF",
+      fontSize: 16,
+      fontWeight: "700",
+      opacity: 0.78,
+    },
+    backdropMockCard: {
+      backgroundColor: "rgba(255,255,255,0.16)",
+      borderRadius: 14,
+      padding: 14,
+      gap: 4,
+    },
+    backdropMockTitle: {
+      color: "#FFFFFF",
+      fontSize: 15,
+      fontWeight: "700",
+      opacity: 0.88,
+    },
+    backdropMockSub: {
+      color: "#FFFFFF",
+      fontSize: 12,
+      opacity: 0.65,
+    },
+    sheetOuter: {
+      width: "100%",
+    },
+    sheetCard: {
+      backgroundColor: ink.bgApp,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+      maxHeight: "92%",
+      shadowColor: "#000000",
+      shadowOpacity: 0.16,
+      shadowRadius: 18,
+      shadowOffset: { width: 0, height: -4 },
+      elevation: 14,
+    },
+    dragHandle: {
+      alignSelf: "center",
+      width: 38,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: ink.borderCard,
+      marginBottom: 14,
+    },
+    headerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    headerTitle: {
+      fontSize: 21,
+      fontWeight: "800",
+      color: ink.inkStrong,
+    },
+    closeBtn: {
+      width: 32,
+      height: 32,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    subtitle: {
+      marginTop: 6,
+      marginBottom: 14,
+      fontSize: 13.5,
+      lineHeight: 20,
+      color: ink.inkSecondary,
+    },
+    errorBanner: {
+      backgroundColor: theme.soft,
+      borderWidth: 1,
+      borderColor: theme.softBorder,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      marginBottom: 14,
+      gap: 4,
+    },
+    errorBannerTitle: {
+      fontSize: 13.5,
+      fontWeight: "700",
+      color: theme.accentText,
+    },
+    errorBannerBody: {
+      fontSize: 12.5,
+      lineHeight: 18,
+      color: ink.inkSecondary,
+    },
+    linkCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: ink.bgMuted,
+      borderRadius: 14,
+      padding: 10,
+      marginBottom: 14,
+      gap: 12,
+    },
+    linkThumbWrap: {
+      width: 44,
+      height: 44,
+      borderRadius: 10,
+      backgroundColor: ink.bgThumb,
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
+    },
+    linkThumbImg: {
+      width: "100%",
+      height: "100%",
+    },
+    linkThumbInitial: {
+      fontSize: 18,
+      fontWeight: "700",
+      color: ink.inkSecondary,
+    },
+    linkTextWrap: {
+      flex: 1,
+      gap: 2,
+    },
+    linkTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    linkMeta: {
+      fontSize: 12,
+      color: ink.inkSubtle,
+    },
+    googleBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      height: 46,
+      borderRadius: 999,
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      gap: 10,
+    },
+    googleLogo: {
+      width: 18,
+      height: 18,
+    },
+    googleBtnText: {
+      fontSize: 15,
+      fontWeight: "600",
+      color: ink.inkStrong,
+    },
+    disabledBtn: {
+      opacity: 0.55,
+    },
+    dividerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      marginVertical: 14,
+      gap: 10,
+    },
+    dividerLine: {
+      flex: 1,
+      height: 1,
+      backgroundColor: ink.borderLight,
+    },
+    dividerText: {
+      fontSize: 12,
+      color: ink.inkSubtle,
+    },
+    fieldLabel: {
+      fontSize: 13.5,
+      fontWeight: "600",
+      color: ink.inkStrong,
+      marginBottom: 6,
+    },
+    input: {
+      height: 46,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      backgroundColor: ink.bgInput,
+      paddingHorizontal: 14,
+      fontSize: 15,
+      color: ink.inkStrong,
+      marginBottom: 12,
+    },
+    passwordWrap: {
+      flexDirection: "row",
+      alignItems: "center",
+      height: 46,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      backgroundColor: ink.bgInput,
+      paddingLeft: 14,
+      paddingRight: 10,
+    },
+    passwordInput: {
+      flex: 1,
+      height: "100%",
+      fontSize: 15,
+      color: ink.inkStrong,
+    },
+    eyeBtn: {
+      padding: 4,
+    },
+    inputHighlighted: {
+      borderColor: theme.accent,
+      borderWidth: 1.4,
+    },
+    forgotRow: {
+      alignItems: "flex-end",
+      marginTop: 8,
+      marginBottom: 16,
+    },
+    forgotText: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: ink.inkSecondary,
+    },
+    primaryPillBtn: {
+      height: 48,
+      borderRadius: 999,
+      backgroundColor: theme.accent,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    primaryPillBtnBusy: {
+      opacity: 0.55,
+    },
+    primaryPillBtnText: {
+      fontSize: 15.5,
+      fontWeight: "700",
+      color: "#FFFFFF",
+    },
+    secondaryPillBtn: {
+      height: 46,
+      borderRadius: 999,
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: 10,
+    },
+    secondaryPillBtnText: {
+      fontSize: 15,
+      fontWeight: "600",
+      color: ink.inkStrong,
+    },
+    footerCaption: {
+      marginTop: 10,
+      textAlign: "center",
+      fontSize: 11.5,
+      color: ink.inkSubtle,
+    },
+    forgotSubmitBtn: {
+      marginTop: 8,
+    },
+    centeredStepWrap: {
+      alignItems: "center",
+      paddingTop: 10,
+      paddingBottom: 6,
+    },
+    successCircle: {
+      width: 52,
+      height: 52,
+      borderRadius: 26,
+      backgroundColor: ink.successBg,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 14,
+    },
+    mailIconWrap: {
+      marginBottom: 14,
+    },
+    centeredTitle: {
+      fontSize: 20,
+      fontWeight: "800",
+      color: ink.inkStrong,
+      textAlign: "center",
+    },
+    centeredSubtitle: {
+      marginTop: 8,
+      marginBottom: 16,
+      fontSize: 13.5,
+      lineHeight: 20,
+      color: ink.inkSecondary,
+      textAlign: "center",
+    },
+    sentEmailText: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+      marginBottom: 20,
+    },
+    fullWidthBlock: {
+      width: "100%",
+    },
+    fullWidthBtn: {
+      width: "100%",
+    },
+  });

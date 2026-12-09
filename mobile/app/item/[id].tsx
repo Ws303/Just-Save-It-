@@ -38,7 +38,7 @@ import {
   summarizeLinkItem,
   syncRemindersFromServer,
 } from "../../src/api";
-import { FIGMA_INK } from "../../src/figmaTheme";
+import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import {
   buildCustomReminderDate,
@@ -139,7 +139,8 @@ export default function ItemDetailScreen() {
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
-  const { ink, theme } = useAppColors();
+  const { ink, theme, isDark } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
 
   const cachedMatch = getMemoryCachedWorkspace()?.items.find((it) => it.id === id) || null;
   const [item, setItem] = useState<MobileLinkItem | null>(cachedMatch);
@@ -1185,10 +1186,10 @@ export default function ItemDetailScreen() {
         ? "chevron-up"
         : "chevron-down";
     const iconColor = !targetId
-      ? "#CBD5E1"
+      ? ink.inkSubtle
       : isReady
         ? theme.accentText
-        : "#57596A";
+        : ink.inkSecondary;
 
     return (
       <Pressable
@@ -1268,7 +1269,7 @@ export default function ItemDetailScreen() {
             else router.replace("/(tabs)");
           }}
         >
-          <Ionicons name="chevron-back" size={23} color="#20283E" />
+          <Ionicons name="chevron-back" size={23} color={ink.inkPrimary} />
         </Pressable>
         <View style={styles.topTitles}>
           <Text style={styles.topHeading}>รายละเอียด</Text>
@@ -1286,7 +1287,7 @@ export default function ItemDetailScreen() {
             />
           </Pressable>
           <Pressable style={styles.topbarIconBtn} hitSlop={6} onPress={confirmDelete}>
-            <Ionicons name="trash-outline" size={20} color="#55596A" />
+            <Ionicons name="trash-outline" size={20} color={ink.inkSecondary} />
           </Pressable>
         </View>
       </View>
@@ -1363,7 +1364,7 @@ export default function ItemDetailScreen() {
                   scrollEnabled={inlinePlayer.kind === "uri"}
                   bounces={false}
                   originWhitelist={["*"]}
-                  onShouldStartLoadWithRequest={(req) =>
+                  onShouldStartLoadWithRequest={(req: { url?: string }) =>
                     isAllowedInlinePlayerRequestUrl(String(req?.url || ""))
                   }
                   onLoadStart={() => setWebViewLoading(true)}
@@ -1372,7 +1373,7 @@ export default function ItemDetailScreen() {
                     setWebViewLoading(false);
                     setWebViewError(true);
                   }}
-                  onHttpError={(e) => {
+                  onHttpError={(e: { nativeEvent?: { statusCode?: number; url?: string } }) => {
                     const code = e.nativeEvent?.statusCode ?? 0;
                     const errUrl = String(e.nativeEvent?.url || "");
                     if (
@@ -1566,7 +1567,7 @@ export default function ItemDetailScreen() {
             <Text style={styles.postTitleLink}>
               {displayTitle || item.title || item.url}
             </Text>
-            <Ionicons name="open-outline" size={19} color="#0F172A" style={{ marginTop: 3 }} />
+            <Ionicons name="open-outline" size={19} color={ink.inkStrong} style={{ marginTop: 3 }} />
           </Pressable>
           <Text style={styles.postMeta}>
             {platBadge} · {matchedFolderName || "ทั่วไป"}
@@ -1599,7 +1600,7 @@ export default function ItemDetailScreen() {
 
         {/* Reminder Pill */}
         <Pressable style={styles.reminderPill} onPress={openReminderModal}>
-          <Ionicons name="time-outline" size={16} color={FIGMA_INK.inkPrimary} />
+          <Ionicons name="time-outline" size={16} color={ink.inkPrimary} />
           <Text style={styles.reminderPillText}>
             {activeReminderLabel || "ยังไม่ได้ตั้งเตือน"}
           </Text>
@@ -1618,11 +1619,11 @@ export default function ItemDetailScreen() {
               ]}
               onPress={() => void handleToggleSeen()}
             >
-              {isSeen ? <Ionicons name="checkmark" size={14} color="#065F46" /> : null}
+              {isSeen ? <Ionicons name="checkmark" size={14} color={ink.successText} /> : null}
               <Text
                 style={[
                   styles.statusToggleText,
-                  { color: isSeen ? "#065F46" : theme.accentText },
+                  { color: isSeen ? ink.successText : theme.accentText },
                 ]}
               >
                 {isSeen ? "ดูแล้ว" : "ยังไม่ดู"}
@@ -1630,7 +1631,7 @@ export default function ItemDetailScreen() {
               <Ionicons
                 name="swap-horizontal"
                 size={14}
-                color={isSeen ? "#065F46" : theme.accentText}
+                color={isSeen ? ink.successText : theme.accentText}
               />
             </Pressable>
           </View>
@@ -1688,7 +1689,7 @@ export default function ItemDetailScreen() {
           <View style={styles.aiCard}>
             <View style={styles.rowBetween}>
               <View style={styles.inlineIconRow}>
-                <MaterialCommunityIcons name="robot-outline" size={18} color={FIGMA_INK.aiInk} />
+                <MaterialCommunityIcons name="robot-outline" size={18} color={ink.aiInk} />
                 <Text style={styles.aiCardTitle}>สรุปจากต้นฉบับ</Text>
               </View>
               <Pressable
@@ -1709,7 +1710,7 @@ export default function ItemDetailScreen() {
             disabled={busy === "ai"}
             onPress={() => setAiConfirmOpen(true)}
           >
-            <MaterialCommunityIcons name="robot-outline" size={18} color={FIGMA_INK.aiInk} />
+            <MaterialCommunityIcons name="robot-outline" size={18} color={ink.aiInk} />
             <Text style={styles.aiTriggerText}>
               {busy === "ai" ? "กำลังสรุป..." : "สรุปด้วย AI"}
             </Text>
@@ -1750,7 +1751,7 @@ export default function ItemDetailScreen() {
               <TextInput
                 style={[styles.dialogTextArea, { marginTop: 12 }]}
                 placeholder="กลับมาเปิดลิงก์นี้ช่วงวันหยุด..."
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 multiline
                 value={noteDraft}
                 onChangeText={setNoteDraft}
@@ -1791,7 +1792,7 @@ export default function ItemDetailScreen() {
               <TextInput
                 style={[styles.dialogInput, { marginTop: 12 }]}
                 placeholder="เช่น อ่านทีหลัง"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 value={tagDraft}
                 onChangeText={setTagDraft}
               />
@@ -1885,11 +1886,11 @@ export default function ItemDetailScreen() {
             <View style={styles.sheetDragBar} />
             <View style={styles.rowBetween}>
               <View style={styles.inlineIconRow}>
-                <Ionicons name="time-outline" size={18} color={FIGMA_INK.inkPrimary} />
+                <Ionicons name="time-outline" size={18} color={ink.inkPrimary} />
                 <Text style={styles.dialogTitle}>ตั้งเตือน</Text>
               </View>
               <Pressable hitSlop={8} onPress={() => setReminderModalOpen(false)}>
-                <Ionicons name="close" size={20} color="#666666" />
+                <Ionicons name="close" size={20} color={ink.inkSecondary} />
               </Pressable>
             </View>
 
@@ -1926,14 +1927,14 @@ export default function ItemDetailScreen() {
                   style={styles.calNavBtn}
                   onPress={() => handleShiftReminderMonth(-1)}
                 >
-                  <Ionicons name="chevron-back" size={18} color={FIGMA_INK.inkPrimary} />
+                  <Ionicons name="chevron-back" size={18} color={ink.inkPrimary} />
                 </Pressable>
                 <Text style={styles.calMonthLabel}>{remCalendar.monthLabel}</Text>
                 <Pressable
                   style={styles.calNavBtn}
                   onPress={() => handleShiftReminderMonth(1)}
                 >
-                  <Ionicons name="chevron-forward" size={18} color={FIGMA_INK.inkPrimary} />
+                  <Ionicons name="chevron-forward" size={18} color={ink.inkPrimary} />
                 </Pressable>
               </View>
 
@@ -2014,7 +2015,7 @@ export default function ItemDetailScreen() {
               <View style={styles.timeStepperRow}>
                 <View style={styles.timeBoxGroup}>
                   <Pressable style={styles.timeStepBtn} onPress={() => stepReminderTime("hour", -1)}>
-                    <Ionicons name="remove" size={15} color={FIGMA_INK.inkPrimary} />
+                    <Ionicons name="remove" size={15} color={ink.inkPrimary} />
                   </Pressable>
                   <TextInput
                     style={styles.timeNumInput}
@@ -2027,7 +2028,7 @@ export default function ItemDetailScreen() {
                     }
                   />
                   <Pressable style={styles.timeStepBtn} onPress={() => stepReminderTime("hour", 1)}>
-                    <Ionicons name="add" size={15} color={FIGMA_INK.inkPrimary} />
+                    <Ionicons name="add" size={15} color={ink.inkPrimary} />
                   </Pressable>
                 </View>
 
@@ -2035,7 +2036,7 @@ export default function ItemDetailScreen() {
 
                 <View style={styles.timeBoxGroup}>
                   <Pressable style={styles.timeStepBtn} onPress={() => stepReminderTime("minute", -5)}>
-                    <Ionicons name="remove" size={15} color={FIGMA_INK.inkPrimary} />
+                    <Ionicons name="remove" size={15} color={ink.inkPrimary} />
                   </Pressable>
                   <TextInput
                     style={styles.timeNumInput}
@@ -2048,7 +2049,7 @@ export default function ItemDetailScreen() {
                     }
                   />
                   <Pressable style={styles.timeStepBtn} onPress={() => stepReminderTime("minute", 5)}>
-                    <Ionicons name="add" size={15} color={FIGMA_INK.inkPrimary} />
+                    <Ionicons name="add" size={15} color={ink.inkPrimary} />
                   </Pressable>
                 </View>
               </View>
@@ -2162,813 +2163,816 @@ export default function ItemDetailScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: FIGMA_INK.bgApp,
-  },
-  centerBox: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: FIGMA_INK.bgApp,
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  topbar: {
-    height: 54,
-    paddingHorizontal: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#FFFFFF",
-  },
-  topbarIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  topTitles: {
-    flex: 1,
-    minWidth: 0,
-  },
-  topHeading: {
-    fontSize: 19,
-    fontWeight: "700",
-    color: "#20283E",
-    lineHeight: 23,
-  },
-  topSub: {
-    fontSize: 12,
-    color: "#55596A",
-  },
-  topRightActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 2,
-  },
-  cherryTopIcon: {
-    width: 22,
-    height: 22,
-  },
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    paddingBottom: 24,
-  },
-  scrollInner: {
-    flexGrow: 1,
-    gap: 14,
-  },
-  edgeHintBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "center",
-    gap: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  edgeHintDisabled: {
-    opacity: 0.45,
-  },
-  edgeHintText: {
-    fontSize: 11.5,
-    fontWeight: "700",
-    color: "#57596A",
-  },
-  edgeHintTextDisabled: {
-    color: "#94A3B8",
-  },
-  mediaContainer: {
-    width: "100%",
-    maxWidth: "100%",
-    maxHeight: 390,
-    alignSelf: "center",
-    borderRadius: 15,
-    backgroundColor: "#0F172A",
-    position: "relative",
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  mediaFill: {
-    width: "100%",
-    height: "100%",
-  },
-  videoFallbackPoster: {
-    width: "100%",
-    height: "100%",
-    backgroundColor: "#20283E",
-  },
-  playBtnCircle: {
-    position: "absolute",
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: "rgba(255, 255, 255, 0.94)",
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 6,
-  },
-  mediaBadge: {
-    position: "absolute",
-    top: 10,
-    left: 10,
-    backgroundColor: "rgba(17, 24, 39, 0.72)",
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  mediaBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  zoomBtn: {
-    position: "absolute",
-    top: 10,
-    right: 10,
-    backgroundColor: "rgba(17, 24, 39, 0.72)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  zoomBtnText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  externalPlayerBtn: {
-    position: "absolute",
-    top: 10,
-    left: 10,
-    backgroundColor: "rgba(17, 24, 39, 0.72)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  webViewContainer: {
-    width: "100%",
-    height: "100%",
-    flex: 1,
-    alignSelf: "stretch",
-    backgroundColor: "#000000",
-  },
-  webViewSurface: {
-    backgroundColor: "#000000",
-  },
-  webViewLoadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(15, 23, 42, 0.35)",
-  },
-  webViewErrorOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(15, 23, 42, 0.92)",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 20,
-    gap: 10,
-  },
-  webViewErrorText: {
-    color: "#F8FAFC",
-    fontSize: 13,
-    fontWeight: "600",
-    textAlign: "center",
-  },
-  webViewErrorBtnRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
-    gap: 8,
-  },
-  webViewFallbackBtn: {
-    backgroundColor: "#FFFFFF",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  webViewFallbackBtnText: {
-    color: "#0F172A",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  webViewFallbackBtnSecondary: {
-    backgroundColor: "rgba(255, 255, 255, 0.16)",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  webViewFallbackBtnSecondaryText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  carouselArrow: {
-    position: "absolute",
-    top: "44%",
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: "rgba(17, 24, 39, 0.72)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  carouselArrowLeft: { left: 10 },
-  carouselArrowRight: { right: 10 },
-  moreInPostBtn: {
-    position: "absolute",
-    bottom: 28,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  moreInPostText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  dotsRow: {
-    position: "absolute",
-    bottom: 10,
-    flexDirection: "row",
-    gap: 6,
-    alignItems: "center",
-  },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: "rgba(255,255,255,0.45)",
-  },
-  dotActive: {
-    width: 18,
-    backgroundColor: "#FFFFFF",
-  },
-  privateBox: {
-    backgroundColor: "#FDF2F4",
-    borderRadius: 15,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#F4CFD7",
-    gap: 4,
-  },
-  privateTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#A62639",
-  },
-  privateSub: {
-    fontSize: 13,
-    color: "#55596A",
-    lineHeight: 19,
-  },
-  postInfoBlock: {
-    gap: 4,
-  },
-  postTitleRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  postTitleLink: {
-    flex: 1,
-    fontSize: 19,
-    fontWeight: "700",
-    color: "#0F172A",
-    lineHeight: 26,
-    textDecorationLine: "underline",
-  },
-  postMeta: {
-    fontSize: 12.5,
-    color: "#55596A",
-  },
-  reminderPill: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderLight,
-    borderRadius: 999,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-  },
-  reminderPillText: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  statusBlock: {
-    gap: 10,
-  },
-  rowBetween: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 8,
-  },
-  secLabel: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  statusTogglePill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  statusToggleSeen: {
-    backgroundColor: "#ECFDF5",
-    borderColor: "#A7F3D0",
-  },
-  statusToggleText: {
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  tagsWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  tagPill: {
-    backgroundColor: FIGMA_INK.lavenderTag,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  tagPillText: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: FIGMA_INK.inkPrimary,
-  },
-  addTagBtn: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  addTagBtnText: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  noteBlock: {
-    gap: 8,
-  },
-  editPillBtn: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    paddingHorizontal: 14,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  editPillBtnText: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  noteReadBox: {
-    minHeight: 72,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    backgroundColor: "#FFFFFF",
-    padding: 13,
-  },
-  noteReadText: {
-    fontSize: 14,
-    color: FIGMA_INK.inkStrong,
-    lineHeight: 20,
-  },
-  notePlaceholderText: {
-    fontSize: 14,
-    color: "#9CA3AF",
-  },
-  descBlock: {
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#EAE4DB",
-    backgroundColor: "#FFFFFF",
-    padding: 14,
-    gap: 6,
-  },
-  descText: {
-    fontSize: 13.5,
-    color: "#334155",
-    lineHeight: 20,
-  },
-  descToggleBtn: {
-    alignSelf: "flex-start",
-    paddingTop: 2,
-  },
-  descToggleText: {
-    fontSize: 12.5,
-    fontWeight: "700",
-  },
-  aiCard: {
-    backgroundColor: FIGMA_INK.lavenderBg,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.lavenderBorder,
-    padding: 14,
-    gap: 8,
-  },
-  inlineIconRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  aiCardTitle: {
-    fontSize: 14.5,
-    fontWeight: "800",
-    color: FIGMA_INK.aiInk,
-  },
-  aiRerunPill: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#D8D0FC",
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  aiRerunPillText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: FIGMA_INK.aiInk,
-  },
-  aiCardBody: {
-    fontSize: 13.5,
-    color: "#1E1B4B",
-    lineHeight: 21,
-  },
-  aiTriggerBtn: {
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: FIGMA_INK.lavenderBg,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.lavenderBorder,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  aiTriggerText: {
-    fontSize: 14.5,
-    fontWeight: "700",
-    color: FIGMA_INK.aiInk,
-  },
-  stickyCtaBar: {
-    backgroundColor: "#FFFFFF",
-    borderTopWidth: 1,
-    borderTopColor: "#EFEFEF",
-    paddingHorizontal: 16,
-    paddingTop: 10,
-  },
-  stickyOpenBtn: {
-    height: 50,
-    borderRadius: 25,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  stickyOpenBtnText: {
-    color: "#FFFFFF",
-    fontSize: 15.5,
-    fontWeight: "700",
-  },
-  dialogBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(23, 23, 33, 0.45)",
-    justifyContent: "center",
-    padding: 20,
-  },
-  dialogCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 20,
-    gap: 12,
-    maxHeight: "86%",
-  },
-  dialogTitle: {
-    fontSize: 17,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-  },
-  dialogTextArea: {
-    minHeight: 96,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 14.5,
-    color: FIGMA_INK.inkStrong,
-    textAlignVertical: "top",
-  },
-  dialogInput: {
-    height: 46,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    fontSize: 14.5,
-    color: FIGMA_INK.inkStrong,
-  },
-  quickTagsRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  quickTagChip: {
-    backgroundColor: FIGMA_INK.lavenderTag,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  quickTagChipText: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: FIGMA_INK.inkPrimary,
-  },
-  dialogActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 10,
-    marginTop: 4,
-  },
-  dialogOutlineBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    backgroundColor: "#FFFFFF",
-  },
-  dialogOutlineBtnText: {
-    color: FIGMA_INK.inkStrong,
-    fontWeight: "600",
-  },
-  dialogRedBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 999,
-  },
-  dialogRedBtnText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-  },
-  aiNoticeBox: {
-    backgroundColor: FIGMA_INK.lavenderBg,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.lavenderBorder,
-    borderRadius: 12,
-    padding: 12,
-  },
-  aiNoticeText: {
-    fontSize: 13.5,
-    color: "#312E81",
-    lineHeight: 20,
-  },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(23, 23, 33, 0.43)",
-    justifyContent: "flex-end",
-  },
-  sheetBackdropTap: {
-    flex: 1,
-  },
-  sheetCard: {
-    backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    gap: 12,
-  },
-  remSheetMax: {
-    maxHeight: "88%",
-  },
-  sheetDragBar: {
-    alignSelf: "center",
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#D1D5DB",
-    marginBottom: 4,
-  },
-  remSectionMiniLabel: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkSecondary,
-    marginTop: 8,
-    marginBottom: 6,
-  },
-  reminderGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    paddingBottom: 4,
-  },
-  remOptionChip: {
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  remOptionText: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: FIGMA_INK.inkPrimary,
-  },
-  calMonthRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: 8,
-    marginBottom: 8,
-  },
-  calNavBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: FIGMA_INK.bgMuted,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  calMonthLabel: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  calGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    marginBottom: 6,
-  },
-  calDowCell: {
-    width: "14.285%",
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  calDowText: {
-    fontSize: 11.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkSecondary,
-  },
-  calDayCell: {
-    width: "14.285%",
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-    marginVertical: 1,
-  },
-  calDayText: {
-    fontSize: 13.5,
-    fontWeight: "500",
-    color: FIGMA_INK.inkPrimary,
-  },
-  timePresetRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 8,
-  },
-  timeStepperRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginBottom: 4,
-  },
-  timeBoxGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 12,
-    padding: 4,
-    gap: 6,
-  },
-  timeStepBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    backgroundColor: "#FFFFFF",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  timeNumInput: {
-    width: 38,
-    height: 32,
-    textAlign: "center",
-    fontSize: 16,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-    paddingVertical: 0,
-  },
-  timeColon: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-  },
-  remActionsRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 14,
-  },
-  remDeleteBtn: {
-    flex: 1,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: 1,
-    borderColor: "#FECACA",
-    backgroundColor: "#FEF2F2",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  remDeleteBtnText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#B91C1C",
-  },
-  remSaveBtn: {
-    flex: 1.4,
-    height: 46,
-    borderRadius: 23,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  remSaveBtnText: {
-    fontSize: 14.5,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-  lightboxBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(12, 10, 9, 0.95)",
-    justifyContent: "space-between",
-    paddingVertical: 48,
-  },
-  lightboxTopBar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 20,
-  },
-  lightboxCounter: {
-    color: "#FAFAF9",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  lightboxCloseBtn: {
-    backgroundColor: "rgba(255,255,255,0.16)",
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-  },
-  lightboxCloseText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  lightboxStage: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-  },
-  lightboxImage: {
-    width: "100%",
-    height: "100%",
-  },
-});
+const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    centerBox: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: ink.bgApp,
+    },
+    emptyTitle: {
+      fontSize: 16,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    topbar: {
+      height: 54,
+      paddingHorizontal: 10,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      backgroundColor: ink.bgApp,
+    },
+    topbarIconBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    topTitles: {
+      flex: 1,
+      minWidth: 0,
+    },
+    topHeading: {
+      fontSize: 19,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      lineHeight: 23,
+    },
+    topSub: {
+      fontSize: 12,
+      color: ink.inkSecondary,
+    },
+    topRightActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 2,
+    },
+    cherryTopIcon: {
+      width: 22,
+      height: 22,
+    },
+    scroll: {
+      flex: 1,
+    },
+    scrollContent: {
+      flexGrow: 1,
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      paddingBottom: 24,
+    },
+    scrollInner: {
+      flexGrow: 1,
+      gap: 14,
+    },
+    edgeHintBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      alignSelf: "center",
+      gap: 4,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    edgeHintDisabled: {
+      opacity: 0.45,
+    },
+    edgeHintText: {
+      fontSize: 11.5,
+      fontWeight: "700",
+      color: ink.inkSecondary,
+    },
+    edgeHintTextDisabled: {
+      color: ink.inkSubtle,
+    },
+    mediaContainer: {
+      width: "100%",
+      maxWidth: "100%",
+      maxHeight: 390,
+      alignSelf: "center",
+      borderRadius: 15,
+      backgroundColor: "#0F172A",
+      position: "relative",
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
+    },
+    mediaFill: {
+      width: "100%",
+      height: "100%",
+    },
+    videoFallbackPoster: {
+      width: "100%",
+      height: "100%",
+      backgroundColor: "#20283E",
+    },
+    playBtnCircle: {
+      position: "absolute",
+      width: 56,
+      height: 56,
+      borderRadius: 28,
+      backgroundColor: "rgba(255, 255, 255, 0.94)",
+      alignItems: "center",
+      justifyContent: "center",
+      shadowColor: "#000000",
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.25,
+      shadowRadius: 12,
+      elevation: 6,
+    },
+    mediaBadge: {
+      position: "absolute",
+      top: 10,
+      left: 10,
+      backgroundColor: "rgba(17, 24, 39, 0.72)",
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+    },
+    mediaBadgeText: {
+      color: "#FFFFFF",
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    zoomBtn: {
+      position: "absolute",
+      top: 10,
+      right: 10,
+      backgroundColor: "rgba(17, 24, 39, 0.72)",
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+    },
+    zoomBtnText: {
+      color: "#FFFFFF",
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    externalPlayerBtn: {
+      position: "absolute",
+      top: 10,
+      left: 10,
+      backgroundColor: "rgba(17, 24, 39, 0.72)",
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+    },
+    webViewContainer: {
+      width: "100%",
+      height: "100%",
+      flex: 1,
+      alignSelf: "stretch",
+      backgroundColor: "#000000",
+    },
+    webViewSurface: {
+      backgroundColor: "#000000",
+    },
+    webViewLoadingOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "rgba(15, 23, 42, 0.35)",
+    },
+    webViewErrorOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      backgroundColor: "rgba(15, 23, 42, 0.92)",
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 20,
+      gap: 10,
+    },
+    webViewErrorText: {
+      color: "#F8FAFC",
+      fontSize: 13,
+      fontWeight: "600",
+      textAlign: "center",
+    },
+    webViewErrorBtnRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "center",
+      gap: 8,
+    },
+    webViewFallbackBtn: {
+      backgroundColor: "#FFFFFF",
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+    },
+    webViewFallbackBtnText: {
+      color: "#0F172A",
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    webViewFallbackBtnSecondary: {
+      backgroundColor: "rgba(255, 255, 255, 0.16)",
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+    },
+    webViewFallbackBtnSecondaryText: {
+      color: "#FFFFFF",
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    carouselArrow: {
+      position: "absolute",
+      top: "44%",
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: "rgba(17, 24, 39, 0.72)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    carouselArrowLeft: { left: 10 },
+    carouselArrowRight: { right: 10 },
+    moreInPostBtn: {
+      position: "absolute",
+      bottom: 28,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    moreInPostText: {
+      color: "#FFFFFF",
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    dotsRow: {
+      position: "absolute",
+      bottom: 10,
+      flexDirection: "row",
+      gap: 6,
+      alignItems: "center",
+    },
+    dot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+      backgroundColor: "rgba(255,255,255,0.45)",
+    },
+    dotActive: {
+      width: 18,
+      backgroundColor: "#FFFFFF",
+    },
+    privateBox: {
+      backgroundColor: ink.dangerBg,
+      borderRadius: 15,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+      gap: 4,
+    },
+    privateTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.dangerText,
+    },
+    privateSub: {
+      fontSize: 13,
+      color: ink.inkSecondary,
+      lineHeight: 19,
+    },
+    postInfoBlock: {
+      gap: 4,
+    },
+    postTitleRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      justifyContent: "space-between",
+      gap: 8,
+    },
+    postTitleLink: {
+      flex: 1,
+      fontSize: 19,
+      fontWeight: "700",
+      color: ink.inkStrong,
+      lineHeight: 26,
+      textDecorationLine: "underline",
+    },
+    postMeta: {
+      fontSize: 12.5,
+      color: ink.inkSecondary,
+    },
+    reminderPill: {
+      alignSelf: "flex-start",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 7,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      borderRadius: 999,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+    },
+    reminderPillText: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    statusBlock: {
+      gap: 10,
+    },
+    rowBetween: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: 8,
+    },
+    secLabel: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    statusTogglePill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    statusToggleSeen: {
+      backgroundColor: ink.successBg,
+      borderColor: isDark ? "#22543D" : "#A7F3D0",
+    },
+    statusToggleText: {
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    tagsWrap: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+    },
+    tagPill: {
+      backgroundColor: ink.lavenderTag,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    tagPillText: {
+      fontSize: 12.5,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    addTagBtn: {
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    addTagBtnText: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    noteBlock: {
+      gap: 8,
+    },
+    editPillBtn: {
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      paddingHorizontal: 14,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    editPillBtnText: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    noteReadBox: {
+      minHeight: 72,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+      padding: 13,
+    },
+    noteReadText: {
+      fontSize: 14,
+      color: ink.inkStrong,
+      lineHeight: 20,
+    },
+    notePlaceholderText: {
+      fontSize: 14,
+      color: ink.inkSecondary,
+    },
+    descBlock: {
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+      padding: 14,
+      gap: 6,
+    },
+    descText: {
+      fontSize: 13.5,
+      color: ink.inkSecondary,
+      lineHeight: 20,
+    },
+    descToggleBtn: {
+      alignSelf: "flex-start",
+      paddingTop: 2,
+    },
+    descToggleText: {
+      fontSize: 12.5,
+      fontWeight: "700",
+    },
+    aiCard: {
+      backgroundColor: ink.lavenderBg,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: ink.lavenderBorder,
+      padding: 14,
+      gap: 8,
+    },
+    inlineIconRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    aiCardTitle: {
+      fontSize: 14.5,
+      fontWeight: "800",
+      color: ink.aiInk,
+    },
+    aiRerunPill: {
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.lavenderBorder,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    aiRerunPillText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: ink.aiInk,
+    },
+    aiCardBody: {
+      fontSize: 13.5,
+      color: ink.inkPrimary,
+      lineHeight: 21,
+    },
+    aiTriggerBtn: {
+      height: 48,
+      borderRadius: 16,
+      backgroundColor: ink.lavenderBg,
+      borderWidth: 1,
+      borderColor: ink.lavenderBorder,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+    },
+    aiTriggerText: {
+      fontSize: 14.5,
+      fontWeight: "700",
+      color: ink.aiInk,
+    },
+    stickyCtaBar: {
+      backgroundColor: ink.bgApp,
+      borderTopWidth: 1,
+      borderTopColor: ink.borderLight,
+      paddingHorizontal: 16,
+      paddingTop: 10,
+    },
+    stickyOpenBtn: {
+      height: 50,
+      borderRadius: 25,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    stickyOpenBtnText: {
+      color: "#FFFFFF",
+      fontSize: 15.5,
+      fontWeight: "700",
+    },
+    dialogBackdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.45)",
+      justifyContent: "center",
+      padding: 20,
+    },
+    dialogCard: {
+      backgroundColor: ink.bgElevated,
+      borderRadius: 20,
+      borderWidth: isDark ? 1 : 0,
+      borderColor: ink.borderCard,
+      padding: 20,
+      gap: 12,
+      maxHeight: "86%",
+    },
+    dialogTitle: {
+      fontSize: 17,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    dialogTextArea: {
+      minHeight: 96,
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      padding: 12,
+      fontSize: 14.5,
+      color: ink.inkStrong,
+      textAlignVertical: "top",
+    },
+    dialogInput: {
+      height: 46,
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      fontSize: 14.5,
+      color: ink.inkStrong,
+    },
+    quickTagsRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 6,
+    },
+    quickTagChip: {
+      backgroundColor: ink.lavenderTag,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+    quickTagChipText: {
+      fontSize: 12.5,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    dialogActions: {
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      gap: 10,
+      marginTop: 4,
+    },
+    dialogOutlineBtn: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+    },
+    dialogOutlineBtnText: {
+      color: ink.inkStrong,
+      fontWeight: "600",
+    },
+    dialogRedBtn: {
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 999,
+    },
+    dialogRedBtnText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+    },
+    aiNoticeBox: {
+      backgroundColor: ink.lavenderBg,
+      borderWidth: 1,
+      borderColor: ink.lavenderBorder,
+      borderRadius: 12,
+      padding: 12,
+    },
+    aiNoticeText: {
+      fontSize: 13.5,
+      color: ink.inkPrimary,
+      lineHeight: 20,
+    },
+    sheetBackdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.43)",
+      justifyContent: "flex-end",
+    },
+    sheetBackdropTap: {
+      flex: 1,
+    },
+    sheetCard: {
+      backgroundColor: ink.bgElevated,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+      gap: 12,
+    },
+    remSheetMax: {
+      maxHeight: "88%",
+    },
+    sheetDragBar: {
+      alignSelf: "center",
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: ink.borderInput,
+      marginBottom: 4,
+    },
+    remSectionMiniLabel: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      color: ink.inkSecondary,
+      marginTop: 8,
+      marginBottom: 6,
+    },
+    reminderGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+      paddingBottom: 4,
+    },
+    remOptionChip: {
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: 999,
+    },
+    remOptionText: {
+      fontSize: 12.5,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    calMonthRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginTop: 8,
+      marginBottom: 8,
+    },
+    calNavBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: ink.bgMuted,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    calMonthLabel: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    calGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      marginBottom: 6,
+    },
+    calDowCell: {
+      width: "14.285%",
+      height: 28,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    calDowText: {
+      fontSize: 11.5,
+      fontWeight: "700",
+      color: ink.inkSecondary,
+    },
+    calDayCell: {
+      width: "14.285%",
+      height: 36,
+      borderRadius: 18,
+      alignItems: "center",
+      justifyContent: "center",
+      marginVertical: 1,
+    },
+    calDayText: {
+      fontSize: 13.5,
+      fontWeight: "500",
+      color: ink.inkPrimary,
+    },
+    timePresetRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+      marginBottom: 8,
+    },
+    timeStepperRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      marginBottom: 4,
+    },
+    timeBoxGroup: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      padding: 4,
+      gap: 6,
+    },
+    timeStepBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
+      backgroundColor: ink.bgCard,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    timeNumInput: {
+      width: 38,
+      height: 32,
+      textAlign: "center",
+      fontSize: 16,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      paddingVertical: 0,
+    },
+    timeColon: {
+      fontSize: 20,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    remActionsRow: {
+      flexDirection: "row",
+      gap: 10,
+      marginTop: 14,
+    },
+    remDeleteBtn: {
+      flex: 1,
+      height: 46,
+      borderRadius: 23,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+      backgroundColor: ink.dangerBg,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    remDeleteBtnText: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.dangerText,
+    },
+    remSaveBtn: {
+      flex: 1.4,
+      height: 46,
+      borderRadius: 23,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    remSaveBtnText: {
+      fontSize: 14.5,
+      fontWeight: "700",
+      color: "#FFFFFF",
+    },
+    lightboxBackdrop: {
+      flex: 1,
+      backgroundColor: "rgba(12, 10, 9, 0.95)",
+      justifyContent: "space-between",
+      paddingVertical: 48,
+    },
+    lightboxTopBar: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingHorizontal: 20,
+    },
+    lightboxCounter: {
+      color: "#FAFAF9",
+      fontSize: 14,
+      fontWeight: "700",
+    },
+    lightboxCloseBtn: {
+      backgroundColor: "rgba(255,255,255,0.16)",
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: 999,
+    },
+    lightboxCloseText: {
+      color: "#FFFFFF",
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    lightboxStage: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      position: "relative",
+    },
+    lightboxImage: {
+      width: "100%",
+      height: "100%",
+    },
+  });

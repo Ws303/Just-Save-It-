@@ -37,7 +37,8 @@ import {
 } from "../../src/api";
 import {
   APPEARANCE_MODE_OPTIONS,
-  FIGMA_INK,
+  type AppInkPalette,
+  type AppTheme,
 } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import { cancelAllLocalRemindersSafe, registerMobilePushToken } from "../../src/notifications";
@@ -87,6 +88,7 @@ export default function ProfileScreen() {
   const initialCache = getMemoryCachedWorkspace();
 
   const { themeMode, isDark, ink, theme } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
   const [videoPreviewMode, setVideoPreviewMode] = useState<VideoPreviewMode>("inline");
 
   const [name, setName] = useState("ผู้ใช้งาน");
@@ -445,7 +447,7 @@ export default function ProfileScreen() {
         <Text style={[styles.pageHeading, { color: ink.inkPrimary }]}>โปรไฟล์</Text>
 
         {/* Horizontal Profile Card */}
-        <View style={[styles.settingsCard, isDark && { backgroundColor: ink.bgMuted, borderColor: ink.borderCard }]}>
+        <View style={styles.settingsCard}>
           <Pressable
             style={styles.profileRow}
             onPress={() => {
@@ -466,7 +468,7 @@ export default function ProfileScreen() {
                 </Text>
               </View>
             </View>
-            <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+            <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
           </Pressable>
         </View>
 
@@ -476,7 +478,7 @@ export default function ProfileScreen() {
           <View style={styles.settingsCard}>
             <View style={[styles.settingsRow, styles.rowDivider]}>
               <View style={styles.rowLeft}>
-                <Ionicons name="notifications-outline" size={20} color={FIGMA_INK.inkSecondary} />
+                <Ionicons name="notifications-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>การแจ้งเตือน</Text>
                   <Text style={styles.rowHint}>{pushStatus}</Text>
@@ -490,7 +492,7 @@ export default function ProfileScreen() {
                   onValueChange={(nextValue) =>
                     void (nextValue ? handleEnablePush() : handleDisablePush())
                   }
-                  trackColor={{ false: "#D1D5DB", true: theme.accent }}
+                  trackColor={{ false: ink.borderInput, true: theme.accent }}
                   thumbColor="#FFFFFF"
                 />
               )}
@@ -504,14 +506,14 @@ export default function ProfileScreen() {
                 <MaterialCommunityIcons
                   name="robot-outline"
                   size={20}
-                  color={FIGMA_INK.inkSecondary}
+                  color={ink.inkSecondary}
                 />
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>การเชื่อมต่อ AI</Text>
                   <Text style={styles.rowHint}>จัดการผู้ให้บริการ โมเดล และ API Key</Text>
                 </View>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
             </Pressable>
 
             <Pressable
@@ -519,26 +521,26 @@ export default function ProfileScreen() {
               onPress={() => setDisplayModalOpen(true)}
             >
               <View style={styles.rowLeft}>
-                <Ionicons name="color-palette-outline" size={20} color={FIGMA_INK.inkSecondary} />
+                <Ionicons name="color-palette-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>การแสดงผล</Text>
                   <Text style={styles.rowHint}>
-                    {themeMode === "dark" ? "Dark Mode" : themeMode === "light" || themeMode === "white" || themeMode === "cream" ? "Light Mode" : "ตามระบบเครื่อง"} · {videoPreviewMode === "sheet" ? "Safari Sheet" : "เล่นในแอป"}
+                    {isDark ? "Dark Mode" : "Light Mode"} · {videoPreviewMode === "sheet" ? "Safari Sheet" : "เล่นในแอป"}
                   </Text>
                 </View>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
             </Pressable>
 
             <Pressable style={styles.settingsRow} onPress={() => setSecurityModalOpen(true)}>
               <View style={styles.rowLeft}>
-                <Ionicons name="shield-checkmark-outline" size={20} color={FIGMA_INK.inkSecondary} />
+                <Ionicons name="shield-checkmark-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>บัญชีและความปลอดภัย</Text>
                   <Text style={styles.rowHint}>ซิงก์คิวออฟไลน์และการจัดการบัญชี</Text>
                 </View>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
             </Pressable>
           </View>
         </View>
@@ -552,30 +554,30 @@ export default function ProfileScreen() {
               onPress={() => setHelpModalOpen(true)}
             >
               <View style={styles.rowLeft}>
-                <Ionicons name="help-circle-outline" size={20} color={FIGMA_INK.inkSecondary} />
+                <Ionicons name="help-circle-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>ศูนย์ช่วยเหลือและแจ้งปัญหา</Text>
                 </View>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
             </Pressable>
 
             <Pressable style={styles.settingsRow} onPress={() => setExportModalOpen(true)}>
               <View style={styles.rowLeft}>
-                <Ionicons name="download-outline" size={20} color={FIGMA_INK.inkSecondary} />
+                <Ionicons name="download-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>ส่งออกข้อมูลที่บันทึกไว้</Text>
                   <Text style={styles.rowHint}>รายการลิงก์ทั้งหมดเป็นไฟล์ CSV ({cachedItems.length} รายการ)</Text>
                 </View>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
             </Pressable>
           </View>
         </View>
 
         {/* Logout Pill */}
         <Pressable style={styles.logoutBtn} onPress={() => setLogoutConfirmOpen(true)}>
-          <Ionicons name="log-out-outline" size={18} color="#B91C1C" />
+          <Ionicons name="log-out-outline" size={18} color={ink.dangerText} />
           <Text style={styles.logoutBtnText}>ออกจากระบบ</Text>
         </Pressable>
       </ScrollView>
@@ -596,7 +598,7 @@ export default function ProfileScreen() {
             <TextInput
               style={styles.input}
               placeholder="กรอกชื่อที่ต้องการแสดง"
-              placeholderTextColor="#9CA3AF"
+              placeholderTextColor={ink.inkSecondary}
               value={nicknameDraft}
               onChangeText={setNicknameDraft}
             />
@@ -631,7 +633,7 @@ export default function ProfileScreen() {
             <View style={styles.sheetHead}>
               <Text style={[styles.modalTitle, { color: ink.inkPrimary }]}>การแสดงผล</Text>
               <Pressable hitSlop={8} onPress={() => setDisplayModalOpen(false)}>
-                <Ionicons name="close" size={20} color="#666666" />
+                <Ionicons name="close" size={20} color={ink.inkSecondary} />
               </Pressable>
             </View>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
@@ -651,11 +653,11 @@ export default function ProfileScreen() {
                         void saveVideoPreviewMode(opt.id);
                       }}
                     >
-                      <View style={[styles.themeSwatchBadge, { backgroundColor: active ? "#FFFFFF" : FIGMA_INK.bgMuted }]}>
+                      <View style={[styles.themeSwatchBadge, { backgroundColor: active ? ink.bgCard : ink.bgMuted }]}>
                         <Ionicons
                           name={opt.icon}
                           size={20}
-                          color={active ? theme.accent : FIGMA_INK.inkSecondary}
+                          color={active ? theme.accent : ink.inkSecondary}
                         />
                       </View>
                       <View style={{ flex: 1 }}>
@@ -671,12 +673,7 @@ export default function ProfileScreen() {
               <Text style={[styles.subLabel, { marginTop: 4, color: ink.inkSecondary }]}>ธีมสี</Text>
               <View style={{ gap: 8 }}>
                 {APPEARANCE_MODE_OPTIONS.map((opt) => {
-                  const active =
-                    opt.id === "system"
-                      ? themeMode === "system"
-                      : opt.id === "light"
-                        ? themeMode === "light" || themeMode === "white" || themeMode === "cream"
-                        : themeMode === "dark";
+                  const active = opt.id === "dark" ? isDark : !isDark;
                   return (
                     <Pressable
                       key={opt.id}
@@ -704,7 +701,7 @@ export default function ProfileScreen() {
               <View style={[styles.themePreviewBox, { backgroundColor: theme.previewBg }]}>
                 <Text style={[styles.themePreviewHeading, { color: ink.inkPrimary }]}>ตัวอย่างการแสดงผล</Text>
                 <Text style={[styles.rowHint, { color: ink.inkSecondary }]}>
-                  {isDark ? "Dark Mode" : "Light Mode (สีปกติ)"}
+                  {isDark ? "Dark Mode" : "Light Mode"}
                 </Text>
                 <Text style={[styles.themePreviewSample, { color: theme.swatch }]}>
                   กลับมาดูลิงก์ที่บันทึกไว้
@@ -734,7 +731,7 @@ export default function ProfileScreen() {
             <View style={styles.sheetHead}>
               <Text style={styles.modalTitle}>บัญชีและความปลอดภัย</Text>
               <Pressable hitSlop={8} onPress={() => setSecurityModalOpen(false)}>
-                <Ionicons name="close" size={20} color="#666666" />
+                <Ionicons name="close" size={20} color={ink.inkSecondary} />
               </Pressable>
             </View>
 
@@ -743,7 +740,7 @@ export default function ProfileScreen() {
               disabled={busyAction === "reset"}
               onPress={() => void handleSendPasswordReset()}
             >
-              <Ionicons name="key-outline" size={18} color={FIGMA_INK.inkPrimary} />
+              <Ionicons name="key-outline" size={18} color={ink.inkPrimary} />
               <Text style={styles.actionTileText}>
                 {busyAction === "reset" ? "กำลังส่งลิงก์..." : "ส่งลิงก์ตั้งหรือเปลี่ยนรหัสผ่าน"}
               </Text>
@@ -754,7 +751,7 @@ export default function ProfileScreen() {
               disabled={busyAction === "queue"}
               onPress={() => void handleFlushQueue()}
             >
-              <Ionicons name="sync-outline" size={18} color={FIGMA_INK.inkPrimary} />
+              <Ionicons name="sync-outline" size={18} color={ink.inkPrimary} />
               <Text style={styles.actionTileText}>
                 {busyAction === "queue" ? "กำลังซิงก์..." : `ซิงก์ Offline Queue ตอนนี้ (${queueCount})`}
               </Text>
@@ -764,7 +761,7 @@ export default function ProfileScreen() {
               style={styles.actionTile}
               onPress={() => setDebugBannerEnabled(!debugBannerOn)}
             >
-              <Ionicons name="bug-outline" size={18} color={FIGMA_INK.inkPrimary} />
+              <Ionicons name="bug-outline" size={18} color={ink.inkPrimary} />
               <Text style={styles.actionTileText}>
                 {debugBannerOn ? "ปิด Deep Link / Auth Debug Banner" : "เปิด Deep Link / Auth Debug Banner"}
               </Text>
@@ -782,8 +779,8 @@ export default function ProfileScreen() {
                 setDeleteOpen(true);
               }}
             >
-              <Ionicons name="trash-outline" size={18} color="#B91C1C" />
-              <Text style={[styles.actionTileText, { color: "#B91C1C" }]}>
+              <Ionicons name="trash-outline" size={18} color={ink.dangerText} />
+              <Text style={[styles.actionTileText, { color: ink.dangerText }]}>
                 ลบบัญชีผู้ใช้อย่างถาวร
               </Text>
             </Pressable>
@@ -807,7 +804,7 @@ export default function ProfileScreen() {
               <View style={styles.sheetHead}>
                 <Text style={styles.modalTitle}>ศูนย์ช่วยเหลือและแจ้งปัญหา</Text>
                 <Pressable hitSlop={8} onPress={() => setHelpModalOpen(false)}>
-                  <Ionicons name="close" size={20} color="#666666" />
+                  <Ionicons name="close" size={20} color={ink.inkSecondary} />
                 </Pressable>
               </View>
               <Text style={[styles.modalBody, { marginTop: 8 }]}>
@@ -821,14 +818,14 @@ export default function ProfileScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="หัวข้อปัญหาสั้น ๆ"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 value={supportTopic}
                 onChangeText={setSupportTopic}
               />
               <TextInput
                 style={[styles.input, styles.feedbackArea, { marginTop: 8 }]}
                 placeholder="เล่าว่าเกิดอะไรขึ้น และเกิดในหน้าไหน..."
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 multiline
                 value={supportDetail}
                 onChangeText={setSupportDetail}
@@ -865,7 +862,7 @@ export default function ProfileScreen() {
             <View style={styles.sheetHead}>
               <Text style={styles.modalTitle}>ส่งออกข้อมูลที่บันทึกไว้</Text>
               <Pressable hitSlop={8} onPress={() => setExportModalOpen(false)}>
-                <Ionicons name="close" size={20} color="#666666" />
+                <Ionicons name="close" size={20} color={ink.inkSecondary} />
               </Pressable>
             </View>
             <Text style={styles.subLabel}>เลือกโฟลเดอร์</Text>
@@ -917,7 +914,7 @@ export default function ProfileScreen() {
               <Switch
                 value={exportUnreadOnly}
                 onValueChange={setExportUnreadOnly}
-                trackColor={{ false: "#D1D5DB", true: theme.accent }}
+                trackColor={{ false: ink.borderInput, true: theme.accent }}
                 thumbColor="#FFFFFF"
               />
             </View>
@@ -996,7 +993,7 @@ export default function ProfileScreen() {
             <TextInput
               style={styles.deleteInput}
               placeholder="พิมพ์ DELETE"
-              placeholderTextColor="#9CA3AF"
+              placeholderTextColor={ink.inkSecondary}
               autoCapitalize="characters"
               value={deletePhrase}
               onChangeText={setDeletePhrase}
@@ -1022,326 +1019,329 @@ export default function ProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: FIGMA_INK.bgApp,
-  },
-  content: {
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    gap: 16,
-  },
-  pageHeading: {
-    fontSize: 26,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-    letterSpacing: -0.4,
-  },
-  settingsCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    overflow: "hidden",
-  },
-  profileRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: 16,
-    gap: 12,
-  },
-  profileLeft: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-  },
-  avatarLg: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarLgText: {
-    color: "#FFFFFF",
-    fontSize: 22,
-    fontWeight: "800",
-  },
-  profileName: {
-    fontSize: 19,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  profileEmail: {
-    fontSize: 13.5,
-    color: FIGMA_INK.inkSecondary,
-    marginTop: 2,
-  },
-  groupBlock: {
-    gap: 8,
-  },
-  groupTitle: {
-    fontSize: 15.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  settingsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    gap: 10,
-  },
-  rowDivider: {
-    borderBottomWidth: 1,
-    borderBottomColor: "#EFEFEF",
-  },
-  rowLeft: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  rowTexts: {
-    flex: 1,
-    gap: 2,
-  },
-  rowTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  rowHint: {
-    fontSize: 12,
-    color: FIGMA_INK.inkSecondary,
-  },
-  logoutBtn: {
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "#FFF5F5",
-    borderWidth: 1,
-    borderColor: "#FECACA",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  logoutBtnText: {
-    color: "#B91C1C",
-    fontWeight: "700",
-    fontSize: 15,
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: "rgba(23, 23, 33, 0.45)",
-    justifyContent: "center",
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 20,
-    gap: 12,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-  },
-  modalBody: {
-    fontSize: 13.5,
-    color: "#44403C",
-    lineHeight: 20,
-  },
-  input: {
-    height: 46,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    fontSize: 15,
-    color: FIGMA_INK.inkStrong,
-  },
-  deleteInput: {
-    height: 46,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#FCA5A5",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    fontSize: 15,
-    color: FIGMA_INK.inkStrong,
-  },
-  modalActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 10,
-    marginTop: 4,
-  },
-  cancelBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 999,
-    backgroundColor: FIGMA_INK.bgChip,
-  },
-  cancelBtnText: {
-    color: "#444444",
-    fontWeight: "600",
-  },
-  primaryModalBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 999,
-    alignItems: "center",
-  },
-  primaryModalBtnText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-    fontSize: 14,
-  },
-  deleteConfirmBtn: {
-    backgroundColor: "#B91C1C",
-    borderRadius: 999,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(23, 23, 33, 0.43)",
-    justifyContent: "flex-end",
-  },
-  sheetCard: {
-    backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    gap: 12,
-  },
-  sheetDragBar: {
-    alignSelf: "center",
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#D1D5DB",
-  },
-  sheetHead: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  subLabel: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  themeOptionCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    backgroundColor: "#FFFFFF",
-  },
-  themeSwatchBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  themeSwatchDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-  },
-  themeOptionName: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  themePreviewBox: {
-    borderRadius: 14,
-    padding: 14,
-    gap: 3,
-  },
-  themePreviewHeading: {
-    fontSize: 14.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-  },
-  themePreviewSample: {
-    fontSize: 14,
-    fontWeight: "700",
-    marginTop: 4,
-  },
-  fullDoneBtn: {
-    height: 48,
-    borderRadius: 24,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  actionTile: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    backgroundColor: FIGMA_INK.bgMuted,
-    padding: 13,
-    borderRadius: 12,
-  },
-  dangerTile: {
-    backgroundColor: "#FEF2F2",
-  },
-  actionTileText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: FIGMA_INK.inkPrimary,
-  },
-  monoMeta: {
-    fontSize: 11.5,
-    color: FIGMA_INK.inkSecondary,
-    fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }),
-  },
-  feedbackArea: {
-    height: 88,
-    paddingTop: 10,
-    textAlignVertical: "top",
-  },
-  exportChipRow: {
-    flexDirection: "row",
-    gap: 8,
-    paddingVertical: 2,
-  },
-  exportChip: {
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 999,
-  },
-  exportChipText: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: FIGMA_INK.inkStrong,
-  },
-  exportToggleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 4,
-  },
-  exportBtnRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 4,
-  },
-});
+const createStyles = (ink: AppInkPalette, theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    content: {
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      gap: 16,
+    },
+    pageHeading: {
+      fontSize: 26,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+      letterSpacing: -0.4,
+    },
+    settingsCard: {
+      backgroundColor: ink.bgCard,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      overflow: "hidden",
+    },
+    profileRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      padding: 16,
+      gap: 12,
+    },
+    profileLeft: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+    },
+    avatarLg: {
+      width: 54,
+      height: 54,
+      borderRadius: 27,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    avatarLgText: {
+      color: "#FFFFFF",
+      fontSize: 22,
+      fontWeight: "800",
+    },
+    profileName: {
+      fontSize: 19,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    profileEmail: {
+      fontSize: 13.5,
+      color: ink.inkSecondary,
+      marginTop: 2,
+    },
+    groupBlock: {
+      gap: 8,
+    },
+    groupTitle: {
+      fontSize: 15.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    settingsRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 14,
+      paddingVertical: 14,
+      gap: 10,
+    },
+    rowDivider: {
+      borderBottomWidth: 1,
+      borderBottomColor: ink.borderLight,
+    },
+    rowLeft: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+    },
+    rowTexts: {
+      flex: 1,
+      gap: 2,
+    },
+    rowTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    rowHint: {
+      fontSize: 12,
+      color: ink.inkSecondary,
+    },
+    logoutBtn: {
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: ink.dangerBg,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+    },
+    logoutBtnText: {
+      color: ink.dangerText,
+      fontWeight: "700",
+      fontSize: 15,
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.45)",
+      justifyContent: "center",
+      padding: 20,
+    },
+    modalCard: {
+      backgroundColor: ink.bgElevated,
+      borderRadius: 20,
+      borderWidth: isDark ? 1 : 0,
+      borderColor: ink.borderCard,
+      padding: 20,
+      gap: 12,
+    },
+    modalTitle: {
+      fontSize: 18,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    modalBody: {
+      fontSize: 13.5,
+      color: ink.inkSecondary,
+      lineHeight: 20,
+    },
+    input: {
+      height: 46,
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      fontSize: 15,
+      color: ink.inkStrong,
+    },
+    deleteInput: {
+      height: 46,
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      fontSize: 15,
+      color: ink.inkStrong,
+    },
+    modalActions: {
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      gap: 10,
+      marginTop: 4,
+    },
+    cancelBtn: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 999,
+      backgroundColor: ink.bgChip,
+    },
+    cancelBtnText: {
+      color: ink.inkPrimary,
+      fontWeight: "600",
+    },
+    primaryModalBtn: {
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 999,
+      alignItems: "center",
+    },
+    primaryModalBtnText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 14,
+    },
+    deleteConfirmBtn: {
+      backgroundColor: theme.accentStrong,
+      borderRadius: 999,
+      paddingHorizontal: 18,
+      paddingVertical: 10,
+      alignItems: "center",
+    },
+    sheetBackdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.43)",
+      justifyContent: "flex-end",
+    },
+    sheetCard: {
+      backgroundColor: ink.bgElevated,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingHorizontal: 20,
+      paddingTop: 10,
+      gap: 12,
+    },
+    sheetDragBar: {
+      alignSelf: "center",
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: ink.borderInput,
+    },
+    sheetHead: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+    },
+    subLabel: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    themeOptionCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      padding: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      backgroundColor: ink.bgCard,
+    },
+    themeSwatchBadge: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    themeSwatchDot: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+    },
+    themeOptionName: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    themePreviewBox: {
+      borderRadius: 14,
+      padding: 14,
+      gap: 3,
+    },
+    themePreviewHeading: {
+      fontSize: 14.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    themePreviewSample: {
+      fontSize: 14,
+      fontWeight: "700",
+      marginTop: 4,
+    },
+    fullDoneBtn: {
+      height: 48,
+      borderRadius: 24,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    actionTile: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      backgroundColor: ink.bgMuted,
+      padding: 13,
+      borderRadius: 12,
+    },
+    dangerTile: {
+      backgroundColor: ink.dangerBg,
+    },
+    actionTileText: {
+      fontSize: 14,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    monoMeta: {
+      fontSize: 11.5,
+      color: ink.inkSecondary,
+      fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }),
+    },
+    feedbackArea: {
+      height: 88,
+      paddingTop: 10,
+      textAlignVertical: "top",
+    },
+    exportChipRow: {
+      flexDirection: "row",
+      gap: 8,
+      paddingVertical: 2,
+    },
+    exportChip: {
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+      borderRadius: 999,
+    },
+    exportChipText: {
+      fontSize: 12.5,
+      fontWeight: "600",
+      color: ink.inkStrong,
+    },
+    exportToggleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingVertical: 4,
+    },
+    exportBtnRow: {
+      flexDirection: "row",
+      gap: 10,
+      marginTop: 4,
+    },
+  });

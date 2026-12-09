@@ -28,7 +28,7 @@ import {
   updateFolder,
   uploadFolderCover,
 } from "../../src/api";
-import { FIGMA_INK } from "../../src/figmaTheme";
+import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import { resolveMobileThumbUrl } from "../../src/itemHelpers";
 import {
@@ -56,7 +56,8 @@ export default function FoldersScreen() {
   const insets = useSafeAreaInsets();
   const initialCache = getMemoryCachedWorkspace();
 
-  const { ink, theme } = useAppColors();
+  const { ink, theme, isDark } = useAppColors();
+  const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
 
   const [folders, setFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
   const [items, setItems] = useState<MobileLinkItem[]>(() => initialCache?.items || []);
@@ -311,17 +312,17 @@ export default function FoldersScreen() {
 
       <View style={styles.searchWrap}>
         <View style={styles.searchBox}>
-          <Ionicons name="search-outline" size={18} color={FIGMA_INK.inkStrong} />
+          <Ionicons name="search-outline" size={18} color={ink.inkStrong} />
           <TextInput
             style={styles.searchInput}
             placeholder="ค้นหาชื่อโฟลเดอร์"
-            placeholderTextColor="#8B9199"
+            placeholderTextColor={ink.inkSecondary}
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
           {searchQuery ? (
             <Pressable hitSlop={8} onPress={() => setSearchQuery("")}>
-              <Ionicons name="close-circle" size={17} color="#9CA3AF" />
+              <Ionicons name="close-circle" size={17} color={ink.inkSecondary} />
             </Pressable>
           ) : null}
         </View>
@@ -382,7 +383,7 @@ export default function FoldersScreen() {
                               resizeMode="cover"
                             />
                           ) : (
-                            <Ionicons name="image-outline" size={14} color="#9CA3AF" />
+                            <Ionicons name="image-outline" size={14} color={ink.inkSecondary} />
                           )}
                         </View>
                       ))}
@@ -393,7 +394,7 @@ export default function FoldersScreen() {
                     <Ionicons
                       name={item.isVirtual ? "bookmark-outline" : "folder-outline"}
                       size={28}
-                      color="#78716C"
+                      color={ink.inkSecondary}
                     />
                   )}
                   {!item.isVirtual && !item.isShared ? (
@@ -405,7 +406,7 @@ export default function FoldersScreen() {
                         openEditModal(item);
                       }}
                     >
-                      <Ionicons name="pencil-outline" size={14} color={FIGMA_INK.inkStrong} />
+                      <Ionicons name="pencil-outline" size={14} color={ink.inkStrong} />
                     </Pressable>
                   ) : null}
                 </View>
@@ -433,7 +434,7 @@ export default function FoldersScreen() {
                   {isEditing ? "แก้ไขโฟลเดอร์" : "+ สร้างโฟลเดอร์ใหม่"}
                 </Text>
                 <Pressable hitSlop={8} onPress={closeModal}>
-                  <Ionicons name="close" size={20} color="#666666" />
+                  <Ionicons name="close" size={20} color={ink.inkSecondary} />
                 </Pressable>
               </View>
               <Text style={styles.label}>ภาพปกโฟลเดอร์ (อัปโหลดเองหรือใช้อัตโนมัติ)</Text>
@@ -442,7 +443,7 @@ export default function FoldersScreen() {
                   {coverDraft && !resetCover ? (
                     <Image source={{ uri: resolveFolderCoverUrl(coverDraft) || coverDraft }} style={styles.folderCoverImg} resizeMode="cover" />
                   ) : (
-                    <Ionicons name="folder-outline" size={24} color="#78716C" />
+                    <Ionicons name="folder-outline" size={24} color={ink.inkSecondary} />
                   )}
                 </View>
                 <View style={styles.modalCoverActions}>
@@ -452,7 +453,7 @@ export default function FoldersScreen() {
                     onPress={() => void handlePickCover()}
                   >
                     <View style={styles.coverPickInner}>
-                      <Ionicons name="image-outline" size={14} color={FIGMA_INK.aiInk} />
+                      <Ionicons name="image-outline" size={14} color={ink.aiInk} />
                       <Text style={styles.coverPickBtnText}>
                         {coverUploading ? "กำลังอัปโหลด..." : "เลือกรูปจากเครื่อง"}
                       </Text>
@@ -470,7 +471,7 @@ export default function FoldersScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="เช่น คาเฟ่ห้ามพลาด"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor={ink.inkSecondary}
                 value={newName}
                 onChangeText={setNewName}
               />
@@ -498,7 +499,7 @@ export default function FoldersScreen() {
                   disabled={saving}
                   onPress={handleDeleteEditingFolder}
                 >
-                  <Ionicons name="trash-outline" size={15} color="#B91C1C" />
+                  <Ionicons name="trash-outline" size={15} color={ink.dangerText} />
                   <Text style={styles.deleteFolderBtnText}>ลบโฟลเดอร์นี้</Text>
                 </Pressable>
               ) : null}
@@ -510,279 +511,282 @@ export default function FoldersScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: FIGMA_INK.bgApp,
-  },
-  topbar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    paddingBottom: 8,
-  },
-  brandHeading: {
-    fontSize: 26,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-    letterSpacing: -0.4,
-  },
-  createBtn: {
-    height: 38,
-    paddingHorizontal: 14,
-    borderRadius: 19,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  createBtnText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-    fontSize: 13.5,
-  },
-  searchWrap: {
-    paddingHorizontal: 16,
-    paddingTop: 2,
-    paddingBottom: 10,
-    gap: 12,
-  },
-  searchBox: {
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderInput,
-    paddingHorizontal: 13,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: FIGMA_INK.inkStrong,
-    paddingVertical: 0,
-  },
-  sectionTitle: {
-    fontSize: 16.5,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-  },
-  centerBox: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  gridContent: {
-    paddingHorizontal: 16,
-    gap: 12,
-  },
-  gridRow: {
-    gap: 12,
-  },
-  folderCard: {
-    flex: 1,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 14,
-    padding: 8,
-    borderWidth: 1,
-    borderColor: "#E2E2E6",
-    minHeight: 168,
-  },
-  coverBox: {
-    height: 100,
-    borderRadius: 10,
-    backgroundColor: "#F3F4F6",
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-    position: "relative",
-  },
-  collageGrid: {
-    width: "100%",
-    height: "100%",
-    flexDirection: "row",
-    flexWrap: "wrap",
-  },
-  collageCell: {
-    width: "50%",
-    height: "50%",
-    backgroundColor: "#E5E7EB",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 0.5,
-    borderColor: "#FFFFFF",
-  },
-  folderCoverImg: {
-    width: "100%",
-    height: "100%",
-  },
-  cardEditBtn: {
-    position: "absolute",
-    top: 6,
-    right: 6,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: "rgba(255, 255, 255, 0.94)",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderLight,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  folderName: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: FIGMA_INK.inkStrong,
-    marginTop: 8,
-  },
-  folderMeta: {
-    fontSize: 12,
-    color: FIGMA_INK.inkSubtle,
-    marginTop: 2,
-  },
-  emptyBox: {
-    padding: 36,
-    alignItems: "center",
-  },
-  emptyText: {
-    fontSize: 14,
-    color: FIGMA_INK.inkSecondary,
-  },
-  modalCoverRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    marginBottom: 4,
-  },
-  modalCoverPreview: {
-    width: 96,
-    height: 62,
-    borderRadius: 12,
-    backgroundColor: "#F3F4F6",
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderLight,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  modalCoverActions: {
-    flex: 1,
-    gap: 6,
-  },
-  coverPickBtn: {
-    backgroundColor: FIGMA_INK.lavenderBg,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.lavenderBorder,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    alignItems: "center",
-  },
-  coverPickInner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  coverPickBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: FIGMA_INK.aiInk,
-  },
-  coverResetBtn: {
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    alignItems: "center",
-  },
-  coverResetBtnText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: FIGMA_INK.inkSecondary,
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: "rgba(23, 23, 33, 0.45)",
-    justifyContent: "center",
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 20,
-    maxHeight: "88%",
-  },
-  modalHeadRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 10,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: FIGMA_INK.inkPrimary,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: FIGMA_INK.inkPrimary,
-    marginBottom: 6,
-    marginTop: 8,
-  },
-  input: {
-    backgroundColor: FIGMA_INK.bgMuted,
-    borderWidth: 1,
-    borderColor: FIGMA_INK.borderCard,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: FIGMA_INK.inkStrong,
-  },
-  modalActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 10,
-    marginTop: 16,
-  },
-  cancelBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 999,
-    backgroundColor: FIGMA_INK.bgChip,
-  },
-  cancelBtnText: {
-    color: "#444444",
-    fontWeight: "600",
-  },
-  confirmBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 999,
-  },
-  confirmBtnText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-  },
-  deleteFolderBtn: {
-    marginTop: 14,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: "#FEF2F2",
-    borderWidth: 1,
-    borderColor: "#FECACA",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  deleteFolderBtnText: {
-    color: "#B91C1C",
-    fontSize: 13.5,
-    fontWeight: "700",
-  },
-});
+const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: ink.bgApp,
+    },
+    topbar: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      paddingBottom: 8,
+    },
+    brandHeading: {
+      fontSize: 26,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+      letterSpacing: -0.4,
+    },
+    createBtn: {
+      height: 38,
+      paddingHorizontal: 14,
+      borderRadius: 19,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    createBtnText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+      fontSize: 13.5,
+    },
+    searchWrap: {
+      paddingHorizontal: 16,
+      paddingTop: 2,
+      paddingBottom: 10,
+      gap: 12,
+    },
+    searchBox: {
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderInput,
+      paddingHorizontal: 13,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 14,
+      color: ink.inkStrong,
+      paddingVertical: 0,
+    },
+    sectionTitle: {
+      fontSize: 16.5,
+      fontWeight: "700",
+      color: ink.inkStrong,
+    },
+    centerBox: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    gridContent: {
+      paddingHorizontal: 16,
+      gap: 12,
+    },
+    gridRow: {
+      gap: 12,
+    },
+    folderCard: {
+      flex: 1,
+      backgroundColor: ink.bgCard,
+      borderRadius: 14,
+      padding: 8,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      minHeight: 168,
+    },
+    coverBox: {
+      height: 100,
+      borderRadius: 10,
+      backgroundColor: ink.bgMuted,
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
+      position: "relative",
+    },
+    collageGrid: {
+      width: "100%",
+      height: "100%",
+      flexDirection: "row",
+      flexWrap: "wrap",
+    },
+    collageCell: {
+      width: "50%",
+      height: "50%",
+      backgroundColor: ink.bgThumb,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 0.5,
+      borderColor: ink.bgCard,
+    },
+    folderCoverImg: {
+      width: "100%",
+      height: "100%",
+    },
+    cardEditBtn: {
+      position: "absolute",
+      top: 6,
+      right: 6,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: isDark ? "rgba(26, 30, 40, 0.92)" : "rgba(255, 255, 255, 0.94)",
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    folderName: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkStrong,
+      marginTop: 8,
+    },
+    folderMeta: {
+      fontSize: 12,
+      color: ink.inkSubtle,
+      marginTop: 2,
+    },
+    emptyBox: {
+      padding: 36,
+      alignItems: "center",
+    },
+    emptyText: {
+      fontSize: 14,
+      color: ink.inkSecondary,
+    },
+    modalCoverRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginBottom: 4,
+    },
+    modalCoverPreview: {
+      width: 96,
+      height: 62,
+      borderRadius: 12,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
+    },
+    modalCoverActions: {
+      flex: 1,
+      gap: 6,
+    },
+    coverPickBtn: {
+      backgroundColor: ink.lavenderBg,
+      borderWidth: 1,
+      borderColor: ink.lavenderBorder,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      alignItems: "center",
+    },
+    coverPickInner: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    coverPickBtnText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: ink.aiInk,
+    },
+    coverResetBtn: {
+      backgroundColor: ink.bgMuted,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      alignItems: "center",
+    },
+    coverResetBtnText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: ink.inkSecondary,
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: isDark ? "rgba(0, 0, 0, 0.65)" : "rgba(23, 23, 33, 0.45)",
+      justifyContent: "center",
+      padding: 20,
+    },
+    modalCard: {
+      backgroundColor: ink.bgElevated,
+      borderRadius: 20,
+      borderWidth: isDark ? 1 : 0,
+      borderColor: ink.borderCard,
+      padding: 20,
+      maxHeight: "88%",
+    },
+    modalHeadRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 10,
+    },
+    modalTitle: {
+      fontSize: 18,
+      fontWeight: "800",
+      color: ink.inkPrimary,
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      marginBottom: 6,
+      marginTop: 8,
+    },
+    input: {
+      backgroundColor: ink.bgInput,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 15,
+      color: ink.inkStrong,
+    },
+    modalActions: {
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      gap: 10,
+      marginTop: 16,
+    },
+    cancelBtn: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 999,
+      backgroundColor: ink.bgChip,
+    },
+    cancelBtnText: {
+      color: ink.inkPrimary,
+      fontWeight: "600",
+    },
+    confirmBtn: {
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 999,
+    },
+    confirmBtnText: {
+      color: "#FFFFFF",
+      fontWeight: "700",
+    },
+    deleteFolderBtn: {
+      marginTop: 14,
+      paddingVertical: 11,
+      borderRadius: 12,
+      backgroundColor: ink.dangerBg,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+    },
+    deleteFolderBtnText: {
+      color: ink.dangerText,
+      fontSize: 13.5,
+      fontWeight: "700",
+    },
+  });

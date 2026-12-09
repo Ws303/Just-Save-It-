@@ -34,25 +34,18 @@ export const FIGMA_THEME_OPTIONS: FigmaAccentTheme[] = [
 
 export const APPEARANCE_MODE_OPTIONS = [
   {
-    id: "system" as const,
-    name: "ตามระบบเครื่อง",
-    subtitle: "ปรับ Light / Dark Mode ตามอุปกรณ์อัตโนมัติ",
-    swatch: "#6366F1",
-    softBg: "#EEF2FF",
-  },
-  {
     id: "light" as const,
-    name: "Light Mode (สีปกติ)",
-    subtitle: "ธีมสว่าง สี Sherlink มาตรฐาน",
+    name: "Light Mode",
+    subtitle: "เหมาะสำหรับเวลากลางวัน",
     swatch: "#C52732",
     softBg: "#FDF0F1",
   },
   {
     id: "dark" as const,
     name: "Dark Mode",
-    subtitle: "โหมดมืด ถนอมสายตา",
-    swatch: "#0F172A",
-    softBg: "#E2E8F0",
+    subtitle: "เหมาะสำหรับเวลากลางคืน",
+    swatch: "#000000",
+    softBg: "#FCEEF7",
   },
 ];
 
@@ -62,6 +55,9 @@ export function getFigmaTheme(_id?: string | null): FigmaAccentTheme {
 
 export const FIGMA_INK = {
   bgApp: "#FFFFFF",
+  bgCard: "#FFFFFF",
+  bgElevated: "#FFFFFF",
+  bgInput: "#F9FAFB",
   bgMuted: "#F6F6F6",
   bgChip: "#EEEEEE",
   bgThumb: "#E3E3E3",
@@ -79,25 +75,52 @@ export const FIGMA_INK = {
   lavenderBorder: "#E2DAFF",
   lavenderTag: "#F0ECFA",
   aiInk: "#4331A8",
+  dangerBg: "#FEF2F2",
+  dangerBorder: "#FECACA",
+  dangerText: "#B91C1C",
+  successBg: "#E5F4EC",
+  successText: "#166345",
 } as const;
 
 export const FIGMA_INK_DARK = {
   bgApp: "#111318",
+  bgCard: "#1A1E28",
+  bgElevated: "#222736",
+  bgInput: "#202532",
   bgMuted: "#1E222B",
-  bgChip: "#272C37",
-  bgThumb: "#2B313D",
+  bgChip: "#262C3A",
+  bgThumb: "#2B3242",
   bgCreamLogin: "#171920",
-  inkPrimary: "#F1F5F9",
+  inkPrimary: "#F4F6FA",
   inkStrong: "#FFFFFF",
   inkNavy: "#E2E8F0",
-  inkSecondary: "#9CA3AF",
-  inkSubtle: "#9CA3AF",
+  inkSecondary: "#A0AAB8",
+  inkSubtle: "#94A3B8",
   inkNav: "#CBD5E1",
-  borderLight: "#2A2F3A",
-  borderCard: "#2F3542",
-  borderInput: "#3F4654",
+  borderLight: "#2A3040",
+  borderCard: "#31384A",
+  borderInput: "#41495E",
   lavenderBg: "#241F3D",
   lavenderBorder: "#3D3566",
   lavenderTag: "#2D274B",
   aiInk: "#C4B5FD",
+  dangerBg: "#33191D",
+  dangerBorder: "#5E272E",
+  dangerText: "#FCA5A5",
+  successBg: "#142B1F",
+  successText: "#86EFAC",
 } as const;
+
+export function resolveIsDarkMode(
+  mode: string,
+  systemScheme: "light" | "dark" | null | undefined,
+): boolean {
+  if (mode === "dark") return true;
+  if (mode === "light" || mode === "white" || mode === "cream") return false;
+  return systemScheme === "dark";
+}
+
+export type AppInkPalette = {
+  [K in keyof typeof FIGMA_INK]: string;
+};
+export type AppTheme = FigmaAccentTheme;

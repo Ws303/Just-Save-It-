@@ -1,20 +1,25 @@
 import { useEffect, useState } from "react";
 import { useColorScheme } from "react-native";
-import { FIGMA_INK, FIGMA_INK_DARK, FIGMA_THEME_PRESETS } from "./figmaTheme";
+import {
+  FIGMA_INK,
+  FIGMA_INK_DARK,
+  FIGMA_THEME_PRESETS,
+  resolveIsDarkMode,
+  type AppInkPalette,
+  type AppTheme,
+} from "./figmaTheme";
 import { loadThemeMode, subscribeThemeMode, type AppThemeMode } from "./storage";
 
-export function resolveIsDarkMode(
-  mode: AppThemeMode,
-  systemScheme: "light" | "dark" | null | undefined,
-): boolean {
-  if (mode === "dark") return true;
-  if (mode === "light" || mode === "white" || mode === "cream") return false;
-  return systemScheme === "dark";
-}
+export { resolveIsDarkMode };
 
-export function useAppColors() {
+export function useAppColors(): {
+  themeMode: AppThemeMode;
+  isDark: boolean;
+  ink: AppInkPalette;
+  theme: AppTheme;
+} {
   const systemScheme = useColorScheme();
-  const [themeMode, setThemeMode] = useState<AppThemeMode>("system");
+  const [themeMode, setThemeMode] = useState<AppThemeMode>("light");
 
   useEffect(() => {
     void loadThemeMode().then(setThemeMode).catch(() => {});
@@ -22,16 +27,16 @@ export function useAppColors() {
   }, []);
 
   const isDark = resolveIsDarkMode(themeMode, systemScheme);
-  const ink = isDark ? FIGMA_INK_DARK : FIGMA_INK;
-  const theme = isDark
+  const ink: AppInkPalette = isDark ? FIGMA_INK_DARK : FIGMA_INK;
+  const theme: AppTheme = isDark
     ? {
         ...FIGMA_THEME_PRESETS.sharely,
-        accent: "#E04848",
+        accent: "#E24C4C",
         accentStrong: "#C72D2D",
-        accentText: "#F87171",
-        swatch: "#E04848",
-        soft: "#2A181B",
-        softBorder: "#5A262C",
+        accentText: "#FCA5A5",
+        swatch: "#E24C4C",
+        soft: "#2E191D",
+        softBorder: "#5E272E",
         previewBg: "#231619",
       }
     : FIGMA_THEME_PRESETS.sharely;

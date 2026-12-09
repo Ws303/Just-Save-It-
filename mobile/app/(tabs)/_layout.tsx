@@ -57,7 +57,7 @@ function FigmaFloatingTabBar({ state, navigation, bottomOffset, isDark, ink, the
         style={[
           styles.pill,
           isDark && {
-            backgroundColor: ink.bgMuted,
+            backgroundColor: ink.bgCard,
             borderColor: ink.borderCard,
           },
         ]}

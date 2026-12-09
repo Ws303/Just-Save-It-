@@ -198,7 +198,7 @@ if not is_supabase_configured():
     )
 
 
-@app.get("/health", tags=["Health"])
+@app.api_route("/health", methods=["GET", "HEAD"], tags=["Health"])
 def health_check():
     """Health check endpoint for container orchestrators and uptime monitoring."""
     return {

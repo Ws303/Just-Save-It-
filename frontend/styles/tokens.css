@@ -9,9 +9,17 @@
   /* Core Ink & Surfaces */
   --bg-app: #ffffff;
   --bg-pc-canvas: #faf9f8;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
   --bg-muted: #f6f6f6;
   --bg-chip: #eeeeee;
   --bg-thumb: #e3e3e3;
+  --bg-hover: #f5f2ef;
+  --bg-lavender-soft: #f0ecfa;
+  --bg-lavender-card: #ddd8f6;
+  --bg-lavender-pill-bg: #f1eeff;
+  --border-lavender: #e2daff;
+  --ink-ai: #4331a8;
   --bg-login: linear-gradient(180deg, #fff8ee 0%, #f8eedf 100%);
   --backdrop-scrim: rgba(23, 23, 33, 0.43);
 
@@ -27,6 +35,22 @@
   --border-card: #dddddd;
   --border-input: #bbbbbb;
   --border-divider: #e8ebed;
+
+  /* Semantic Status Surfaces */
+  --bg-status-read: #e5f4ec;
+  --ink-status-read: #166345;
+  --bg-danger-soft: #fef2f2;
+  --border-danger-soft: #fecaca;
+  --ink-danger: #991b1b;
+  --bg-private-soft: #fdf2f4;
+  --border-private-soft: #f4cfd7;
+  --ink-private: #a62639;
+  --bg-success-soft: #f0fdf4;
+  --border-success-soft: #bbf7d0;
+  --ink-success: #166534;
+  --bg-warn-soft: #fef3c7;
+  --border-warn-soft: #fde68a;
+  --ink-warn: #92400e;
 
   /* Active Theme: Sharely (Default, Figma s1TUDdlD6kUjUhvp8or2up) */
   --theme-accent: #c72d2d;
@@ -63,39 +87,66 @@
   --tb-code-fg: #e2e8f0;
 }
 
-/* Dark Mode Theme */
+/* Dark Mode Theme (CEO Approved, WCAG AA >= 4.5:1) */
 [data-sharely-theme="dark"] {
   color-scheme: dark;
   --bg-app: #111318;
-  --bg-pc-canvas: #161920;
-  --bg-muted: #1e222b;
-  --bg-chip: #272c37;
-  --bg-thumb: #2b313d;
+  --bg-pc-canvas: #151821;
+  --bg-surface: #1b1f29;
+  --bg-elevated: #232836;
+  --bg-muted: #1e232e;
+  --bg-chip: #272d3b;
+  --bg-thumb: #2b3242;
+  --bg-hover: #252b38;
+  --bg-lavender-soft: #272244;
+  --bg-lavender-card: #241f3d;
+  --bg-lavender-pill-bg: #272244;
+  --border-lavender: #3d3566;
+  --ink-ai: #c4b5fd;
   --bg-login: linear-gradient(180deg, #171920 0%, #111318 100%);
   --backdrop-scrim: rgba(0, 0, 0, 0.65);
 
-  --ink-primary: #f1f5f9;
+  --ink-primary: #f3f5f9;
   --ink-strong: #ffffff;
   --ink-navy: #e2e8f0;
-  --ink-secondary: #9ca3af;
-  --ink-subtle: #9ca3af;
+  --ink-secondary: #a1aab8;
+  --ink-subtle: #94a3b8;
   --ink-nav: #cbd5e1;
-  --ink-muted-icon: #64748b;
+  --ink-muted-icon: #7b8499;
 
-  --border-light: #2a2f3a;
-  --border-card: #2f3542;
-  --border-input: #3f4654;
-  --border-divider: #262b35;
+  --border-light: #2a303e;
+  --border-card: #32394a;
+  --border-input: #41495e;
+  --border-divider: #262b36;
 
-  --theme-accent: #e04848;
+  --bg-status-read: #142b1f;
+  --ink-status-read: #86efac;
+  --bg-danger-soft: #33191d;
+  --border-danger-soft: #5e272e;
+  --ink-danger: #fca5a5;
+  --bg-private-soft: #33191d;
+  --border-private-soft: #5e272e;
+  --ink-private: #fca5a5;
+  --bg-success-soft: #142b1f;
+  --border-success-soft: #22543d;
+  --ink-success: #86efac;
+  --bg-warn-soft: #332512;
+  --border-warn-soft: #6b4b1a;
+  --ink-warn: #fcd34d;
+
+  --theme-accent: #e24c4c;
   --theme-accent-strong: #c72d2d;
-  --theme-accent-text: #f87171;
-  --theme-swatch: #e04848;
-  --theme-soft: #2a181b;
-  --theme-soft-border: #5a262c;
+  --theme-accent-text: #fca5a5;
+  --theme-swatch: #e24c4c;
+  --theme-soft: #2e191d;
+  --theme-soft-border: #5e272e;
   --theme-preview-bg: #231619;
   --theme-lavender-pill: #342b52;
   --theme-hero-bg: linear-gradient(155deg, #be1429 0%, #7c101d 100%);
+
+  --tb-bg: #151821;
+  --tb-panel: #1b1f29;
+  --tb-border: #2a303e;
 }
 
 [data-text-size="large"] {

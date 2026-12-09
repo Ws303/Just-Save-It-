@@ -1235,8 +1235,8 @@ export function subscribeThemeMode(listener: ThemeListener): () => void {
 export async function loadThemeMode(): Promise<AppThemeMode> {
   const backend = await getStorageBackend();
   const raw = await backend.getItem(KEYS.theme);
-  if (raw === "system" || raw === "light" || raw === "dark" || raw === "white" || raw === "cream") return raw;
-  return "system";
+  if (raw === "dark" || raw === "light" || raw === "white" || raw === "cream") return raw;
+  return "light";
 }
 
 export async function saveThemeMode(mode: AppThemeMode): Promise<void> {

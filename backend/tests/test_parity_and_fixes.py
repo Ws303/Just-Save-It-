@@ -1107,7 +1107,7 @@ async def test_cycle3_me_transient_503_cached_yt_upgrade_and_async_oauth_offload
             "platform": "youtube",
             "description": "Rich verified video breakdown from cached donor",
             "enrich_status": "unfurled",
-            "unfurled_at": "2026-11-15T10:00:00+00:00",
+            "unfurled_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
         }
     ).eq("id", donor["id"]).execute()
 
@@ -1194,7 +1194,7 @@ async def test_cycle4_yt_upgrade_when_initial_platform_web(isolated_db):
             "platform": "youtube",
             "description": "Rich cached full YT notes",
             "enrich_status": "unfurled",
-            "unfurled_at": "2026-11-16T01:00:00+00:00",
+            "unfurled_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
         }
     ).eq("id", donor["id"]).execute()
 
