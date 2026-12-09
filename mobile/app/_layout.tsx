@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
+import { ActivityIndicator, Alert, AppState, Platform, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { getRandomValues as expoGetRandomValues } from "expo-crypto";
 import { Stack, useRootNavigationState, useRouter, useSegments } from "expo-router";
 
@@ -123,6 +123,7 @@ function RootLayoutContent() {
     const unsubLog = subscribeAuthDebugEvents((evts) => setDebugEvents([...evts]));
     const unsubExpired = subscribeSessionExpired(() => {
       hydratedUserRef.current = "";
+      setBootState((prev) => (prev.hasSession ? { ...prev, hasSession: false } : prev));
       if (navReadyRef.current && !inAuthRouteRef.current) {
         router.replace("/login");
       }
@@ -240,6 +241,7 @@ function RootLayoutContent() {
 
         if (!session?.access_token) {
           hydratedUserRef.current = "";
+          setBootState((prev) => (prev.hasSession ? { ...prev, hasSession: false } : prev));
           if (!inLogin && !inAuthCallback) {
             const coldShare = pendingColdShareRef.current;
             pendingColdShareRef.current = null;
@@ -254,6 +256,8 @@ function RootLayoutContent() {
           }
           return;
         }
+
+        setBootState((prev) => (prev.hasSession ? prev : { ...prev, hasSession: true }));
 
         if (inLogin && !isShareSheetLoginFlowActive()) {
           router.replace("/(tabs)");
@@ -408,6 +412,13 @@ function RootLayoutContent() {
     );
   }
 
+  const routeHead = String(segments[0] || "");
+  const showWebAuthGuard =
+    Platform.OS === "web" &&
+    !bootState.hasSession &&
+    routeHead !== "login" &&
+    routeHead !== "auth-callback";
+
   return (
     <View style={{ flex: 1, backgroundColor: bgColor }}>
       <StatusBar style={statusBarStyle} backgroundColor={bgColor} />
@@ -424,6 +435,13 @@ function RootLayoutContent() {
         <Stack.Screen name="item/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="folder/[id]" options={{ headerShown: false }} />
       </Stack>
+
+      {showWebAuthGuard ? (
+        <View style={[StyleSheet.absoluteFill, debugStyles.bootGate, { backgroundColor: bgColor }]}>
+          <ActivityIndicator size="large" color="#C72D2D" />
+          <Text style={[debugStyles.bootText, isDark && { color: "#F4F6FA" }]}>กำลังพาไปหน้าเข้าสู่ระบบ...</Text>
+        </View>
+      ) : null}
 
       {debugEnabled ? (
         <View style={debugStyles.bannerWrap} pointerEvents="box-none">
