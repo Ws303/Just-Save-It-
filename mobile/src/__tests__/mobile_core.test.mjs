@@ -3352,4 +3352,16 @@ test("31) VideoPreviewMode storage defaults to inline, persists & notifies subsc
   assert.match(detailSrc, /resolveMobilePlayUrl/);
   assert.match(detailSrc, /handleToggleVideoPreviewMode/);
   assert.match(detailSrc, /videoPreviewMode === "sheet"/);
+  // FIX-02: mode switcher is accessible outside canPlayVideo and privateBox has direct Safari Sheet CTA
+  assert.match(detailSrc, /styles\.previewModeRow/);
+  assert.match(detailSrc, /เปิดด้วย Safari Sheet/);
+  assert.match(detailSrc, /openInSafariSheetDirect/);
+
+  // FIX-01: Lemon8 platform inference & display label
+  const { inferMobilePlatform, formatMobilePlatformLabel } = await import("../itemHelpers.ts");
+  assert.equal(inferMobilePlatform({ url: "https://www.lemon8-app.com/@creator/7332020887006544385" }), "lemon8");
+  assert.equal(
+    formatMobilePlatformLabel({ platform: "lemon8", url: "https://www.lemon8-app.com/@creator/7332020887006544385" }),
+    "Lemon8",
+  );
 });

@@ -44,6 +44,7 @@ import {
   buildCustomReminderDate,
   buildMobileMonthCalendar,
   deriveVideoEmbedInfo,
+  formatMobilePlatformLabel,
   formatPostDetailTitleAndDesc,
   formatRemindTimeAndZone,
   getPreviewMediaImages,
@@ -494,6 +495,22 @@ export default function ItemDetailScreen() {
     };
   }, [activeSlideUri, imageRatios]);
 
+  function openInSafariSheetDirect(rawInput?: string | null) {
+    const rawUrl = String(rawInput ?? item?.url ?? "").trim();
+    if (!/^https?:\/\/[^\s"'<>]+$/i.test(rawUrl)) {
+      Alert.alert("ลิงก์ไม่ปลอดภัย", "อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น");
+      return;
+    }
+    void WebBrowser.openBrowserAsync(rawUrl, {
+      presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+      controlsColor: theme.accent,
+    }).catch(() => {
+      void Linking.openURL(rawUrl).catch(() => {
+        Alert.alert("ไม่สามารถเปิดลิงก์ได้", "กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง");
+      });
+    });
+  }
+
   function openExternalUrlSafe(rawInput?: string | null, options?: { forceExternal?: boolean }) {
     const rawUrl = String(rawInput ?? item?.url ?? "").trim();
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(rawUrl)) {
@@ -501,14 +518,7 @@ export default function ItemDetailScreen() {
       return;
     }
     if (videoPreviewMode === "sheet" && !options?.forceExternal) {
-      void WebBrowser.openBrowserAsync(rawUrl, {
-        presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
-        controlsColor: theme.accent,
-      }).catch(() => {
-        void Linking.openURL(rawUrl).catch(() => {
-          Alert.alert("ไม่สามารถเปิดลิงก์ได้", "กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง");
-        });
-      });
+      openInSafariSheetDirect(rawUrl);
       return;
     }
     void Linking.openURL(rawUrl).catch(() => {
@@ -1000,7 +1010,7 @@ export default function ItemDetailScreen() {
   const currentStatus = String(item.status || "inbox").toLowerCase();
   const isSeen = currentStatus === "done" || currentStatus === "read";
   const isPrivate = isPrivateOrRestrictedItem(item);
-  const platBadge = inferMobilePlatform(item) || inferMobileDomain(item.url) || "Web";
+  const platBadge = formatMobilePlatformLabel(item) || inferMobileDomain(item.url) || "Web";
   const { displayTitle } = formatPostDetailTitleAndDesc(item);
   const originalDescription = resolveOriginalDescription(item);
   const showDescToggle = originalDescription.length > 130 || originalDescription.includes("\n");
@@ -1462,25 +1472,6 @@ export default function ItemDetailScreen() {
                       : "แตะเพื่อเล่น"}
                 </Text>
               </View>
-              <Pressable
-                style={styles.zoomBtn}
-                hitSlop={8}
-                onPress={(e) => {
-                  e?.stopPropagation?.();
-                  handleToggleVideoPreviewMode();
-                }}
-              >
-                <View style={styles.inlineIconRow}>
-                  <Ionicons
-                    name={videoPreviewMode === "sheet" ? "browsers-outline" : "play-circle-outline"}
-                    size={12}
-                    color="#FFFFFF"
-                  />
-                  <Text style={styles.zoomBtnText}>
-                    {videoPreviewMode === "sheet" ? "โหมด: Safari Sheet" : "โหมด: เล่นในแอป"}
-                  </Text>
-                </View>
-              </Pressable>
             </Pressable>
           )
         ) : totalSlides >= 2 ? (
@@ -1558,8 +1549,44 @@ export default function ItemDetailScreen() {
             <Text style={styles.privateSub}>
               โพสต์นี้เป็นแบบส่วนตัว (Private) หรือถูกจำกัดสิทธิ์การเข้าถึง กรุณากดเปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา
             </Text>
+            <Pressable
+              style={[styles.privateSheetBtn, { backgroundColor: theme.accent }]}
+              onPress={() => openInSafariSheetDirect(item.url)}
+            >
+              <Ionicons name="browsers-outline" size={14} color="#FFFFFF" />
+              <Text style={styles.privateSheetBtnText}>เปิดด้วย Safari Sheet</Text>
+            </Pressable>
           </View>
         ) : null}
+
+        {/* Preview Mode Switcher Pill (FIX-02: accessible for all post types below preview box) */}
+        <View style={styles.previewModeRow}>
+          <Pressable
+            style={[
+              styles.previewModePill,
+              videoPreviewMode === "sheet" && {
+                borderColor: theme.softBorder,
+                backgroundColor: theme.soft,
+              },
+            ]}
+            hitSlop={6}
+            onPress={handleToggleVideoPreviewMode}
+          >
+            <Ionicons
+              name={videoPreviewMode === "sheet" ? "browsers-outline" : "play-circle-outline"}
+              size={14}
+              color={videoPreviewMode === "sheet" ? theme.accentText : ink.inkSecondary}
+            />
+            <Text
+              style={[
+                styles.previewModePillText,
+                videoPreviewMode === "sheet" && { color: theme.accentText, fontWeight: "700" },
+              ]}
+            >
+              {videoPreviewMode === "sheet" ? "โหมด: Safari Sheet (แตะเพื่อสลับ)" : "โหมด: เล่นในแอป (แตะเพื่อสลับ)"}
+            </Text>
+          </Pressable>
+        </View>
 
         {/* Underlined Title + Meta */}
         <View style={styles.postInfoBlock}>
@@ -2429,7 +2456,7 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
       padding: 16,
       borderWidth: 1,
       borderColor: ink.dangerBorder,
-      gap: 4,
+      gap: 6,
     },
     privateTitle: {
       fontSize: 14,
@@ -2440,6 +2467,41 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
       fontSize: 13,
       color: ink.inkSecondary,
       lineHeight: 19,
+    },
+    privateSheetBtn: {
+      alignSelf: "flex-start",
+      marginTop: 6,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+    },
+    privateSheetBtnText: {
+      color: "#FFFFFF",
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    previewModeRow: {
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    previewModePill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 999,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+    },
+    previewModePillText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: ink.inkSecondary,
     },
     postInfoBlock: {
       gap: 4,

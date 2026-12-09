@@ -3570,3 +3570,34 @@ async def test_lemon8_gallery_avoids_share_card_and_feed_pollution(hermetic_isol
     assert res_fb.image_url == real_img_1
     assert res_fb.media_items == [real_img_1]
     assert feed_img_1 not in res_fb.media_items
+
+    # 3. Hydration JSON fallback when both first-meaningful-paint and twitter:image are absent
+    hydration_url = "https://www.lemon8-app.com/@creator/7569235344567124999"
+    hydration_img = "https://p16-lemon8-cross-sign.tiktokcdn.com/tos-alisg-v-a3e477-sg/hydrationPhoto1~tplv-tej9nj120t-wap-logo:1080:0.webp"
+    html_hydration = f"""
+    <html>
+      <head>
+        <title>Hydration Cafe Review | Lemon8</title>
+        <meta property="og:image" content="{share_card_url}" />
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+          {{"__DEFAULT_SCOPE__": {{"postDetail": {{"images": ["{hydration_img}"], "share_card": "{share_card_url}"}}}}}}
+        </script>
+      </head>
+      <body><main><p>คาเฟ่ลับ</p></main></body>
+    </html>
+    """
+    hermetic_isolation.set_handler(
+        lambda req: httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8"},
+            text=html_hydration,
+            request=req,
+        )
+        if str(req.url) == hydration_url
+        else handler(req)
+    )
+    res_hy = await extract_unfurl_metadata(hydration_url)
+    assert res_hy.platform == "lemon8"
+    assert res_hy.image_url == hydration_img
+    assert res_hy.media_items == [hydration_img]
+    assert share_card_url not in res_hy.media_items

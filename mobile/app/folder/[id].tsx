@@ -34,6 +34,7 @@ import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import {
   formatCardDisplayTitle,
+  formatMobilePlatformLabel,
   inferMobileDomain,
   inferMobilePlatform,
   matchesItemSearch,
@@ -687,7 +688,7 @@ export default function FolderDetailScreen() {
           renderItem={({ item }) => {
             const seen = isReadStatus(item.status);
             const thumbUri = resolveMobileThumbUrl(item);
-            const platLabel = inferMobilePlatform(item) || inferMobileDomain(item.url) || inferDomain(item.url);
+            const platLabel = formatMobilePlatformLabel(item);
             const codeBadge = String(platLabel || "WEB").slice(0, 3).toUpperCase();
 
             return (

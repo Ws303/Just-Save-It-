@@ -37,6 +37,55 @@ function renderMobileFolderCover(folder, links = [], isWatchLater = false) {
   return `<div class="pc-folder-cover-empty">${icons.folder(26)}</div>`;
 }
 
+export const WATCH_LATER_FOLDER_ID = "__watch_later__";
+
+export function isWatchLaterFolder(folder) {
+  if (!folder) return false;
+  return Boolean(
+    folder.id === WATCH_LATER_FOLDER_ID ||
+      folder.isWatchLaterVirtual ||
+      folder.name === "ยังไม่จัดหมวด" ||
+      folder.name === "รวมไว้ดูทีหลัง"
+  );
+}
+
+export function resolveFolderDetailTarget(state, folderOverride = null) {
+  if (folderOverride) {
+    if (folderOverride.name === "ยังไม่จัดหมวด") {
+      return { ...folderOverride, name: "รวมไว้ดูทีหลัง", isWatchLaterFolder: true };
+    }
+    return folderOverride;
+  }
+  const links = state?.data?.links || [];
+  const folders = state?.data?.folders || [];
+  const activeId = state?.ui?.activeFolderId;
+  if (activeId === WATCH_LATER_FOLDER_ID) {
+    const existingUncat = folders.find((f) => f.name === "ยังไม่จัดหมวด" || f.name === "รวมไว้ดูทีหลัง") || null;
+    const uncatLinks = links.filter((l) => !l.folderId || (existingUncat && l.folderId === existingUncat.id));
+    return {
+      id: WATCH_LATER_FOLDER_ID,
+      name: "รวมไว้ดูทีหลัง",
+      role: "owner",
+      isWatchLaterVirtual: true,
+      item_count: uncatLinks.length,
+    };
+  }
+  const found = getFolderById(activeId) || folders[0] || null;
+  if (found && found.name === "ยังไม่จัดหมวด") {
+    return { ...found, name: "รวมไว้ดูทีหลัง", isWatchLaterFolder: true };
+  }
+  return found;
+}
+
+export function getLinksForFolderDetail(state, folder) {
+  const links = state?.data?.links || [];
+  if (!folder) return [];
+  if (isWatchLaterFolder(folder)) {
+    return links.filter((l) => !l.folderId || l.folderId === folder.id);
+  }
+  return links.filter((l) => l.folderId === folder.id);
+}
+
 export function renderFoldersGridInner(state) {
   const { folders, links } = state.data;
   const q = (state.ui.folderSearch || "").trim().toLowerCase();
@@ -47,9 +96,9 @@ export function renderFoldersGridInner(state) {
   return `
     ${
       !hasUncatFolder && uncatLinks.length > 0 && !q
-        ? `<div class="folder-card" data-filter-chip="unread" data-filter-scope="home" data-nav="home">
+        ? `<div class="folder-card" data-open-folder="${WATCH_LATER_FOLDER_ID}">
              <div class="folder-cover-wrap">
-               ${renderMobileFolderCover({ id: "__watch_later__", name: "รวมไว้ดูทีหลัง" }, links, true)}
+               ${renderMobileFolderCover({ id: WATCH_LATER_FOLDER_ID, name: "รวมไว้ดูทีหลัง" }, links, true)}
              </div>
              <p class="folder-name">รวมไว้ดูทีหลัง</p>
              <p class="folder-meta">${uncatLinks.length} ลิงก์ · ยังไม่จัดหมวด</p>
@@ -61,13 +110,20 @@ export function renderFoldersGridInner(state) {
         const isWatchLater = f.name === "ยังไม่จัดหมวด" || f.name === "รวมไว้ดูทีหลัง";
         const displayName = f.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : f.name;
         const isSharedNonOwner = Boolean(f.role && String(f.role).toLowerCase() !== "owner");
-        const shareText = f.sharedCount > 0 ? `แชร์กับ ${f.sharedCount} คน` : isSharedNonOwner ? "โฟลเดอร์ที่แชร์" : "ส่วนตัว";
+        const shareText = isWatchLater
+          ? "ยังไม่จัดหมวด"
+          : f.sharedCount > 0
+            ? `แชร์กับ ${f.sharedCount} คน`
+            : isSharedNonOwner
+              ? "โฟลเดอร์ที่แชร์"
+              : "ส่วนตัว";
+        const cardCount = isWatchLater ? getLinksForFolderDetail(state, f).length : getFolderCount(f);
         return `
         <div class="folder-card" data-open-folder="${escHtml(f.id)}">
           <div class="folder-cover-wrap">
             ${renderMobileFolderCover(f, links, isWatchLater)}
             ${
-              !isSharedNonOwner
+              !isSharedNonOwner && !isWatchLater
                 ? `<button
                      type="button"
                      class="folder-edit-circle"
@@ -80,7 +136,7 @@ export function renderFoldersGridInner(state) {
             }
           </div>
           <p class="folder-name">${escHtml(displayName)}</p>
-          <p class="folder-meta">${getFolderCount(f)} ลิงก์ · ${shareText}</p>
+          <p class="folder-meta">${cardCount} ลิงก์ · ${shareText}</p>
         </div>`;
       })
       .join("")}
@@ -88,9 +144,9 @@ export function renderFoldersGridInner(state) {
 }
 
 export function renderFolderDetailLinksInner(state, folderOverride = null) {
-  const folder = folderOverride || getFolderById(state.ui.activeFolderId) || state.data.folders[0];
+  const folder = resolveFolderDetailTarget(state, folderOverride);
   if (!folder) return "";
-  const folderLinks = state.data.links.filter((l) => l.folderId === folder.id);
+  const folderLinks = getLinksForFolderDetail(state, folder);
   const filtered = filterLinks(folderLinks, state.ui.folderDetailSearch, state.ui.folderDetailFilter);
   return filtered.length === 0
     ? `<div class="ai-summary-card" style="text-align:center;color:var(--ink-secondary);">
@@ -153,13 +209,14 @@ export function computeWebFolderShareState(folder, memberBundle = null) {
 }
 
 export function renderFolderDetailScreen(state) {
-  const folder = getFolderById(state.ui.activeFolderId) || state.data.folders[0];
+  const folder = resolveFolderDetailTarget(state);
   if (!folder) {
     return `<div class="app-pad"><button class="btn-outline-pill" data-nav="folders">กลับหน้าโฟลเดอร์</button></div>`;
   }
-  const count = getFolderCount(folder);
+  const isWatchLater = isWatchLaterFolder(folder);
+  const count = isWatchLater ? getLinksForFolderDetail(state, folder).length : getFolderCount(folder);
 
-  const memberBundle = state.ui.folderMembers?.[folder.id] || null;
+  const memberBundle = isWatchLater ? null : (state.ui.folderMembers?.[folder.id] || null);
   const { isOwner, shareCount, cached } = computeWebFolderShareState(folder, memberBundle);
 
   return `
@@ -172,7 +229,7 @@ export function renderFolderDetailScreen(state) {
           </h1>
         </div>
         ${
-          isOwner
+          isOwner && !isWatchLater
             ? `<div style="display:flex;align-items:center;gap:6px;">
                  <button type="button" class="btn-outline-pill" style="height:36px;padding:0 14px;font-size:13px;" data-open-invite-sheet="${escHtml(folder.id)}">
                    เชิญเพื่อน
@@ -182,7 +239,7 @@ export function renderFolderDetailScreen(state) {
         }
       </div>
 
-      ${(() => {
+      ${isWatchLater ? "" : (() => {
         const userInitial = (state.data.user?.displayName || state.data.user?.email || "U")
           .trim()
           .charAt(0)

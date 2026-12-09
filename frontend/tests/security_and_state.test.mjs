@@ -849,3 +849,177 @@ test("Social profiles/pages saving, TikTok photo DOM/title, YouTube community po
   assert.match(ttShortPhotoHtml, /1\/2/);
 });
 
+test("FIX-05: supabaseAuth.refreshSession returns status 0 on transient network errors and reuses fresh SDK session", async () => {
+  const { supabaseAuth, __setSupabaseClientForTests } = await import("../src/services/supabaseAuth.js");
+  const makeFakeJwt = (expSec) => {
+    const hdr = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+    const pay = Buffer.from(JSON.stringify({ sub: "u-fix05", email: "fix05@example.com", exp: expSec })).toString("base64url");
+    return `${hdr}.${pay}.sig`;
+  };
+
+  try {
+    // 1. Fresh SDK session (exp > now + 120) is reused without calling client.auth.refreshSession
+    let sdkRefreshCalled = 0;
+    const freshToken = makeFakeJwt(Math.floor(Date.now() / 1000) + 1800);
+    __setSupabaseClientForTests({
+      auth: {
+        async getSession() {
+          return {
+            data: {
+              session: {
+                access_token: freshToken,
+                refresh_token: "rt-sdk-fresh",
+                user: { id: "u-fix05", email: "fix05@example.com" },
+              },
+            },
+          };
+        },
+        async refreshSession() {
+          sdkRefreshCalled += 1;
+          return { data: null, error: { message: "should not run", status: 500 } };
+        },
+      },
+    });
+    const reusedRes = await supabaseAuth.refreshSession({}, "rt-stale-store");
+    assert.equal(reusedRes.ok, true);
+    assert.equal(reusedRes.status, 200);
+    assert.equal(reusedRes.data.access_token, freshToken);
+    assert.equal(sdkRefreshCalled, 0);
+
+    // 2. Transient network error (TypeError / AuthRetryableFetchError) returns status 0 (not 401)
+    let seenArgs = [];
+    __setSupabaseClientForTests({
+      auth: {
+        async getSession() {
+          return { data: { session: { access_token: makeFakeJwt(Math.floor(Date.now() / 1000) - 60), refresh_token: "rt-sdk" } } };
+        },
+        async refreshSession(...args) {
+          seenArgs = args;
+          const err = new Error("Failed to fetch");
+          err.name = "AuthRetryableFetchError";
+          return { data: null, error: err };
+        },
+      },
+    });
+    const transientRes = await supabaseAuth.refreshSession({}, "rt-stale-store");
+    assert.equal(transientRes.ok, false);
+    assert.equal(transientRes.status, 0);
+    assert.equal(seenArgs.length, 0, "must call sdk refreshSession() without stale refresh_token when SDK already holds one");
+
+    // 3. Explicit 400/401 invalid_grant remains non-zero error status
+    __setSupabaseClientForTests({
+      auth: {
+        async getSession() {
+          return { data: { session: null } };
+        },
+        async refreshSession() {
+          return { data: null, error: { message: "Invalid Refresh Token", status: 400 } };
+        },
+      },
+    });
+    const invalidRes = await supabaseAuth.refreshSession({}, "rt-revoked");
+    assert.equal(invalidRes.ok, false);
+    assert.equal(invalidRes.status, 400);
+  } finally {
+    __setSupabaseClientForTests(null);
+  }
+});
+
+test("FIX-03 & FIX-08: Watch Later opens folderDetail matching Figma 401:2715/404:2952 and PC uses 2-col .pc-link-grid", async () => {
+  const { renderWebView, renderPcHomeLinksSectionInner, renderPcFolderDetailLinksInner } = await import("../src/screens/webExtension.js");
+  const {
+    WATCH_LATER_FOLDER_ID,
+    renderFoldersGridInner,
+    renderFolderDetailScreen,
+  } = await import("../src/screens/folders.js");
+
+  const prevFolders = store.state.data.folders;
+  const prevLinks = store.state.data.links;
+  const prevScreen = store.state.ui.screen;
+  const prevPcSection = store.state.ui.pcSection;
+  const prevActiveFolderId = store.state.ui.activeFolderId;
+
+  try {
+    store.state.data.folders = [
+      { id: "f-work", name: "งาน", item_count: 1, role: "owner" },
+    ];
+    store.state.data.links = [
+      {
+        id: "l-uncat-1",
+        title: "Uncat Link One",
+        url: "https://example.com/uncat1",
+        platform: "Web",
+        folderId: null,
+        status: "unread",
+      },
+      {
+        id: "l-cat-1",
+        title: "Work Link One",
+        url: "https://example.com/work1",
+        platform: "Web",
+        folderId: "f-work",
+        status: "unread",
+      },
+    ];
+
+    // 1. Mobile folders grid & PC Home/Folders render data-open-folder="__watch_later__"
+    const mobileGridHtml = renderFoldersGridInner(store.state);
+    assert.match(mobileGridHtml, /data-open-folder="__watch_later__"/);
+
+    store.state.ui.screen = "home";
+    store.state.ui.pcSection = "home";
+    const pcHomeHtml = renderWebView(store.state);
+    assert.match(pcHomeHtml, /data-open-folder="__watch_later__"/);
+
+    const pcHomeLinksHtml = renderPcHomeLinksSectionInner(store.state);
+    assert.match(pcHomeLinksHtml, /class="pc-link-grid"/);
+    assert.doesNotMatch(pcHomeLinksHtml, /class="pc-link-list"/);
+
+    store.state.ui.pcSection = "folders";
+    const pcFoldersHtml = renderWebView(store.state);
+    assert.match(pcFoldersHtml, /data-open-folder="__watch_later__"/);
+
+    // 2. Opening __watch_later__ in PC & Mobile folderDetail hides invite & shared-bar (Figma 401:2715 / 404:2952)
+    store.state.ui.activeFolderId = WATCH_LATER_FOLDER_ID;
+    store.state.ui.pcSection = "folderDetail";
+    const pcDetailHtml = renderWebView(store.state);
+    assert.match(pcDetailHtml, /รวมไว้ดูทีหลัง/);
+    assert.match(pcDetailHtml, /Uncat Link One/);
+    assert.doesNotMatch(pcDetailHtml, /Work Link One/);
+    assert.doesNotMatch(pcDetailHtml, /data-open-invite-sheet=/);
+    assert.doesNotMatch(pcDetailHtml, /class="shared-bar"/);
+
+    const pcFolderLinksHtml = renderPcFolderDetailLinksInner(store.state);
+    assert.match(pcFolderLinksHtml, /class="pc-link-grid"/);
+    assert.doesNotMatch(pcFolderLinksHtml, /class="pc-link-list"/);
+
+    store.state.ui.screen = "folderDetail";
+    const mobileDetailHtml = renderFolderDetailScreen(store.state);
+    assert.match(mobileDetailHtml, /รวมไว้ดูทีหลัง/);
+    assert.match(mobileDetailHtml, /Uncat Link One/);
+    assert.doesNotMatch(mobileDetailHtml, /Work Link One/);
+    assert.doesNotMatch(mobileDetailHtml, /data-open-invite-sheet=/);
+    assert.doesNotMatch(mobileDetailHtml, /class="shared-bar"/);
+
+    // 3. FIX-01: Lemon8 label on Web matches Figma plain text style
+    const { inferPlatform, formatPlatformDisplayName } = await import("../src/state/store.js");
+    assert.deepEqual(inferPlatform("https://www.lemon8-app.com/@creator/7332020887006544385"), {
+      platform: "Lemon8",
+      domain: "lemon8-app.com",
+    });
+    assert.equal(formatPlatformDisplayName("lemon8", "https://www.lemon8-app.com/@creator/1"), "Lemon8");
+    const lemonCardHtml = renderLinkCard(
+      { id: "l-l8", title: "Lemon8 Cafe", platform: "lemon8", url: "https://www.lemon8-app.com/@creator/1", status: "unread" },
+      { variant: "pc-row" }
+    );
+    assert.match(lemonCardHtml, />Lemon8</);
+  } finally {
+    store.state.data.folders = prevFolders;
+    store.state.data.links = prevLinks;
+    store.state.ui.screen = prevScreen;
+    store.state.ui.pcSection = prevPcSection;
+    store.state.ui.activeFolderId = prevActiveFolderId;
+  }
+});
+
+

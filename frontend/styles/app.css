@@ -6118,6 +6118,8 @@ a {
 }
 
 .pc-link-row {
+  min-width: 0;
+  overflow: hidden;
   background: var(--bg-surface);
   border: 1px solid var(--border-card);
   border-radius: 13px;

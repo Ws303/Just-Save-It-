@@ -551,18 +551,40 @@ export async function exchangeOAuthCode(code: string): Promise<ApiResult<StoredS
   }
 }
 
+function decodeBase64Utf8(b64: string): string {
+  if (typeof atob === "function") {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(bytes);
+    return bin;
+  }
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const bytes: number[] = [];
+  const clean = b64.replace(/=+$/, "");
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = chars.indexOf(clean[i]);
+    const c1 = chars.indexOf(clean[i + 1]);
+    const c2 = clean[i + 2] !== undefined ? chars.indexOf(clean[i + 2]) : -1;
+    const c3 = clean[i + 3] !== undefined ? chars.indexOf(clean[i + 3]) : -1;
+    if (c0 < 0 || c1 < 0) break;
+    const n = (c0 << 18) | (c1 << 12) | ((Math.max(0, c2) & 63) << 6) | (Math.max(0, c3) & 63);
+    bytes.push((n >> 16) & 255);
+    if (c2 >= 0) bytes.push((n >> 8) & 255);
+    if (c3 >= 0) bytes.push(n & 255);
+  }
+  const arr = new Uint8Array(bytes);
+  if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(arr);
+  return String.fromCharCode(...bytes);
+}
+
 function decodeJwtExpSeconds(token: string): number | null {
   try {
     const parts = String(token || "").split(".");
     if (parts.length !== 3) return null;
     const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-    const json =
-      typeof atob === "function"
-        ? atob(padded)
-        : typeof Buffer !== "undefined"
-          ? Buffer.from(padded, "base64").toString("utf8")
-          : "";
+    const json = decodeBase64Utf8(padded);
     if (!json) return null;
     const parsed = JSON.parse(json) as { exp?: unknown };
     return typeof parsed?.exp === "number" ? parsed.exp : null;

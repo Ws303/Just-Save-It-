@@ -1131,6 +1131,52 @@ async def _fetch_json_safely(url: str) -> Optional[Any]:
     return None
 
 
+def _extract_lemon8_hydration_images(tree: Any, html_text: str) -> list[str]:
+    """Extract non-share_card Lemon8 image URLs from hydration JSON scripts as fallback."""
+    urls: list[str] = []
+    seen: set[str] = set()
+    allowed_cdn = ("lemon8", "tiktokcdn", "ibyteimg", "byteoversea")
+
+    def _walk(obj: Any) -> None:
+        if isinstance(obj, str):
+            s = obj.strip()
+            low = s.lower()
+            if (
+                s.startswith(("http://", "https://"))
+                and "share_card" not in low
+                and any(tok in low for tok in allowed_cdn)
+                and any(ext in low for ext in (".webp", ".jpg", ".jpeg", ".png", "tos-"))
+                and s not in seen
+            ):
+                seen.add(s)
+                urls.append(s)
+        elif isinstance(obj, list):
+            for entry in obj:
+                _walk(entry)
+        elif isinstance(obj, dict):
+            for k, val in obj.items():
+                if str(k).lower() in ("share_card", "sharecard", "avatar", "avatar_url"):
+                    continue
+                _walk(val)
+
+    for script_id in ("__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"):
+        node = tree.css_first(f'script#{script_id}')
+        raw = node.text(strip=True) if node is not None else ""
+        if raw:
+            try:
+                _walk(json.loads(raw))
+            except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                logger.debug("Lemon8 hydration script parse skipped: %s", exc)
+    if not urls and html_text:
+        m = re.search(r'window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*;?\s*</script>', html_text, re.DOTALL)
+        if m:
+            try:
+                _walk(json.loads(m.group(1)))
+            except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                logger.debug("Lemon8 initial state parse skipped: %s", exc)
+    return urls[:10]
+
+
 def _extract_meta_content(tree: Any, attr_name: str, attr_val: str) -> Optional[str]:
     node = tree.css_first(f'meta[{attr_name}="{attr_val}"]')
     if node is None:
@@ -1448,6 +1494,8 @@ def _parse_html_metadata(
                         tw_img = clean_text_field(raw_val, unescape_html=True) if raw_val else None
                         if tw_img and "share_card" not in tw_img.lower():
                             lemon8_imgs.append(tw_img)
+            if not lemon8_imgs:
+                lemon8_imgs.extend(_extract_lemon8_hydration_images(tree, html_text))
             if lemon8_imgs:
                 for l_img in lemon8_imgs:
                     image_candidates.append((l_img, None, None))

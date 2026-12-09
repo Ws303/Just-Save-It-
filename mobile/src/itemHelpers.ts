@@ -1169,9 +1169,25 @@ export function inferMobilePlatform(item: Pick<ThumbSourceLike, "platform" | "ur
   if (/facebook\.com|fb\.watch|fb\.com/.test(urlLower)) return "facebook";
   if (/twitter\.com|x\.com/.test(urlLower)) return "x";
   if (/reddit\.com|redd\.it/.test(urlLower)) return "reddit";
+  if (/lemon8-app\.com/.test(urlLower)) return "lemon8";
   if (/vimeo\.com/.test(urlLower)) return "vimeo";
   if (/spotify\.com/.test(urlLower)) return "spotify";
   return "web";
+}
+
+export function formatMobilePlatformLabel(item: Pick<ThumbSourceLike, "platform" | "url">): string {
+  const plat = inferMobilePlatform(item);
+  if (plat === "lemon8") return "Lemon8";
+  if (plat === "youtube") return "YouTube";
+  if (plat === "tiktok") return "TikTok";
+  if (plat === "instagram") return "Instagram";
+  if (plat === "facebook") return "Facebook";
+  if (plat === "x") return "X";
+  if (plat === "reddit") return "Reddit";
+  if (plat === "vimeo") return "Vimeo";
+  if (plat === "spotify") return "Spotify";
+  if (plat === "web") return inferMobileDomain(item.url) || "Web";
+  return plat;
 }
 
 export function inferMobileContentType(item: ThumbSourceLike): "video" | "image" | "social" | "article" {

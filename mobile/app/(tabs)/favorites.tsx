@@ -17,7 +17,7 @@ import {
   type LocalSyncOccurrence,
 } from "../../src/api";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
-import { formatCardDisplayTitle, inferMobilePlatform } from "../../src/itemHelpers";
+import { formatCardDisplayTitle, formatMobilePlatformLabel } from "../../src/itemHelpers";
 import { useAppColors } from "../../src/useAppColors";
 import {
   planIosLocalNotifications,
@@ -173,7 +173,7 @@ export default function FavoritesScreen() {
               onPress={() => router.push(`/item/${encodeURIComponent(item.id)}`)}
             >
               <View style={styles.cardTop}>
-                <Text style={styles.platform}>{inferMobilePlatform(item) || "web"}</Text>
+                <Text style={styles.platform}>{formatMobilePlatformLabel(item)}</Text>
                 <Pressable onPress={() => void removeFavorite(item)}>
                   <Ionicons name="heart" size={18} color={theme.accent} />
                 </Pressable>

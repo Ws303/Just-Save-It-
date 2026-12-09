@@ -2,7 +2,7 @@
  * Shared UI primitives: Bottom Nav · Rounded, Filter Chips, Link Card, and Post Action Dialogs.
  */
 import { icons, escHtml, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { getFolderById } from "../state/store.js";
+import { getFolderById, formatPlatformDisplayName } from "../state/store.js";
 import { formatCardDisplayTitle } from "./links.js";
 
 export function renderBottomNav(activeTab) {
@@ -128,7 +128,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
           ${thumbImg ? `<img src="${escHtml(thumbImg)}" alt="" />` : ""}
         </div>
         <div class="figma-link-main" data-open-link="${safeId}">
-          <div class="figma-link-platform">${escHtml(item.platform || "Web")}</div>
+          <div class="figma-link-platform">${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")}</div>
           <div class="figma-link-title">${escHtml(cardTitle)}</div>
           <div class="figma-link-meta">${escHtml(folder?.name || "ยังไม่จัดหมวด")} · ${statusLabel}</div>
         </div>
@@ -154,7 +154,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
       >
         <div class="pc-link-thumb">${thumbImg ? `<img src="${escHtml(thumbImg)}" alt="" />` : `<span>${escHtml(code)}</span>`}</div>
         <div class="pc-link-info">
-          <span class="pc-link-platform">${escHtml(item.platform || "Web")}</span>
+          <span class="pc-link-platform">${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")}</span>
           <strong class="pc-link-title">${escHtml(cardTitle)}</strong>
           <span class="pc-link-meta">${escHtml(folder?.name || "ทั่วไป")} · ${statusLabel}</span>
         </div>
@@ -185,7 +185,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
         }
       </div>
       <div class="link-body" data-open-link="${safeId}">
-        <p class="link-platform" style="margin:0;">${escHtml(item.platform)}</p>
+        <p class="link-platform" style="margin:0;">${escHtml(formatPlatformDisplayName(item.platform, item.url))}</p>
         <p class="link-title">${escHtml(cardTitle)}</p>
         <p class="link-sub">
           <span>${escHtml(folderLabel)} · ${statusLabel}</span>

@@ -5,7 +5,7 @@
  */
 import { AI_PROVIDER_PRESETS, COVER_CHOICES } from "../data/seed.js";
 import { safeHrefUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { store, generateUuid, inferPlatform, getFolderById, getLinkById, filterLinks, buildFolderInviteUrl } from "../state/store.js";
+import { store, generateUuid, inferPlatform, formatPlatformDisplayName, getFolderById, getLinkById, filterLinks, buildFolderInviteUrl } from "../state/store.js";
 import { getAuthMode } from "./routeGuard.js";
 import { buildAuthRedirectUrl, extractClaimsSummary, supabaseAuth } from "./supabaseAuth.js";
 import { disableWebPush } from "./pushClient.js";
@@ -369,7 +369,7 @@ export function mapBackendItemToUi(item, reminderMap = {}) {
   return {
     id: item.id,
     folderId: item.folder_id ?? null,
-    platform: item.platform || inferredPlat,
+    platform: formatPlatformDisplayName(item.platform, item.url) || inferredPlat,
     url: item.url,
     canonicalUrl: item.canonical_url || null,
     domain,

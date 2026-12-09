@@ -46,12 +46,29 @@ export function inferPlatform(urlStr) {
   if (low.includes("x.com") || low.includes("twitter.com")) {
     return { platform: "X", domain: "x.com" };
   }
+  if (low.includes("lemon8-app.com")) {
+    return { platform: "Lemon8", domain: "lemon8-app.com" };
+  }
   try {
     const u = new URL(urlStr.startsWith("http") ? urlStr : `https://${urlStr}`);
     return { platform: "Web", domain: u.hostname.replace(/^www\./, "") };
   } catch {
     return { platform: "Web", domain: "sharely.link" };
   }
+}
+
+export function formatPlatformDisplayName(rawPlatform, url = "") {
+  const clean = String(rawPlatform || "").trim();
+  const low = clean.toLowerCase();
+  if (low === "lemon8") return "Lemon8";
+  if (low === "youtube") return "YouTube";
+  if (low === "tiktok") return "TikTok";
+  if (low === "instagram") return "Instagram";
+  if (low === "facebook") return "Facebook";
+  if (low === "x" || low === "twitter") return "X";
+  if (low === "reddit") return "Reddit";
+  if (clean) return clean;
+  return inferPlatform(url).platform;
 }
 
 const seed = loadPersistedData();

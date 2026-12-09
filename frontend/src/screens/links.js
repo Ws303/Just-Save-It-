@@ -6,7 +6,7 @@
  * - Spec 2B Reminder Bottom Sheet: 319:5142 + compact recurrence row (once / every_n_days)
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { getFolderById, getLinkById, buildMonthCalendarDays } from "../state/store.js";
+import { getFolderById, getLinkById, buildMonthCalendarDays, formatPlatformDisplayName } from "../state/store.js";
 
 const EMBED_ALLOWLIST_RULES = [
   { hosts: ["youtube.com", "www.youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"], exact: false, check: (p) => p.startsWith("/embed/") },
@@ -1294,7 +1294,7 @@ export function renderLinkDetailScreen(state) {
             <span class="figma-detail-ext-icon">${icons.externalLink(18)}</span>
           </a>
           <p class="figma-detail-post-meta">
-            ${escHtml(item.platform || "Web")} · ${escHtml(item.savedAgo || "เมื่อสักครู่")} · ${escHtml(folder?.name || "ทั่วไป")}
+            ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(item.savedAgo || "เมื่อสักครู่")} · ${escHtml(folder?.name || "ทั่วไป")}
           </p>
         </div>
 
@@ -1431,7 +1431,7 @@ export function renderSavedPreviewScreen(state) {
             <h2 class="figma-detail-post-title-link" style="text-decoration:none;cursor:pointer;" data-open-link="${escHtml(item.id)}">
               ${escHtml(displayTitle)}
             </h2>
-            <p class="figma-detail-post-meta">${escHtml(item.platform)} · โฟลเดอร์${escHtml(folder?.name || "ทั่วไป")}</p>
+            <p class="figma-detail-post-meta">${escHtml(formatPlatformDisplayName(item.platform, item.url))} · โฟลเดอร์${escHtml(folder?.name || "ทั่วไป")}</p>
           </div>
 
           ${renderOriginalDescriptionBlock(item, state.ui)}

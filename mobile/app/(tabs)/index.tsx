@@ -40,6 +40,7 @@ import {
   formatCardDisplayTitle,
   formatRemindTimeAndZone,
   getSocialPostLinkWarning,
+  formatMobilePlatformLabel,
   inferMobileDomain,
   inferMobilePlatform,
   isGenericOrNoisyTitle,
@@ -765,7 +766,7 @@ export default function HomeFeedScreen() {
           renderItem={({ item }) => {
             const seen = isReadStatus(item.status);
             const thumbUri = resolveMobileThumbUrl(item);
-            const platLabel = inferMobilePlatform(item) || inferMobileDomain(item.url) || inferDomain(item.url);
+            const platLabel = formatMobilePlatformLabel(item);
             const folderLabel = (item.folder_id && folderNameById.get(item.folder_id)) || "ยังไม่จัดหมวด";
             const codeBadge = String(platLabel || "WEB").slice(0, 3).toUpperCase();
 
