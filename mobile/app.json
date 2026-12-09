@@ -58,7 +58,7 @@
     },
     "web": {
       "bundler": "metro",
-      "output": "single",
+      "output": "static",
       "favicon": "./assets/icon.png"
     },
     "plugins": [

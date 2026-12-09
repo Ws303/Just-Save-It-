@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  Easing,
   Image,
   KeyboardAvoidingView,
   LayoutChangeEvent,
@@ -136,7 +137,7 @@ export default function ItemDetailScreen() {
   const { id, folderId } = useLocalSearchParams<{ id: string; folderId?: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
   const { ink, theme } = useAppColors();
 
@@ -194,13 +195,17 @@ export default function ItemDetailScreen() {
   const androidPanActiveRef = useRef(false);
   const androidDragStartEdgeRef = useRef({ atTop: false, atBottom: false });
   const androidPullOffset = useRef(new Animated.Value(0)).current;
+  const pageSlideY = useRef(new Animated.Value(0)).current;
+  const pendingSlideDirRef = useRef<"prev" | "next" | null>(null);
+  const windowHeightRef = useRef(windowHeight);
+  windowHeightRef.current = windowHeight;
   const navMetaRef = useRef<{
     count: number;
     idx: number;
     prevNavId: string | null;
     nextNavId: string | null;
   }>({ count: 0, idx: -1, prevNavId: null, nextNavId: null });
-  const goToAdjacentItemRef = useRef<(targetId: string | null) => void>(() => {});
+  const goToAdjacentItemRef = useRef<(targetId: string | null, direction: "prev" | "next") => void>(() => {});
   activeIdRef.current = id;
 
   const setPullStateIfChanged = (next: PullEdgeState) => {
@@ -295,12 +300,12 @@ export default function ItemDetailScreen() {
         resetAndroidPullOffset(true);
         if (meta.count <= 1 || meta.idx < 0) return;
         if ((currentState === "ready_prev" || (gs.dy >= PULL_EDGE_TRIGGER_PX && atTop)) && meta.prevNavId) {
-          goToAdjacentItemRef.current(meta.prevNavId);
+          goToAdjacentItemRef.current(meta.prevNavId, "prev");
         } else if (
           (currentState === "ready_next" || (gs.dy <= -PULL_EDGE_TRIGGER_PX && atBottom)) &&
           meta.nextNavId
         ) {
-          goToAdjacentItemRef.current(meta.nextNavId);
+          goToAdjacentItemRef.current(meta.nextNavId, "next");
         }
       },
       onPanResponderTerminate: () => {
@@ -335,7 +340,6 @@ export default function ItemDetailScreen() {
     setWebViewLoading(false);
     setWebViewError(false);
     setFailedCoverUri("");
-    navLockRef.current = false;
     isDraggingScrollRef.current = false;
     androidPanActiveRef.current = false;
     androidDragStartEdgeRef.current = { atTop: false, atBottom: false };
@@ -346,6 +350,25 @@ export default function ItemDetailScreen() {
     pullEdgeStateRef.current = "none";
     setPullEdgeState("none");
     scrollRef.current?.scrollTo({ y: 0, animated: false });
+    const slideDir = pendingSlideDirRef.current;
+    if (slideDir) {
+      pendingSlideDirRef.current = null;
+      const slideDist = Math.max(400, windowHeightRef.current);
+      pageSlideY.stopAnimation();
+      pageSlideY.setValue(slideDir === "next" ? slideDist : -slideDist);
+      Animated.timing(pageSlideY, {
+        toValue: 0,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        if (mountedRef.current) navLockRef.current = false;
+      });
+    } else {
+      pageSlideY.stopAnimation();
+      pageSlideY.setValue(0);
+      navLockRef.current = false;
+    }
     const mem = getMemoryCachedWorkspace();
     if (!mem?.items?.length) {
       void loadCachedWorkspace()
@@ -1001,14 +1024,23 @@ export default function ItemDetailScreen() {
   const navIdx = id ? navIds.indexOf(id) : -1;
   const prevNavId = navIdx > 0 ? navIds[navIdx - 1] : null;
   const nextNavId = navIdx >= 0 && navIdx < navIds.length - 1 ? navIds[navIdx + 1] : null;
-  const goToAdjacentItem = (targetId: string | null) => {
+  const goToAdjacentItem = (targetId: string | null, direction: "prev" | "next") => {
     if (!targetId || navLockRef.current) return;
     navLockRef.current = true;
-    router.replace(
-      folderId
-        ? (`/item/${encodeURIComponent(targetId)}?folderId=${encodeURIComponent(folderId)}` as never)
-        : (`/item/${encodeURIComponent(targetId)}` as never),
-    );
+    pendingSlideDirRef.current = direction;
+    const slideDist = Math.max(400, windowHeightRef.current);
+    const exitToY = direction === "next" ? -slideDist : slideDist;
+    pageSlideY.stopAnimation();
+    Animated.timing(pageSlideY, {
+      toValue: exitToY,
+      duration: 150,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => {
+      if (!mountedRef.current) return;
+      pageSlideY.setValue(direction === "next" ? slideDist : -slideDist);
+      router.setParams({ id: targetId });
+    });
   };
   navMetaRef.current = {
     count: navIds.length,
@@ -1084,9 +1116,9 @@ export default function ItemDetailScreen() {
       setPullStateIfChanged("none");
       const { topOverscroll, bottomOverscroll } = getOverscrollDistances(e.nativeEvent);
       if (topOverscroll >= PULL_EDGE_TRIGGER_PX && topOverscroll >= bottomOverscroll && prevNavId) {
-        goToAdjacentItem(prevNavId);
+        goToAdjacentItem(prevNavId, "prev");
       } else if (bottomOverscroll >= PULL_EDGE_TRIGGER_PX && nextNavId) {
-        goToAdjacentItem(nextNavId);
+        goToAdjacentItem(nextNavId, "next");
       }
       return;
     }
@@ -1100,14 +1132,14 @@ export default function ItemDetailScreen() {
         vy >= ANDROID_EDGE_FLICK_VELOCITY &&
         prevNavId
       ) {
-        goToAdjacentItem(prevNavId);
+        goToAdjacentItem(prevNavId, "prev");
       } else if (
         androidDragStartEdgeRef.current.atBottom &&
         y >= Math.max(0, maxY - EDGE_SCROLL_TOLERANCE_PX) &&
         vy <= -ANDROID_EDGE_FLICK_VELOCITY &&
         nextNavId
       ) {
-        goToAdjacentItem(nextNavId);
+        goToAdjacentItem(nextNavId, "next");
       }
     }
   };
@@ -1172,7 +1204,7 @@ export default function ItemDetailScreen() {
             },
         ]}
         disabled={!targetId}
-        onPress={() => goToAdjacentItem(targetId)}
+        onPress={() => goToAdjacentItem(targetId, direction)}
       >
         <Ionicons name={iconName} size={14} color={iconColor} />
         <Text
@@ -1219,9 +1251,13 @@ export default function ItemDetailScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={[styles.root, { paddingTop: Math.max(6, insets.top), backgroundColor: ink.bgApp }]}
+      style={[
+        styles.root,
+        { paddingTop: Math.max(6, insets.top), backgroundColor: ink.bgApp, overflow: "hidden" },
+      ]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
+      <Animated.View style={{ flex: 1, transform: [{ translateY: pageSlideY }] }}>
       {/* Custom Figma Detail Topbar */}
       <View style={styles.topbar}>
         <Pressable
@@ -1285,49 +1321,70 @@ export default function ItemDetailScreen() {
         {canPlayVideo ? (
           inlinePlayer ? (
             <View style={[styles.mediaContainer, { height: computedMediaHeight }]}>
-              <WebView
-                allowsInlineMediaPlayback
-                key={`${item.id}-${inlinePlayer.kind === "uri" ? inlinePlayer.uri : "html"}`}
-                source={
-                  inlinePlayer.kind === "html"
-                    ? { html: inlinePlayer.html, baseUrl: inlinePlayer.baseUrl }
-                    : { uri: inlinePlayer.uri }
-                }
-                containerStyle={styles.webViewContainer}
-                style={[styles.mediaFill, styles.webViewSurface]}
-                mediaPlaybackRequiresUserAction={false}
-                allowsFullscreenVideo
-                allowsAirPlayForMediaPlayback
-                allowsPictureInPictureMediaPlayback
-                javaScriptEnabled
-                domStorageEnabled
-                sharedCookiesEnabled
-                thirdPartyCookiesEnabled
-                userAgent={INLINE_PLAYER_UA}
-                scrollEnabled={inlinePlayer.kind === "uri"}
-                bounces={false}
-                originWhitelist={["*"]}
-                onShouldStartLoadWithRequest={(req) =>
-                  isAllowedInlinePlayerRequestUrl(String(req?.url || ""))
-                }
-                onLoadStart={() => setWebViewLoading(true)}
-                onLoadEnd={() => setWebViewLoading(false)}
-                onError={() => {
-                  setWebViewLoading(false);
-                  setWebViewError(true);
-                }}
-                onHttpError={(e) => {
-                  const code = e.nativeEvent?.statusCode ?? 0;
-                  const errUrl = String(e.nativeEvent?.url || "");
-                  if (
-                    code >= 400 &&
-                    (!errUrl || errUrl.includes("/player/v1/") || errUrl.includes("/embed"))
-                  ) {
+              {Platform.OS === "web" ? (
+                React.createElement("iframe", {
+                  key: `${item.id}-${inlinePlayer.kind === "uri" ? inlinePlayer.uri : "html"}`,
+                  src: inlinePlayer.kind === "uri" ? inlinePlayer.uri : undefined,
+                  srcDoc: inlinePlayer.kind === "html" ? inlinePlayer.html : undefined,
+                  allow: "autoplay; fullscreen; picture-in-picture",
+                  allowFullScreen: true,
+                  style: {
+                    width: "100%",
+                    height: "100%",
+                    border: "none",
+                    backgroundColor: "#000000",
+                  },
+                  onLoad: () => setWebViewLoading(false),
+                  onError: () => {
                     setWebViewLoading(false);
                     setWebViewError(true);
+                  },
+                })
+              ) : (
+                <WebView
+                  allowsInlineMediaPlayback
+                  key={`${item.id}-${inlinePlayer.kind === "uri" ? inlinePlayer.uri : "html"}`}
+                  source={
+                    inlinePlayer.kind === "html"
+                      ? { html: inlinePlayer.html, baseUrl: inlinePlayer.baseUrl }
+                      : { uri: inlinePlayer.uri }
                   }
-                }}
-              />
+                  containerStyle={styles.webViewContainer}
+                  style={[styles.mediaFill, styles.webViewSurface]}
+                  mediaPlaybackRequiresUserAction={false}
+                  allowsFullscreenVideo
+                  allowsAirPlayForMediaPlayback
+                  allowsPictureInPictureMediaPlayback
+                  javaScriptEnabled
+                  domStorageEnabled
+                  sharedCookiesEnabled
+                  thirdPartyCookiesEnabled
+                  userAgent={INLINE_PLAYER_UA}
+                  scrollEnabled={inlinePlayer.kind === "uri"}
+                  bounces={false}
+                  originWhitelist={["*"]}
+                  onShouldStartLoadWithRequest={(req) =>
+                    isAllowedInlinePlayerRequestUrl(String(req?.url || ""))
+                  }
+                  onLoadStart={() => setWebViewLoading(true)}
+                  onLoadEnd={() => setWebViewLoading(false)}
+                  onError={() => {
+                    setWebViewLoading(false);
+                    setWebViewError(true);
+                  }}
+                  onHttpError={(e) => {
+                    const code = e.nativeEvent?.statusCode ?? 0;
+                    const errUrl = String(e.nativeEvent?.url || "");
+                    if (
+                      code >= 400 &&
+                      (!errUrl || errUrl.includes("/player/v1/") || errUrl.includes("/embed"))
+                    ) {
+                      setWebViewLoading(false);
+                      setWebViewError(true);
+                    }
+                  }}
+                />
+              )}
               {webViewLoading && !webViewError ? (
                 <View style={styles.webViewLoadingOverlay} pointerEvents="none">
                   <ActivityIndicator color="#FFFFFF" />
@@ -1674,6 +1731,7 @@ export default function ItemDetailScreen() {
           </Text>
         </Pressable>
       </View>
+      </Animated.View>
 
       {/* Edit Note Dialog */}
       <Modal
