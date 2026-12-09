@@ -393,6 +393,12 @@ export function mapBackendItemToUi(item, reminderMap = {}) {
     favorite: Boolean(item.is_favorite ?? item.favorite),
     isPinned: Boolean(item.is_pinned ?? item.isPinned),
     pinnedAt: item.pinned_at ?? item.pinnedAt ?? null,
+    commentCount: Number(item.comment_count ?? item.commentCount ?? 0),
+    reactionSummary: Array.isArray(item.reaction_summary)
+      ? item.reaction_summary
+      : Array.isArray(item.reactionSummary)
+        ? item.reactionSummary
+        : [],
     tags,
     note: item.note ?? item.user_note ?? "",
     aiSummary: item.ai_summary || item.aiSummary || "",
@@ -1174,6 +1180,294 @@ export const apiClient = {
     return item;
   },
 
+  _syncLinkEngagementCounts(itemId, engagement) {
+    if (!itemId || !engagement) return;
+    const link = getLinkById(itemId);
+    if (!link) return;
+    if (Array.isArray(engagement.comments)) {
+      link.commentCount = engagement.comments.length;
+    }
+    if (Array.isArray(engagement.reactions)) {
+      link.reactionSummary = engagement.reactions.slice(0, 6).map((r) => ({
+        emoji: r.emoji,
+        count: Number(r.count || 0),
+      }));
+    }
+    saveWorkspaceCache();
+  },
+
+  async fetchItemEngagement(itemId) {
+    const startKey = getAuthContextKey();
+    const targetId = String(itemId || "").trim();
+    if (!targetId) return { ok: false, status: 400 };
+    const ui = store.state.ui;
+    const map = ui.itemEngagementById || (ui.itemEngagementById = {});
+    const prev = map[targetId] || {};
+    map[targetId] = { ...prev, loading: !prev.loaded, error: null };
+    if (!prev.loaded) store.emit();
+
+    const item = getLinkById(targetId);
+    const folder = item?.folderId ? getFolderById(item.folderId) : null;
+    const isMockShared = Boolean(
+      folder &&
+        (folder.is_shared ||
+          folder.shared ||
+          (folder.sharedCount || 0) > 0 ||
+          (folder.role && String(folder.role).toLowerCase() !== "owner"))
+    );
+    const mockRole = String(folder?.role || "owner").toLowerCase();
+
+    const res = await dispatchRequest({
+      method: "GET",
+      path: `/api/items/${encodeURIComponent(targetId)}/engagement`,
+      body: null,
+      skipUnauthRedirect: true,
+      mockHandler: () => ({
+        status: 200,
+        data: {
+          item_id: targetId,
+          folder_id: item?.folderId || null,
+          is_shared_folder: isMockShared,
+          role: isMockShared ? mockRole : null,
+          can_comment: isMockShared && mockRole !== "viewer",
+          can_react: isMockShared && mockRole !== "viewer",
+          comments: prev.comments || [],
+          reactions: prev.reactions || [],
+        },
+      }),
+    });
+    if (!isAuthContextCurrent(startKey)) return staleAuthResult();
+
+    if (res.ok && res.data) {
+      const next = {
+        loaded: true,
+        loading: false,
+        error: null,
+        itemId: targetId,
+        folderId: res.data.folder_id ?? item?.folderId ?? null,
+        isSharedFolder: Boolean(res.data.is_shared_folder),
+        role: res.data.role || null,
+        canComment: Boolean(res.data.can_comment),
+        canReact: Boolean(res.data.can_react),
+        comments: Array.isArray(res.data.comments) ? res.data.comments : [],
+        reactions: Array.isArray(res.data.reactions) ? res.data.reactions : [],
+      };
+      map[targetId] = next;
+      this._syncLinkEngagementCounts(targetId, next);
+      store.emit();
+      return { ok: true, data: next };
+    }
+    map[targetId] = { ...prev, loaded: true, loading: false, error: res.error || "โหลดความคิดเห็นไม่สำเร็จ" };
+    store.emit();
+    return res;
+  },
+
+  async createItemComment(itemId, rawBody) {
+    const startKey = getAuthContextKey();
+    const targetId = String(itemId || "").trim();
+    const bodyText = String(rawBody || "").trim();
+    if (!targetId || !bodyText) return { ok: false, status: 422, error: "กรุณาพิมพ์ข้อความก่อนส่ง" };
+    const ui = store.state.ui;
+    const map = ui.itemEngagementById || (ui.itemEngagementById = {});
+    const bucket = map[targetId] || {
+      loaded: true,
+      loading: false,
+      isSharedFolder: true,
+      canComment: true,
+      canReact: true,
+      comments: [],
+      reactions: [],
+    };
+    const tempId = `temp-${generateUuid()}`;
+    const optimisticComment = {
+      id: tempId,
+      item_id: targetId,
+      user_id: store.state.data.user?.id || "",
+      author_name: store.state.data.user?.displayName || "ฉัน",
+      author_avatar_url: null,
+      body: bodyText,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      edited_at: null,
+      can_edit: true,
+      can_delete: true,
+      _optimistic: true,
+    };
+    const prevComments = [...(bucket.comments || [])];
+    bucket.comments = [...prevComments, optimisticComment];
+    map[targetId] = bucket;
+    if (ui.commentDraftByItemId) ui.commentDraftByItemId[targetId] = "";
+    this._syncLinkEngagementCounts(targetId, bucket);
+    store.emit();
+
+    const res = await dispatchRequest({
+      method: "POST",
+      path: `/api/items/${encodeURIComponent(targetId)}/comments`,
+      body: { body: bodyText },
+      skipUnauthRedirect: true,
+      mockHandler: () => ({ status: 201, data: { ...optimisticComment, id: generateUuid(), _optimistic: false } }),
+    });
+    if (!isAuthContextCurrent(startKey)) return staleAuthResult();
+
+    if (res.ok && res.data) {
+      bucket.comments = bucket.comments.map((c) => (c.id === tempId ? res.data : c));
+      this._syncLinkEngagementCounts(targetId, bucket);
+      broadcastLocalChange("itemComment");
+      store.emit();
+      return { ok: true, data: res.data };
+    }
+    bucket.comments = prevComments;
+    if (ui.commentDraftByItemId) ui.commentDraftByItemId[targetId] = bodyText;
+    this._syncLinkEngagementCounts(targetId, bucket);
+    store.showToast(res.error || "ส่งความคิดเห็นไม่สำเร็จ");
+    store.emit();
+    return res;
+  },
+
+  async updateItemComment(itemId, commentId, rawBody) {
+    const startKey = getAuthContextKey();
+    const targetId = String(itemId || "").trim();
+    const bodyText = String(rawBody || "").trim();
+    if (!targetId || !commentId || !bodyText) {
+      return { ok: false, status: 422, error: "ข้อความคอมเมนต์ห้ามว่าง" };
+    }
+    const ui = store.state.ui;
+    const bucket = ui.itemEngagementById?.[targetId];
+    const prevComments = bucket ? bucket.comments.map((c) => ({ ...c })) : [];
+    if (bucket) {
+      bucket.comments = bucket.comments.map((c) =>
+        c.id === commentId ? { ...c, body: bodyText, edited_at: new Date().toISOString() } : c
+      );
+      ui.editingCommentId = null;
+      ui.editingCommentDraft = "";
+      store.emit();
+    }
+
+    const res = await dispatchRequest({
+      method: "PATCH",
+      path: `/api/items/${encodeURIComponent(targetId)}/comments/${encodeURIComponent(commentId)}`,
+      body: { body: bodyText },
+      skipUnauthRedirect: true,
+      mockHandler: () => ({
+        status: 200,
+        data: { ...(prevComments.find((c) => c.id === commentId) || {}), body: bodyText, edited_at: new Date().toISOString() },
+      }),
+    });
+    if (!isAuthContextCurrent(startKey)) return staleAuthResult();
+
+    if (res.ok && res.data && bucket) {
+      bucket.comments = bucket.comments.map((c) => (c.id === commentId ? res.data : c));
+      broadcastLocalChange("itemComment");
+      store.emit();
+      return { ok: true, data: res.data };
+    }
+    if (bucket) bucket.comments = prevComments;
+    store.showToast(res.error || "แก้ไขความคิดเห็นไม่สำเร็จ");
+    store.emit();
+    return res;
+  },
+
+  async deleteItemComment(itemId, commentId) {
+    const startKey = getAuthContextKey();
+    const targetId = String(itemId || "").trim();
+    const ui = store.state.ui;
+    const bucket = ui.itemEngagementById?.[targetId];
+    const prevComments = bucket ? [...bucket.comments] : [];
+    if (bucket) {
+      bucket.comments = bucket.comments.filter((c) => c.id !== commentId);
+      this._syncLinkEngagementCounts(targetId, bucket);
+      store.emit();
+    }
+
+    const res = await dispatchRequest({
+      method: "DELETE",
+      path: `/api/items/${encodeURIComponent(targetId)}/comments/${encodeURIComponent(commentId)}`,
+      body: null,
+      skipUnauthRedirect: true,
+      mockHandler: () => ({ status: 200, data: { deleted: true, item_id: targetId, comment_id: commentId } }),
+    });
+    if (!isAuthContextCurrent(startKey)) return staleAuthResult();
+
+    if (res.ok) {
+      broadcastLocalChange("itemComment");
+      store.emit();
+      return { ok: true };
+    }
+    if (bucket) {
+      bucket.comments = prevComments;
+      this._syncLinkEngagementCounts(targetId, bucket);
+    }
+    store.showToast(res.error || "ลบความคิดเห็นไม่สำเร็จ");
+    store.emit();
+    return res;
+  },
+
+  async toggleItemReaction(itemId, emoji) {
+    const startKey = getAuthContextKey();
+    const targetId = String(itemId || "").trim();
+    const cleanEmoji = String(emoji || "").trim();
+    if (!targetId || !cleanEmoji) return { ok: false, status: 422 };
+    const ui = store.state.ui;
+    const map = ui.itemEngagementById || (ui.itemEngagementById = {});
+    const bucket = map[targetId] || {
+      loaded: true,
+      loading: false,
+      isSharedFolder: true,
+      canComment: true,
+      canReact: true,
+      comments: [],
+      reactions: [],
+    };
+    const prevReactions = (bucket.reactions || []).map((r) => ({ ...r, reactors: [...(r.reactors || [])] }));
+    const existing = bucket.reactions.find((r) => r.emoji === cleanEmoji);
+    if (existing) {
+      if (existing.reacted_by_me) {
+        existing.count = Math.max(0, Number(existing.count || 0) - 1);
+        existing.reacted_by_me = false;
+        bucket.reactions = bucket.reactions.filter((r) => r.count > 0);
+      } else {
+        existing.count = Number(existing.count || 0) + 1;
+        existing.reacted_by_me = true;
+      }
+    } else {
+      bucket.reactions = [
+        ...bucket.reactions,
+        {
+          emoji: cleanEmoji,
+          count: 1,
+          reacted_by_me: true,
+          reactors: [{ user_id: store.state.data.user?.id || "", display_name: store.state.data.user?.displayName || "ฉัน" }],
+        },
+      ];
+    }
+    map[targetId] = bucket;
+    ui.emojiPickerOpenForItemId = null;
+    this._syncLinkEngagementCounts(targetId, bucket);
+    store.emit();
+
+    const res = await dispatchRequest({
+      method: "POST",
+      path: `/api/items/${encodeURIComponent(targetId)}/reactions/toggle`,
+      body: { emoji: cleanEmoji },
+      skipUnauthRedirect: true,
+      mockHandler: () => ({ status: 200, data: { item_id: targetId, emoji: cleanEmoji, active: true, reactions: bucket.reactions } }),
+    });
+    if (!isAuthContextCurrent(startKey)) return staleAuthResult();
+
+    if (res.ok && res.data && Array.isArray(res.data.reactions)) {
+      bucket.reactions = res.data.reactions;
+      this._syncLinkEngagementCounts(targetId, bucket);
+      broadcastLocalChange("itemReaction");
+      store.emit();
+      return { ok: true, data: res.data };
+    }
+    bucket.reactions = prevReactions;
+    this._syncLinkEngagementCounts(targetId, bucket);
+    store.showToast(res.error || "กดปฏิกิริยาไม่สำเร็จ");
+    store.emit();
+    return res;
+  },
+
   async refreshItemPreview(itemId, { silent = false } = {}) {
     const startKey = getAuthContextKey();
     const item = getLinkById(itemId);
@@ -1937,6 +2231,12 @@ export const apiClient = {
           } else {
             handledAll = false;
           }
+        } else if (delta.table === "item_comments" || delta.table === "item_reactions") {
+          const changedItemId = delta.record?.item_id || delta.oldRecord?.item_id || null;
+          if (changedItemId && store.state.ui.activeLinkId === changedItemId) {
+            this.fetchItemEngagement(changedItemId).catch(() => {});
+          }
+          handledAll = false;
         } else {
           handledAll = false;
         }

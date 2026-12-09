@@ -9,9 +9,9 @@
 | ส่วนงาน | ตำแหน่งหลัก | สถานะปัจจุบัน |
 | --- | --- | --- |
 | **Backend API & MCP Server** | `backend/` (`Login`, `Database`, `Unfurl`, `Reminders`, `Ai`) | FastAPI + Pydantic v2 + `/mcp` (SSE & Streamable HTTP), รองรับ Zero-Config `LocalDevDatabase`, `GET`/`HEAD /health`, Lemon8 hydration fallback, แก้ไขชื่อลิงก์ (`FEAT-01`), ปักหมุดในโฟลเดอร์ (`FEAT-03`) |
-| **Database Schema & Migrations** | `supabase/migrations/0001..0011`, `backend/Database/schema.sql` | 12 ตาราง + RLS + Triggers + RPCs (`search_user_items_for_user`, `accept_invite_for_user` + `0010_discord_invites.sql` + `0011_item_pinning.sql`) ซิงก์ตรงกัน 100% |
-| **Web & PC PWA** | `frontend/` (`src/`, `styles/`, `tests/`, `sw.js`, `config.js`) | เชื่อมต่อ Backend จริงแล้ว (SWR `localStorage` cache + `/api/workspace` + Supabase Realtime), รองรับ Light/Dark Mode, PC 2-column `.pc-link-grid`, Watch Later Figma parity, Edit Title, Pre/Post Duplicate Warning, Pin ในโฟลเดอร์ |
-| **Mobile App & iOS Share Ext** | `mobile/` (`app/`, `src/`, `ios/SherlinkShareExtension/`) | Expo SDK 53 + Expo Router `5.1.11`, Light/Dark dynamic `useAppColors()`, pure-JS JWT decode (`0` `Buffer`), 2-mode Safari Sheet, Edit Title, Duplicate Warning (Mobile + Swift), Folder Pinning (`"query-string": "7.1.3"` pinned สำหรับ Hermes) |
+| **Database Schema & Migrations** | `supabase/migrations/0001..0012`, `backend/Database/schema.sql` | 14 ตาราง + RLS + Triggers + RPCs (`search_user_items_for_user`, `accept_invite_for_user`, `0010_discord_invites.sql`, `0011_item_pinning.sql`, `0012_shared_folder_comments_reactions.sql`) ซิงก์ตรงกัน 100% |
+| **Web & PC PWA** | `frontend/` (`src/`, `styles/`, `tests/`, `sw.js`, `config.js`) | เชื่อมต่อ Backend จริงแล้ว (SWR `localStorage` cache + `/api/workspace` + Supabase Realtime), รองรับ Light/Dark Mode, PC 2-column `.pc-link-grid`, Watch Later Figma parity, Edit Title, Pre/Post Duplicate Warning, Pin ในโฟลเดอร์, Shared Folder Comments & IG-Style Reactions (`F20`) |
+| **Mobile App & iOS Share Ext** | `mobile/` (`app/`, `src/`, `ios/SherlinkShareExtension/`) | Expo SDK 53 + Expo Router `5.1.11`, Light/Dark dynamic `useAppColors()`, pure-JS JWT decode (`0` `Buffer`), 2-mode Safari Sheet, Edit Title, Duplicate Warning (Mobile + Swift), Folder Pinning, Shared Folder Comments & Reactions (`engagementApi.ts`, `"query-string": "7.1.3"` pinned สำหรับ Hermes) |
 | **Browser Extension (MV3)** | `extension/` (`popup.html/css/js`, `api.js`, `background.js`, `content_assist.js`) | Load unpacked พร้อมใช้งานทันที รองรับ auto-refresh JWT, pre-save duplicate warning banner + post-save `deduplicated` status, AI summarize (`save_to_note: false`), และคีย์ลัดบันทึกทันใจ |
 | **Nous v3.1 Governance** | `.nous/` (`STATUS.md`, `ARCHITECTURE.md`, `layers/`, `rules.json`), `ruff.toml` | บังคับ guardrail เชิงกลผ่าน `tools/verify.py` (0 `as any`, 0 `Buffer`, 0 static `FIGMA_INK.`, 0 `except: pass`) |
 
@@ -53,7 +53,7 @@ Just-Save-It-/
 ├── extension/                       # Chrome / Edge / Arc Manifest V3 Extension (ไม่ใช้ build step)
 ├── supabase/
 │   ├── README.md
-│   └── migrations/                  # 0001 ถึง 0011 (รวม 0010_discord_invites.sql และ 0011_item_pinning.sql)
+│   └── migrations/                  # 0001 ถึง 0012 (รวม 0010_discord_invites.sql, 0011_item_pinning.sql, 0012_shared_folder_comments_reactions.sql)
 └── docs/                            # Execution plans & Kanban tracker (docs/kanban/index.html)
 ```
 
@@ -111,8 +111,8 @@ python -m http.server 4173
 ## 5. Supabase Cloud & Render Deployment
 
 1. **นำสคีมาขึ้น Supabase Cloud:**
-   * รัน [backend/Database/schema.sql](backend/Database/schema.sql) (ซิงก์ครบ `0001..0011`) ใน **Supabase Dashboard → SQL Editor** สำหรับโปรเจกต์ใหม่
-   * หากโปรเจกต์ Cloud รัน `0001..0010` ไปแล้ว ให้รันเฉพาะ [supabase/migrations/0011_item_pinning.sql](supabase/migrations/0011_item_pinning.sql) เพิ่มเติม
+   * รัน [backend/Database/schema.sql](backend/Database/schema.sql) (ซิงก์ครบ `0001..0012`) ใน **Supabase Dashboard → SQL Editor** สำหรับโปรเจกต์ใหม่
+   * หากโปรเจกต์ Cloud รัน `0001..0010` ไปแล้ว ให้รัน [supabase/migrations/0011_item_pinning.sql](supabase/migrations/0011_item_pinning.sql) และ [supabase/migrations/0012_shared_folder_comments_reactions.sql](supabase/migrations/0012_shared_folder_comments_reactions.sql) เพิ่มเติม
    * ตรวจสอบ **Authentication → Settings**: ตั้งค่า JWT expiry และ Refresh Token Reuse Interval (`>= 10s`) และตรวจสอบ Redirect URLs (`sharely://auth-callback`, `https://just-save-it-web.onrender.com/**`)
 2. **ทดสอบ RLS จริงบน Cloud:**
    ```powershell

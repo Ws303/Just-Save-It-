@@ -38,6 +38,18 @@ import {
   summarizeLinkItem,
   syncRemindersFromServer,
 } from "../../src/api";
+import {
+  createItemComment,
+  deleteItemComment,
+  fetchItemEngagement,
+  toggleItemReaction,
+  updateItemComment,
+} from "../../src/engagementApi";
+import {
+  EMOJI_PICKER_CATEGORIES,
+  extractFirstStandardEmoji,
+  QUICK_REACTION_EMOJIS,
+} from "../../src/emojiCatalog";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import {
@@ -73,6 +85,8 @@ import {
   subscribeVideoPreviewMode,
   upsertCachedLinkItem,
   type CachedWorkspace,
+  type ItemComment,
+  type ItemEngagementResponse,
   type MobileLinkItem,
   type VideoPreviewMode,
 } from "../../src/storage";
@@ -167,6 +181,14 @@ export default function ItemDetailScreen() {
   const [tagModalOpen, setTagModalOpen] = useState(false);
   const [tagDraft, setTagDraft] = useState("");
   const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
+  const [engagement, setEngagement] = useState<ItemEngagementResponse | null>(null);
+  const [engagementLoading, setEngagementLoading] = useState(false);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [emojiPickerTab, setEmojiPickerTab] = useState("popular");
+  const [customEmojiInput, setCustomEmojiInput] = useState("");
+  const [editCommentTarget, setEditCommentTarget] = useState<ItemComment | null>(null);
+  const [editCommentDraft, setEditCommentDraft] = useState("");
   const [reminderModalOpen, setReminderModalOpen] = useState(false);
   const [reminderLabelOverride, setReminderLabelOverride] = useState<string | null>(null);
   const nowSeed = new Date();
@@ -192,6 +214,8 @@ export default function ItemDetailScreen() {
   const activeIdRef = useRef<string | undefined>(id);
   const mountedRef = useRef(true);
   const pinInFlightRef = useRef<Set<string>>(new Set());
+  const reactionInFlightRef = useRef<Set<string>>(new Set());
+  const commentDeleteInFlightRef = useRef<Set<string>>(new Set());
   const scrollRef = useRef<ScrollView>(null);
   const isDraggingScrollRef = useRef(false);
   const pullEdgeStateRef = useRef<PullEdgeState>("none");
@@ -402,6 +426,13 @@ export default function ItemDetailScreen() {
     setCarouselIdx(0);
     setReminderLabelOverride(null);
     setAiConfirmOpen(false);
+    setEngagement(null);
+    setEngagementLoading(false);
+    setCommentDraft("");
+    setEmojiPickerOpen(false);
+    setCustomEmojiInput("");
+    setEditCommentTarget(null);
+    setEditCommentDraft("");
     setNoteModalOpen(false);
     setTitleModalOpen(false);
     setTitleDraft("");
@@ -429,6 +460,29 @@ export default function ItemDetailScreen() {
       void upsertCachedLinkItem(loaded).catch(() => {});
 
       const itemId = String(loaded.id || targetId);
+      if (loaded.folder_id) {
+        setEngagementLoading(true);
+        void fetchItemEngagement(itemId)
+          .then((engRes) => {
+            if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
+            if (engRes.ok && engRes.data) {
+              setEngagement(engRes.data);
+              const syncedItem: MobileLinkItem = {
+                ...loaded,
+                comment_count: engRes.data.comments.length,
+                reaction_summary: engRes.data.reactions.slice(0, 6).map((r) => ({
+                  emoji: r.emoji,
+                  count: r.count,
+                })),
+              };
+              void upsertCachedLinkItem(syncedItem).catch(() => {});
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (activeIdRef.current === targetId) setEngagementLoading(false);
+          });
+      }
       const targetUrl = String(loaded.canonical_url || loaded.url || "");
       const hasGenericTitle = isGenericOrNoisyTitle(loaded.title, loaded.platform || "", targetUrl);
       const descStr = String(loaded.description || "").trim();
@@ -690,6 +744,228 @@ export default function ItemDetailScreen() {
     }
 
     openExternalUrlSafe(item.url);
+  }
+
+  function formatMobileRelativeTime(iso?: string | null): string {
+    if (!iso) return "เมื่อสักครู่";
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return "เมื่อสักครู่";
+    const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
+    if (diffSec < 60) return "เมื่อสักครู่";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin} นาทีที่แล้ว`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr} ชม.ที่แล้ว`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 30) return `${diffDay} วันที่แล้ว`;
+    return String(iso).slice(0, 10);
+  }
+
+  function syncEngagementCacheCounts(targetId: string, nextEng: ItemEngagementResponse) {
+    setItem((cur) => {
+      if (!cur || cur.id !== targetId) return cur;
+      const updated: MobileLinkItem = {
+        ...cur,
+        comment_count: nextEng.comments.length,
+        reaction_summary: nextEng.reactions.slice(0, 6).map((r) => ({
+          emoji: r.emoji,
+          count: r.count,
+        })),
+      };
+      void upsertCachedLinkItem(updated).catch(() => {});
+      return updated;
+    });
+  }
+
+  function applySingleReactionDelta(
+    reactions: ItemEngagementResponse["reactions"],
+    emoji: string,
+    delta: 1 | -1,
+  ): ItemEngagementResponse["reactions"] {
+    const existing = reactions.find((r) => r.emoji === emoji);
+    if (delta === 1) {
+      if (existing) {
+        return reactions.map((r) =>
+          r.emoji === emoji
+            ? { ...r, count: r.reacted_by_me ? r.count : r.count + 1, reacted_by_me: true }
+            : r,
+        );
+      }
+      return [
+        ...reactions,
+        {
+          emoji,
+          count: 1,
+          reacted_by_me: true,
+          reactors: [{ user_id: sessionUserId || "", display_name: "ฉัน" }],
+        },
+      ];
+    }
+    return reactions
+      .map((r) =>
+        r.emoji === emoji
+          ? { ...r, count: r.reacted_by_me ? Math.max(0, r.count - 1) : r.count, reacted_by_me: false }
+          : r,
+      )
+      .filter((r) => r.count > 0);
+  }
+
+  async function handleToggleReaction(rawEmoji: string) {
+    if (!item || !engagement?.can_react) return;
+    const emoji = rawEmoji.trim();
+    if (!emoji) return;
+    const targetId = item.id;
+    const lockKey = `${targetId}:${emoji}`;
+    if (reactionInFlightRef.current.has(lockKey)) return;
+    reactionInFlightRef.current.add(lockKey);
+
+    const startGen = getAuthGeneration();
+    const wasReacted = Boolean(engagement.reactions.find((r) => r.emoji === emoji)?.reacted_by_me);
+    const optimisticDelta: 1 | -1 = wasReacted ? -1 : 1;
+    const rollbackDelta: 1 | -1 = wasReacted ? 1 : -1;
+
+    setEngagement((cur) => {
+      if (!cur) return cur;
+      const nextState: ItemEngagementResponse = {
+        ...cur,
+        reactions: applySingleReactionDelta(cur.reactions, emoji, optimisticDelta),
+      };
+      syncEngagementCacheCounts(targetId, nextState);
+      return nextState;
+    });
+    setEmojiPickerOpen(false);
+    setCustomEmojiInput("");
+
+    try {
+      const res = await toggleItemReaction(targetId, emoji);
+      if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
+      if (res.ok && res.data) {
+        const serverReactions = res.data.reactions;
+        setEngagement((cur) => {
+          if (!cur) return cur;
+          const nextState: ItemEngagementResponse = { ...cur, reactions: serverReactions };
+          syncEngagementCacheCounts(targetId, nextState);
+          return nextState;
+        });
+      } else {
+        setEngagement((cur) => {
+          if (!cur) return cur;
+          const rolledBack: ItemEngagementResponse = {
+            ...cur,
+            reactions: applySingleReactionDelta(cur.reactions, emoji, rollbackDelta),
+          };
+          syncEngagementCacheCounts(targetId, rolledBack);
+          return rolledBack;
+        });
+        Alert.alert("กดปฏิกิริยาไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+      }
+    } finally {
+      reactionInFlightRef.current.delete(lockKey);
+    }
+  }
+
+  async function handleSubmitComment() {
+    if (!item || !engagement?.can_comment) return;
+    const trimmed = commentDraft.trim();
+    if (!trimmed) {
+      Alert.alert("กรุณาพิมพ์ข้อความ", "ข้อความความคิดเห็นห้ามว่าง");
+      return;
+    }
+    const targetId = item.id;
+    await runGuardedBusyAction(
+      actionSeqRef,
+      (isBusy) => setBusy(isBusy ? "comment" : ""),
+      async (isStale, startGen) => {
+        const res = await createItemComment(targetId, trimmed);
+        if (isStale() || getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
+        if (res.ok && res.data) {
+          setCommentDraft("");
+          setEngagement((cur) => {
+            if (!cur) return cur;
+            const nextState: ItemEngagementResponse = {
+              ...cur,
+              comments: [...cur.comments, res.data as ItemComment],
+            };
+            syncEngagementCacheCounts(targetId, nextState);
+            return nextState;
+          });
+        } else {
+          Alert.alert("ส่งความคิดเห็นไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        }
+      },
+    );
+  }
+
+  async function handleSaveEditedComment() {
+    if (!item || !editCommentTarget) return;
+    const trimmed = editCommentDraft.trim();
+    if (!trimmed) {
+      Alert.alert("กรุณาพิมพ์ข้อความ", "ข้อความความคิดเห็นห้ามว่าง");
+      return;
+    }
+    const targetId = item.id;
+    const commentId = editCommentTarget.id;
+    await runGuardedBusyAction(
+      actionSeqRef,
+      (isBusy) => setBusy(isBusy ? "editComment" : ""),
+      async (isStale, startGen) => {
+        const res = await updateItemComment(targetId, commentId, trimmed);
+        if (isStale() || getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
+        if (res.ok && res.data) {
+          setEditCommentTarget(null);
+          setEditCommentDraft("");
+          setEngagement((cur) =>
+            cur
+              ? {
+                  ...cur,
+                  comments: cur.comments.map((c) => (c.id === commentId ? (res.data as ItemComment) : c)),
+                }
+              : cur,
+          );
+        } else {
+          Alert.alert("แก้ไขความคิดเห็นไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        }
+      },
+    );
+  }
+
+  function handleDeleteComment(comment: ItemComment) {
+    if (!item || !comment.can_delete) return;
+    if (commentDeleteInFlightRef.current.has(comment.id)) return;
+    const targetId = item.id;
+    const commentId = comment.id;
+    const startGen = getAuthGeneration();
+    Alert.alert("ลบความคิดเห็น?", "ข้อความนี้จะถูกลบออกจากโพสต์ถาวร", [
+      { text: "ยกเลิก", style: "cancel" },
+      {
+        text: "ลบ",
+        style: "destructive",
+        onPress: () => {
+          if (commentDeleteInFlightRef.current.has(commentId)) return;
+          commentDeleteInFlightRef.current.add(commentId);
+          void deleteItemComment(targetId, commentId)
+            .then((res) => {
+              if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
+              if (res.ok) {
+                setEngagement((cur) => {
+                  if (!cur) return cur;
+                  const nextState: ItemEngagementResponse = {
+                    ...cur,
+                    comments: cur.comments.filter((c) => c.id !== commentId),
+                  };
+                  syncEngagementCacheCounts(targetId, nextState);
+                  return nextState;
+                });
+              } else {
+                Alert.alert("ลบความคิดเห็นไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+              }
+            })
+            .finally(() => {
+              commentDeleteInFlightRef.current.delete(commentId);
+            });
+        },
+      },
+    ]);
   }
 
   async function handleToggleSeen() {
@@ -1865,6 +2141,174 @@ export default function ItemDetailScreen() {
           </Pressable>
         )}
 
+        {/* Shared Folder Comments & IG-Style Standard Emoji Reactions (F20) */}
+        {engagement?.is_shared_folder ? (
+          <View style={styles.engagementBlock}>
+            <View style={styles.rowBetween}>
+              <View style={styles.inlineIconRow}>
+                <Ionicons name="chatbubble-ellipses-outline" size={17} color={theme.accentText} />
+                <Text style={styles.engagementTitle}>ความคิดเห็นและปฏิกิริยา</Text>
+                <View style={styles.engagementCountBadge}>
+                  <Text style={styles.engagementCountText}>{engagement.comments.length}</Text>
+                </View>
+              </View>
+              {engagement.role === "viewer" ? (
+                <View style={styles.viewerBadgePill}>
+                  <Text style={styles.viewerBadgeText}>สิทธิ์ดูอย่างเดียว</Text>
+                </View>
+              ) : null}
+            </View>
+
+            {/* Reaction Bar */}
+            <View style={styles.reactionBar}>
+              {engagement.reactions.map((r) => (
+                <Pressable
+                  key={r.emoji}
+                  disabled={!engagement.can_react}
+                  hitSlop={4}
+                  style={[
+                    styles.reactionPill,
+                    r.reacted_by_me && { backgroundColor: theme.soft, borderColor: theme.accent },
+                  ]}
+                  onPress={() => void handleToggleReaction(r.emoji)}
+                >
+                  <Text style={styles.reactionEmoji}>{r.emoji}</Text>
+                  <Text
+                    style={[
+                      styles.reactionCount,
+                      r.reacted_by_me && { color: theme.accentText, fontWeight: "700" },
+                    ]}
+                  >
+                    {r.count}
+                  </Text>
+                </Pressable>
+              ))}
+              {engagement.can_react
+                ? QUICK_REACTION_EMOJIS.filter(
+                    (em) => !engagement.reactions.some((r) => r.emoji === em),
+                  )
+                    .slice(0, Math.max(0, 6 - engagement.reactions.length))
+                    .map((em) => (
+                      <Pressable
+                        key={em}
+                        hitSlop={4}
+                        style={[styles.reactionPill, styles.reactionSuggestion]}
+                        onPress={() => void handleToggleReaction(em)}
+                      >
+                        <Text style={styles.reactionEmoji}>{em}</Text>
+                      </Pressable>
+                    ))
+                : null}
+              {engagement.can_react ? (
+                <Pressable
+                  style={styles.reactionAddBtn}
+                  accessibilityLabel="เลือกอิโมจิเพิ่มเติม"
+                  onPress={() => setEmojiPickerOpen(true)}
+                >
+                  <Ionicons name="add" size={18} color={ink.inkSecondary} />
+                </Pressable>
+              ) : null}
+            </View>
+
+            {/* Comment List */}
+            {engagementLoading && engagement.comments.length === 0 ? (
+              <Text style={styles.engagementHint}>กำลังโหลดความคิดเห็น...</Text>
+            ) : engagement.comments.length === 0 ? (
+              <Text style={styles.engagementHint}>
+                {engagement.can_comment
+                  ? "ยังไม่มีความคิดเห็น · เริ่มคุยกับเพื่อนในโฟลเดอร์ได้เลย"
+                  : "ยังไม่มีความคิดเห็น"}
+              </Text>
+            ) : (
+              <View style={styles.commentListWrap}>
+                {engagement.comments.map((c) => {
+                  const initial = (c.author_name || "U").trim().charAt(0).toUpperCase() || "U";
+                  return (
+                    <View key={c.id} style={styles.commentRow}>
+                      <View style={[styles.commentAvatar, { backgroundColor: theme.soft }]}>
+                        <Text style={[styles.commentAvatarText, { color: theme.accentText }]}>
+                          {initial}
+                        </Text>
+                      </View>
+                      <View style={styles.commentBubble}>
+                        <View style={styles.commentHeadRow}>
+                          <Text style={styles.commentAuthor} numberOfLines={1}>
+                            {c.author_name || "สมาชิก"}
+                          </Text>
+                          <Text style={styles.commentTime}>
+                            {formatMobileRelativeTime(c.created_at)}
+                            {c.edited_at ? " · แก้ไขแล้ว" : ""}
+                          </Text>
+                          <View style={styles.commentActions}>
+                            {c.can_edit ? (
+                              <Pressable
+                                style={styles.commentIconBtn}
+                                hitSlop={8}
+                                accessibilityLabel="แก้ไขความคิดเห็น"
+                                onPress={() => {
+                                  setEditCommentTarget(c);
+                                  setEditCommentDraft(c.body);
+                                }}
+                              >
+                                <Ionicons name="pencil-outline" size={14} color={ink.inkSecondary} />
+                              </Pressable>
+                            ) : null}
+                            {c.can_delete ? (
+                              <Pressable
+                                style={styles.commentIconBtn}
+                                hitSlop={8}
+                                accessibilityLabel="ลบความคิดเห็น"
+                                onPress={() => handleDeleteComment(c)}
+                              >
+                                <Ionicons name="trash-outline" size={14} color={ink.dangerText} />
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        </View>
+                        <Text style={styles.commentBody}>{c.body}</Text>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {/* Composer or Read-Only Banner */}
+            {engagement.can_comment ? (
+              <View style={styles.commentComposerRow}>
+                <TextInput
+                  style={styles.commentComposerInput}
+                  placeholder="แสดงความคิดเห็นในโฟลเดอร์แชร์..."
+                  placeholderTextColor={ink.inkSecondary}
+                  multiline
+                  maxLength={1000}
+                  value={commentDraft}
+                  onChangeText={setCommentDraft}
+                />
+                <Pressable
+                  style={[
+                    styles.commentSendBtn,
+                    { backgroundColor: theme.accent },
+                    busy === "comment" && { opacity: 0.65 },
+                  ]}
+                  disabled={busy === "comment"}
+                  onPress={() => void handleSubmitComment()}
+                >
+                  <Text style={styles.commentSendBtnText}>
+                    {busy === "comment" ? "..." : "ส่ง"}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.commentReadonlyBanner}>
+                <Text style={styles.commentReadonlyText}>
+                  คุณมีสิทธิ์ดูอย่างเดียว · ไม่สามารถแสดงความคิดเห็นหรือกดปฏิกิริยาได้
+                </Text>
+              </View>
+            )}
+          </View>
+        ) : null}
+
           {renderEdgeNavHint("next")}
         </Animated.View>
       </ScrollView>
@@ -1881,6 +2325,151 @@ export default function ItemDetailScreen() {
         </Pressable>
       </View>
       </Animated.View>
+
+      {/* Edit Comment Dialog (F20) */}
+      <Modal
+        visible={Boolean(editCommentTarget)}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setEditCommentTarget(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.dialogBackdrop}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View style={styles.dialogCard}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <Text style={styles.dialogTitle}>แก้ไขความคิดเห็น</Text>
+              <TextInput
+                style={[styles.dialogTextArea, { marginTop: 12 }]}
+                placeholder="พิมพ์ความคิดเห็น..."
+                placeholderTextColor={ink.inkSecondary}
+                multiline
+                maxLength={1000}
+                value={editCommentDraft}
+                onChangeText={setEditCommentDraft}
+              />
+              <View style={[styles.dialogActions, { marginTop: 12 }]}>
+                <Pressable
+                  style={styles.dialogOutlineBtn}
+                  onPress={() => setEditCommentTarget(null)}
+                >
+                  <Text style={styles.dialogOutlineBtnText}>ยกเลิก</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.dialogRedBtn, { backgroundColor: theme.accent }]}
+                  disabled={busy === "editComment"}
+                  onPress={() => void handleSaveEditedComment()}
+                >
+                  <Text style={styles.dialogRedBtnText}>
+                    {busy === "editComment" ? "กำลังบันทึก..." : "บันทึก"}
+                  </Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Standard Emoji Picker Modal (F20 — IG DM style) */}
+      <Modal
+        visible={emojiPickerOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setEmojiPickerOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.sheetBackdrop}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <Pressable style={styles.sheetBackdropTap} onPress={() => setEmojiPickerOpen(false)} />
+          <View style={[styles.sheetCard, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
+            <View style={styles.sheetDragBar} />
+            <View style={styles.rowBetween}>
+              <Text style={styles.dialogTitle}>เลือกอิโมจิ</Text>
+              <Pressable style={styles.closeRoundBtn} onPress={() => setEmojiPickerOpen(false)}>
+                <Ionicons name="close" size={20} color={ink.inkSecondary} />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.emojiTabRow}
+            >
+              {EMOJI_PICKER_CATEGORIES.map((cat) => {
+                const active = cat.id === emojiPickerTab;
+                return (
+                  <Pressable
+                    key={cat.id}
+                    style={[
+                      styles.emojiTabPill,
+                      active && { backgroundColor: theme.soft, borderColor: theme.softBorder },
+                    ]}
+                    onPress={() => setEmojiPickerTab(cat.id)}
+                  >
+                    <Text
+                      style={[
+                        styles.emojiTabText,
+                        active && { color: theme.accentText, fontWeight: "700" },
+                      ]}
+                    >
+                      {cat.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.emojiGrid}>
+              {(
+                EMOJI_PICKER_CATEGORIES.find((c) => c.id === emojiPickerTab) ||
+                EMOJI_PICKER_CATEGORIES[0]
+              ).emojis.map((em) => {
+                const isMine = Boolean(
+                  engagement?.reactions.find((r) => r.emoji === em && r.reacted_by_me),
+                );
+                return (
+                  <Pressable
+                    key={em}
+                    style={[
+                      styles.emojiGridBtn,
+                      isMine && { backgroundColor: theme.soft, borderColor: theme.accent },
+                    ]}
+                    onPress={() => void handleToggleReaction(em)}
+                  >
+                    <Text style={styles.emojiGridChar}>{em}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={styles.emojiCustomRow}>
+              <TextInput
+                style={styles.emojiCustomInput}
+                placeholder="หรือพิมพ์อิโมจิจากคีย์บอร์ด เช่น 🧋"
+                placeholderTextColor={ink.inkSecondary}
+                maxLength={16}
+                value={customEmojiInput}
+                onChangeText={setCustomEmojiInput}
+              />
+              <Pressable
+                style={[styles.emojiCustomSubmitBtn, { backgroundColor: theme.accent }]}
+                onPress={() => {
+                  const picked = extractFirstStandardEmoji(customEmojiInput);
+                  if (!picked) {
+                    Alert.alert("อิโมจิไม่ถูกต้อง", "กรุณาใส่อิโมจิมาตรฐาน 1 ตัว");
+                    return;
+                  }
+                  void handleToggleReaction(picked);
+                }}
+              >
+                <Text style={styles.emojiCustomSubmitText}>เพิ่ม</Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Edit Title Dialog (FEAT-01) */}
       <Modal
@@ -3214,5 +3803,273 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
     lightboxImage: {
       width: "100%",
       height: "100%",
+    },
+    engagementBlock: {
+      marginTop: 14,
+      padding: 14,
+      borderRadius: 16,
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      gap: 12,
+    },
+    engagementTitle: {
+      fontSize: 14.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    engagementCountBadge: {
+      minWidth: 22,
+      height: 20,
+      paddingHorizontal: 7,
+      borderRadius: 999,
+      backgroundColor: ink.bgChip,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    engagementCountText: {
+      fontSize: 11.5,
+      fontWeight: "700",
+      color: ink.inkSecondary,
+    },
+    viewerBadgePill: {
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 999,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+    },
+    viewerBadgeText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: ink.inkSecondary,
+    },
+    reactionBar: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: 8,
+    },
+    reactionPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      minHeight: 36,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+    },
+    reactionSuggestion: {
+      opacity: 0.78,
+    },
+    reactionEmoji: {
+      fontSize: 16,
+    },
+    reactionCount: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+    },
+    reactionAddBtn: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderStyle: "dashed",
+      borderColor: ink.borderInput,
+      backgroundColor: ink.bgCard,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    engagementHint: {
+      fontSize: 12.5,
+      color: ink.inkSecondary,
+    },
+    commentListWrap: {
+      gap: 10,
+    },
+    commentRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 9,
+    },
+    commentAvatar: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+    },
+    commentAvatarText: {
+      fontSize: 12.5,
+      fontWeight: "700",
+    },
+    commentBubble: {
+      flex: 1,
+      minWidth: 0,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      borderRadius: 12,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      gap: 4,
+    },
+    commentHeadRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    commentAuthor: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      flexShrink: 1,
+    },
+    commentTime: {
+      fontSize: 11,
+      color: ink.inkSecondary,
+      flex: 1,
+    },
+    commentActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    commentIconBtn: {
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    commentBody: {
+      fontSize: 13.5,
+      lineHeight: 19,
+      color: ink.inkPrimary,
+    },
+    commentComposerRow: {
+      flexDirection: "row",
+      alignItems: "flex-end",
+      gap: 8,
+    },
+    commentComposerInput: {
+      flex: 1,
+      minHeight: 44,
+      maxHeight: 110,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: ink.borderInput,
+      backgroundColor: ink.bgInput,
+      color: ink.inkPrimary,
+      fontSize: 13.5,
+    },
+    commentSendBtn: {
+      minWidth: 56,
+      height: 44,
+      paddingHorizontal: 14,
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    commentSendBtnText: {
+      color: "#FFFFFF",
+      fontSize: 13.5,
+      fontWeight: "700",
+    },
+    commentReadonlyBanner: {
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 10,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+      alignItems: "center",
+    },
+    commentReadonlyText: {
+      fontSize: 12,
+      color: ink.inkSecondary,
+      textAlign: "center",
+    },
+    closeRoundBtn: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emojiTabRow: {
+      gap: 8,
+      paddingVertical: 10,
+    },
+    emojiTabPill: {
+      height: 36,
+      paddingHorizontal: 13,
+      borderRadius: 18,
+      backgroundColor: ink.bgChip,
+      borderWidth: 1,
+      borderColor: "transparent",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emojiTabText: {
+      fontSize: 12.5,
+      fontWeight: "600",
+      color: ink.inkSecondary,
+    },
+    emojiGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 6,
+      paddingVertical: 6,
+    },
+    emojiGridBtn: {
+      width: 44,
+      height: 44,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: "transparent",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emojiGridChar: {
+      fontSize: 22,
+    },
+    emojiCustomRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      marginTop: 10,
+    },
+    emojiCustomInput: {
+      flex: 1,
+      height: 44,
+      paddingHorizontal: 12,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: ink.borderInput,
+      backgroundColor: ink.bgInput,
+      color: ink.inkPrimary,
+      fontSize: 14,
+    },
+    emojiCustomSubmitBtn: {
+      minWidth: 64,
+      height: 44,
+      paddingHorizontal: 14,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emojiCustomSubmitText: {
+      color: "#FFFFFF",
+      fontSize: 13.5,
+      fontWeight: "700",
     },
   });

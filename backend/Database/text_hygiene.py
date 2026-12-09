@@ -273,3 +273,38 @@ def compute_url_hash(raw_url: str) -> str:
     """Compute canonical URL MD5 hash matching SQL `md5(lower(private.canonicalize_url(url)))`."""
     canon = canonicalize_url(raw_url)
     return hashlib.md5(canon.lower().encode("utf-8")).hexdigest()
+
+
+_EMOJI_BASE_CLASS = (
+    r"[\U0001F000-\U0001F1E5"
+    r"\U0001F200-\U0001F3FA"
+    r"\U0001F400-\U0001FAFF"
+    r"\u2600-\u27BF"
+    r"\u2300-\u23FF"
+    r"\u2B00-\u2BFF"
+    r"\u2194-\u21AA"
+    r"\u25AA-\u25FE"
+    r"\u2934\u2935\u203C\u2049\u2122\u2139\u24C2\u3030\u303D\u3297\u3299\u00A9\u00AE]"
+)
+_EMOJI_UNIT = rf"{_EMOJI_BASE_CLASS}(?:\ufe0f|[\U0001F3FB-\U0001F3FF]|[\U000E0020-\U000E007E]+\U000E007F)?"
+_SINGLE_EMOJI_RE = re.compile(
+    rf"^(?:[0-9#*]\ufe0f?\u20e3|[\U0001F1E6-\U0001F1FF]{{2}}|{_EMOJI_UNIT}(?:\u200d{_EMOJI_UNIT})*)$"
+)
+_EMOJI_CANONICAL_MAP = {
+    "\u2764": "\u2764\ufe0f",  # ❤ -> ❤️
+    "\u2665": "\u2764\ufe0f",  # ♥ -> ❤️
+    "\u2665\ufe0f": "\u2764\ufe0f",
+    "\U0001F44D\ufe0f": "\U0001F44D",  # normalize accidental VS16 on 👍
+}
+
+
+def normalize_and_validate_reaction_emoji(raw: str) -> str:
+    """Validate and normalize a single standard Unicode emoji cluster for IG-style reactions."""
+    if not isinstance(raw, str):
+        raise ValueError("Reaction emoji must be a string.")
+    cleaned = unicodedata.normalize("NFC", raw).strip()
+    if not cleaned or len(cleaned) > 16:
+        raise ValueError("Reaction must be a single standard emoji (1-16 chars).")
+    if not _SINGLE_EMOJI_RE.match(cleaned):
+        raise ValueError("Reaction must be a single standard Unicode emoji.")
+    return _EMOJI_CANONICAL_MAP.get(cleaned, cleaned)

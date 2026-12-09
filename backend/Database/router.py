@@ -12,18 +12,22 @@ from Login.auth_dep import get_current_user_id
 from Login.dependencies import CurrentUser, get_current_user
 from Login.router import build_user_me_payload
 from Reminders.service import list_reminders_for_user
+from Unfurl.security import SlidingWindowRateLimiter
 from .client import get_db
 from .repository import (
     accept_folder_invite,
     create_beta_feedback,
     create_folder_for_user,
     create_folder_invite,
+    create_item_comment_for_user,
     create_or_bump_item,
     create_tag_for_user,
     delete_folder_for_user,
+    delete_item_comment_for_user,
     delete_item_for_user,
     delete_tag_for_user,
     export_user_data,
+    get_item_engagement_for_user,
     get_item_for_user,
     list_and_search_items,
     list_folder_members,
@@ -34,8 +38,10 @@ from .repository import (
     register_device_for_user,
     remove_folder_member,
     revoke_folder_invite,
+    toggle_item_reaction_for_user,
     update_folder_for_user,
     update_folder_member_role,
+    update_item_comment_for_user,
     update_item_for_user,
     update_tag_for_user,
     upload_folder_cover_for_user,
@@ -48,13 +54,17 @@ from .schemas import (
     FolderMemberRoleUpdateRequest,
     FolderUpdateRequest,
     InviteCreateRequest,
+    ItemCommentCreateRequest,
+    ItemCommentUpdateRequest,
     ItemCreateRequest,
+    ItemReactionToggleRequest,
     ItemUpdateRequest,
     TagCreateRequest,
     TagUpdateRequest,
 )
 
 router = APIRouter(prefix="/api", tags=["Database CRUD & Export"])
+comment_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60, name="item_comments")
 
 
 async def _run_local_enrichment(db: Any, item_id: str) -> None:
@@ -189,6 +199,57 @@ def delete_item_endpoint(
     db: Any = Depends(get_db),
 ) -> Dict[str, Any]:
     return delete_item_for_user(db, user_id, item_id)
+
+
+@router.get("/items/{item_id}/engagement")
+def get_item_engagement_endpoint(
+    item_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: Any = Depends(get_db),
+) -> Dict[str, Any]:
+    return get_item_engagement_for_user(db, user_id, item_id)
+
+
+@router.post("/items/{item_id}/comments", status_code=status.HTTP_201_CREATED)
+def create_item_comment_endpoint(
+    item_id: str,
+    req: ItemCommentCreateRequest,
+    user_id: str = Depends(get_current_user_id),
+    db: Any = Depends(get_db),
+) -> Dict[str, Any]:
+    comment_rate_limiter.check(user_id)
+    return create_item_comment_for_user(db, user_id, item_id, req)
+
+
+@router.patch("/items/{item_id}/comments/{comment_id}")
+def update_item_comment_endpoint(
+    item_id: str,
+    comment_id: str,
+    req: ItemCommentUpdateRequest,
+    user_id: str = Depends(get_current_user_id),
+    db: Any = Depends(get_db),
+) -> Dict[str, Any]:
+    return update_item_comment_for_user(db, user_id, item_id, comment_id, req)
+
+
+@router.delete("/items/{item_id}/comments/{comment_id}")
+def delete_item_comment_endpoint(
+    item_id: str,
+    comment_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: Any = Depends(get_db),
+) -> Dict[str, Any]:
+    return delete_item_comment_for_user(db, user_id, item_id, comment_id)
+
+
+@router.post("/items/{item_id}/reactions/toggle")
+def toggle_item_reaction_endpoint(
+    item_id: str,
+    req: ItemReactionToggleRequest,
+    user_id: str = Depends(get_current_user_id),
+    db: Any = Depends(get_db),
+) -> Dict[str, Any]:
+    return toggle_item_reaction_for_user(db, user_id, item_id, req)
 
 
 @router.get("/folders")

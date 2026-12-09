@@ -3,7 +3,7 @@
  */
 import { icons, escHtml, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
 import { getFolderById, formatPlatformDisplayName } from "../state/store.js";
-import { formatCardDisplayTitle } from "./links.js";
+import { formatCardDisplayTitle, isFolderSharedFlag } from "./links.js";
 
 export function renderBottomNav(activeTab) {
   const tabs = [
@@ -91,6 +91,32 @@ export function resolveItemThumbnail(item) {
   return resolveMediaThumbUrl(item);
 }
 
+function renderCardEngagementRow(item, folderContextId, folder) {
+  if (!folderContextId || !isFolderSharedFlag(folder)) return "";
+  const commentCount = Number(item?.commentCount ?? item?.comment_count ?? 0);
+  const reactions = Array.isArray(item?.reactionSummary)
+    ? item.reactionSummary
+    : Array.isArray(item?.reaction_summary)
+      ? item.reaction_summary
+      : [];
+  const topReactions = reactions.filter((r) => r && r.emoji && Number(r.count || 0) > 0).slice(0, 2);
+  if (commentCount <= 0 && topReactions.length === 0) return "";
+  return `
+    <div class="card-engagement-row">
+      ${
+        commentCount > 0
+          ? `<span class="card-engagement-pill">${icons.chat(11)}<span>${commentCount}</span></span>`
+          : ""
+      }
+      ${topReactions
+        .map(
+          (r) =>
+            `<span class="card-engagement-pill">${escHtml(r.emoji)}<span>${Number(r.count)}</span></span>`
+        )
+        .join("")}
+    </div>`;
+}
+
 function renderCardActions({
   safeId,
   favorite,
@@ -139,6 +165,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
   const pinnedBadgeHtml = showPinnedBadge
     ? `<span class="pinned-badge">${icons.pin(11)}<span>ปักหมุด</span></span>`
     : "";
+  const engagementRowHtml = renderCardEngagementRow(item, folderContextId, folder);
 
   if (variant === "figma-home") {
     return `
@@ -184,6 +211,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
           <span class="pc-link-platform">${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")}${pinnedBadgeHtml}</span>
           <strong class="pc-link-title">${escHtml(cardTitle)}</strong>
           <span class="pc-link-meta">${escHtml(folder?.name || "ทั่วไป")} · ${statusLabel}</span>
+          ${engagementRowHtml}
         </div>
         ${renderCardActions({
           safeId,
@@ -219,6 +247,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
         <p class="link-sub">
           <span>${escHtml(folderLabel)} · ${statusLabel}</span>
         </p>
+        ${engagementRowHtml}
       </div>
       ${renderCardActions({
         safeId,

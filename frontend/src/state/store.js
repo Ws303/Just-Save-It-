@@ -500,6 +500,12 @@ export const store = {
       filterDrawerOpen: false,
       mcpTokens: [],
       latestMcpRawToken: "",
+      itemEngagementById: {},
+      emojiPickerOpenForItemId: null,
+      emojiPickerTab: "popular",
+      editingCommentId: null,
+      editingCommentDraft: "",
+      commentDraftByItemId: {},
     },
     api: {
       mode: "live", // "live" | "mock"
@@ -695,6 +701,9 @@ export const store = {
       aiConfirmModalOpen: false,
       aiSummaryStatus: "idle",
       aiRequestId: (this.state.ui.aiRequestId || 0) + 1,
+      emojiPickerOpenForItemId: null,
+      editingCommentId: null,
+      editingCommentDraft: "",
       ...restExtras,
     });
     this.emit();
@@ -732,6 +741,11 @@ export const store = {
       this.state.ui.activeDialog = null;
       this.state.ui.folderCoverUploading = false;
       this.state.ui.folderMembers = {};
+      this.state.ui.itemEngagementById = {};
+      this.state.ui.emojiPickerOpenForItemId = null;
+      this.state.ui.editingCommentId = null;
+      this.state.ui.editingCommentDraft = "";
+      this.state.ui.commentDraftByItemId = {};
     }
     if (isAccountSwitch && typeof window !== "undefined") {
       this.state.data.folders = [];
@@ -782,6 +796,11 @@ export const store = {
     this.state.ui.activeDialog = null;
     this.state.ui.folderCoverUploading = false;
     this.state.ui.folderMembers = {};
+    this.state.ui.itemEngagementById = {};
+    this.state.ui.emojiPickerOpenForItemId = null;
+    this.state.ui.editingCommentId = null;
+    this.state.ui.editingCommentDraft = "";
+    this.state.ui.commentDraftByItemId = {};
     this.state.ui.aiTesting = false;
     this.state.api.bearerToken = "";
     this.state.api.refreshToken = "";
@@ -980,6 +999,11 @@ export const store = {
     this.state.ui.activeDialog = null;
     this.state.ui.folderCoverUploading = false;
     this.state.ui.folderMembers = {};
+    this.state.ui.itemEngagementById = {};
+    this.state.ui.emojiPickerOpenForItemId = null;
+    this.state.ui.editingCommentId = null;
+    this.state.ui.editingCommentDraft = "";
+    this.state.ui.commentDraftByItemId = {};
     this.state.ui.aiTesting = false;
     this.state.ui.notificationScreenOpen = false;
     this.state.ui.showNotifications = false;

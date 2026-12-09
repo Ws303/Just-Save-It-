@@ -7,6 +7,11 @@ import assert from "node:assert/strict";
 
 import { planIosLocalNotifications } from "../notifications.ts";
 import {
+  QUICK_REACTION_EMOJIS,
+  EMOJI_PICKER_CATEGORIES,
+  extractFirstStandardEmoji,
+} from "../emojiCatalog.ts";
+import {
   buildBoundedCsvExport,
   buildBoundedExportPayloadJson,
   classifyQueueFlushStatus,
@@ -3471,5 +3476,54 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post wa
   assert.match(iosModelsSrc, /let deduplicated: Bool\?/);
   assert.match(iosViewSrc, /didSaveDeduplicated/);
   assert.match(iosViewSrc, /ลิงก์นี้บันทึกไว้แล้ว/);
+});
+
+test("F20: Shared folder comments, IG-style standard emoji reactions, viewer guard & zero Buffer/FIGMA_INK", () => {
+  assert.deepEqual(QUICK_REACTION_EMOJIS, ["❤️", "👍", "🔥", "😂", "👀", "🎉"]);
+  assert.equal(EMOJI_PICKER_CATEGORIES.length, 4);
+  assert.equal(extractFirstStandardEmoji("🧋"), "🧋");
+  assert.equal(extractFirstStandardEmoji("❤"), "❤️");
+  assert.equal(extractFirstStandardEmoji("🔥👍"), "🔥");
+  assert.equal(extractFirstStandardEmoji("‼️"), "‼️");
+  assert.equal(extractFirstStandardEmoji("👍🏽"), "👍🏽");
+  assert.equal(extractFirstStandardEmoji("🇹🇭"), "🇹🇭");
+  assert.equal(extractFirstStandardEmoji("hello"), "");
+  assert.equal(extractFirstStandardEmoji("<script>"), "");
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const apiSrc = readFileSync(resolve(testDir, "../engagementApi.ts"), "utf8");
+  for (const fn of [
+    "fetchItemEngagement",
+    "createItemComment",
+    "updateItemComment",
+    "deleteItemComment",
+    "toggleItemReaction",
+  ]) {
+    assert.match(apiSrc, new RegExp(`export async function ${fn}`));
+  }
+  assert.match(apiSrc, /\/engagement`/);
+  assert.match(apiSrc, /\/comments`/);
+  assert.match(apiSrc, /\/reactions\/toggle`/);
+  assert.doesNotMatch(apiSrc, /\bBuffer\b/);
+
+  const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
+  assert.match(detailSrc, /engagement\?\.is_shared_folder/);
+  assert.match(detailSrc, /engagement\.can_comment/);
+  assert.match(detailSrc, /engagement\.can_react/);
+  assert.match(detailSrc, /คุณมีสิทธิ์ดูอย่างเดียว/);
+  assert.match(detailSrc, /emojiPickerOpen/);
+  assert.match(detailSrc, /editCommentTarget/);
+  assert.match(detailSrc, /const itemId = String\(loaded\.id \|\| targetId\);[\s\S]{0,160}fetchItemEngagement\(itemId\)/);
+  assert.match(detailSrc, /reactionInFlightRef/);
+  assert.match(detailSrc, /commentDeleteInFlightRef/);
+  assert.match(detailSrc, /applySingleReactionDelta/);
+  assert.doesNotMatch(detailSrc, /FIGMA_INK\./);
+  assert.doesNotMatch(detailSrc, /\bBuffer\b/);
+
+  const folderSrc = readFileSync(resolve(testDir, "../../app/folder/[id].tsx"), "utf8");
+  assert.match(folderSrc, /engagementBadgeRow/);
+  assert.match(folderSrc, /comment_count/);
+  assert.match(folderSrc, /reaction_summary/);
+  assert.doesNotMatch(folderSrc, /FIGMA_INK\./);
 });
 

@@ -1,0 +1,1364 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sherlink: Feature, UI &amp; Bug Kanban</title>
+  <style>
+    :root {
+      --bg-canvas: #FAF7F2;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F4EFE6;
+      --bg-column: #F2EDE4;
+      --ink-primary: #181C27;
+      --ink-secondary: #5A6270;
+      --ink-muted: #7C8492;
+      --border-hairline: #E6DFD3;
+      --border-strong: #D4CBB9;
+      --accent-crimson: #C52732;
+      --accent-crimson-soft: #FDF0F1;
+      --accent-amber: #B45309;
+      --accent-amber-soft: #FEF3C7;
+      --accent-blue: #1D4ED8;
+      --accent-blue-soft: #DBEAFE;
+      --accent-green: #15803D;
+      --accent-green-soft: #DCFCE7;
+      --accent-red-soft: #FEE2E2;
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --font-sans: "Noto Sans Thai", "Sarabun", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    button, input {
+      font-family: inherit;
+    }
+
+    .app-shell {
+      max-width: 1520px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+    }
+
+    /* Header */
+    .topbar {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .topbar-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      min-width: 0;
+      flex: 1 1 560px;
+    }
+
+    .brand-mark {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--accent-crimson);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+    }
+
+    .brand-sub {
+      margin: 4px 0 0;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .mono-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-primary);
+      font-weight: 600;
+    }
+
+    .meta-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .progress-summary {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px 12px;
+      max-width: 100%;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      padding: 8px 14px;
+      border-radius: var(--radius-md);
+    }
+
+    .progress-bar-track {
+      width: 96px;
+      height: 7px;
+      border-radius: 999px;
+      background: #E2DACD;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      background: var(--accent-green);
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    .progress-label {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    /* Baseline Strip */
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .telemetry-chip {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .telemetry-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .telemetry-name {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-secondary);
+    }
+
+    .status-dot {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .status-dot.pass { background: var(--accent-green-soft); color: var(--accent-green); }
+    .status-dot.warn { background: var(--accent-amber-soft); color: var(--accent-amber); }
+    .status-dot.fail { background: var(--accent-red-soft); color: var(--accent-crimson); }
+
+    .telemetry-val {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--ink-primary);
+    }
+
+    .telemetry-note {
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Filter Toolbar */
+    .toolbar {
+      margin-top: 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 14px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .filter-groups {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pill-divider {
+      width: 1px;
+      height: 24px;
+      background: var(--border-hairline);
+      margin: 0 2px;
+    }
+
+    .filter-pill {
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .filter-pill:hover {
+      border-color: var(--border-strong);
+      color: var(--ink-primary);
+    }
+
+    .filter-pill.active {
+      background: var(--ink-primary);
+      border-color: var(--ink-primary);
+      color: #FFFFFF;
+    }
+
+    .filter-pill.bug-toggle.active {
+      background: var(--accent-crimson);
+      border-color: var(--accent-crimson);
+      color: #FFFFFF;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 320px;
+      justify-content: flex-end;
+    }
+
+    .search-wrap {
+      position: relative;
+      flex: 1 1 220px;
+      min-width: 210px;
+      max-width: 320px;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--ink-muted);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 100%;
+      min-height: 38px;
+      padding: 7px 12px 7px 34px;
+      border-radius: 999px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-size: 13.5px;
+    }
+
+    .search-input:focus-visible {
+      outline: 2px solid var(--ink-primary);
+      outline-offset: 1px;
+      border-color: var(--ink-primary);
+      background: var(--bg-surface);
+    }
+
+    .reset-btn {
+      min-height: 38px;
+      padding: 7px 13px;
+      border-radius: 999px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .reset-btn:hover {
+      border-color: var(--border-strong);
+      background: #EAE2D5;
+    }
+
+    /* Board Grid */
+    .board-grid {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+
+    .kanban-col {
+      background: var(--bg-column);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 340px;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .kanban-col.drag-over {
+      background: #EAE3D5;
+      border-color: var(--ink-primary);
+    }
+
+    .col-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 4px 8px;
+      border-bottom: 2px solid var(--border-hairline);
+    }
+
+    .col-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .col-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .col-title {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 800;
+      color: var(--ink-primary);
+    }
+
+    .col-subtitle {
+      margin: 2px 0 0 18px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+
+    .col-count {
+      min-width: 26px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--ink-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .col-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .col-empty {
+      padding: 24px 12px;
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-md);
+    }
+
+    /* Cards */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .card:hover {
+      border-color: var(--ink-primary);
+      transform: translateY(-1px);
+    }
+
+    .card.dragging {
+      opacity: 0.55;
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .card-badges-left {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .card-id {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-secondary);
+      background: var(--bg-subtle);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    .prio-badge {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    .prio-P0 { background: var(--accent-red-soft); color: var(--accent-crimson); }
+    .prio-P1 { background: var(--accent-amber-soft); color: var(--accent-amber); }
+    .prio-P2 { background: var(--bg-subtle); color: var(--ink-secondary); }
+
+    .type-badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .type-fix { background: #FFF1F2; color: #BE123C; border: 1px solid #FECDD3; }
+    .type-feature { background: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE; }
+    .type-ops { background: #F3F4F6; color: #374151; border: 1px solid #D1D5DB; }
+
+    .card-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      line-height: 1.4;
+    }
+
+    .card-surfaces {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .surface-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      color: var(--ink-secondary);
+    }
+
+    .card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--bg-subtle);
+    }
+
+    .check-mini {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--ink-secondary);
+    }
+
+    .mini-track {
+      width: 54px;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      overflow: hidden;
+    }
+
+    .mini-fill {
+      height: 100%;
+      background: var(--accent-green);
+      border-radius: 999px;
+    }
+
+    .bug-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent-crimson);
+      background: var(--accent-crimson-soft);
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .commits-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .commit-chip {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-secondary);
+      background: var(--bg-subtle);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    /* Slide-over Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(24, 28, 39, 0.45);
+      z-index: 50;
+      display: none;
+      justify-content: flex-end;
+    }
+
+    .drawer-backdrop.open {
+      display: flex;
+    }
+
+    .drawer {
+      width: min(560px, 100vw);
+      height: 100%;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .drawer-head {
+      padding: 18px 22px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg-canvas);
+    }
+
+    .drawer-title {
+      margin: 8px 0 0;
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--ink-primary);
+      line-height: 1.35;
+    }
+
+    .close-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 22px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .drawer-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .section-label {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+    }
+
+    .box-plain {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      font-size: 13.5px;
+      color: var(--ink-primary);
+    }
+
+    .box-bugs {
+      background: #FFF6F6;
+      border: 1px solid #FAD1D5;
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+    }
+
+    .box-questions {
+      background: #EFF6FF;
+      border: 1px solid #BFDBFE;
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+    }
+
+    .detail-list {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13.5px;
+    }
+
+    .checklist-ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .checklist-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      font-size: 13.5px;
+      cursor: pointer;
+    }
+
+    .checklist-item input {
+      margin-top: 3px;
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent-green);
+      cursor: pointer;
+    }
+
+    .checklist-item.is-done span.check-text {
+      text-decoration: line-through;
+      color: var(--ink-muted);
+    }
+
+    .area-chip {
+      margin-left: auto;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+
+    .move-col-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .move-col-btn {
+      min-height: 36px;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .move-col-btn.active {
+      background: var(--ink-primary);
+      border-color: var(--ink-primary);
+      color: #FFFFFF;
+    }
+
+    .file-pill {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      padding: 3px 8px;
+      border-radius: 6px;
+      margin: 2px 4px 2px 0;
+      word-break: break-all;
+    }
+
+    /* Responsive Breakpoints */
+    @media (max-width: 1180px) {
+      .telemetry-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .board-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 720px) {
+      .app-shell {
+        padding: 12px 12px 32px;
+      }
+      .topbar {
+        padding: 14px 16px;
+      }
+      .meta-right,
+      .progress-summary {
+        width: 100%;
+      }
+      .progress-bar-track {
+        width: 100%;
+      }
+      .telemetry-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .board-grid {
+        grid-template-columns: 1fr;
+      }
+      .pill-divider {
+        display: none;
+      }
+      .toolbar-actions {
+        flex-basis: 100%;
+        justify-content: stretch;
+      }
+      .search-wrap {
+        max-width: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-head">
+        <div class="brand-group">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="18" rx="1.5"></rect>
+              <rect x="14" y="3" width="7" height="12" rx="1.5"></rect>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title" id="projectTitle">Sherlink: Project Kanban</h1>
+            <div class="brand-sub" id="projectMeta"></div>
+          </div>
+        </div>
+        <div class="meta-right">
+          <div class="progress-summary" id="overallProgress"></div>
+        </div>
+      </div>
+      <div class="telemetry-grid" id="telemetryGrid"></div>
+    </header>
+
+    <section class="toolbar" aria-label="ตัวกรองและค้นหา">
+      <div class="filter-groups">
+        <div class="pill-row" id="typeFilters"></div>
+        <div class="pill-divider"></div>
+        <div class="pill-row" id="surfaceFilters"></div>
+        <div class="pill-divider"></div>
+        <button type="button" class="filter-pill bug-toggle" id="bugOnlyBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+          <span>เฉพาะที่มีบัค / จุดต้องแก้</span>
+        </button>
+      </div>
+      <div class="toolbar-actions">
+        <div class="search-wrap">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="search" id="searchInput" class="search-input" placeholder="ค้นหาการ์ด, ไฟล์, commit..." />
+        </div>
+        <button type="button" id="resetBtn" class="reset-btn" title="คืนค่าการจัดวางและการเช็คกลับตาม board-data.js">รีเซ็ตตามไฟล์ล่าสุด</button>
+      </div>
+    </section>
+
+    <main class="board-grid" id="boardGrid"></main>
+  </div>
+
+  <div class="drawer-backdrop" id="drawerBackdrop" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <aside class="drawer">
+      <div class="drawer-head">
+        <div>
+          <div class="card-badges-left" id="drawerBadges"></div>
+          <h2 class="drawer-title" id="drawerTitle"></h2>
+        </div>
+        <button type="button" class="close-btn" id="closeDrawerBtn" aria-label="ปิดหน้าต่างรายละเอียด">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </aside>
+  </div>
+
+  <script src="./board-data.js"></script>
+  <script>
+    (function () {
+      const data = window.SHERLINK_KANBAN;
+      if (!data) {
+        document.getElementById("boardGrid").innerHTML =
+          '<div class="col-empty">ไม่พบข้อมูล board-data.js กรุณาตรวจสอบว่าไฟล์อยู่โฟลเดอร์เดียวกัน</div>';
+        return;
+      }
+
+      const STORAGE_KEY = "sherlink_kanban_overrides_" + (data.meta?.version || "v1");
+      const loadOverrides = () => {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          return raw ? JSON.parse(raw) : { columns: {}, checks: {} };
+        } catch {
+          return { columns: {}, checks: {} };
+        }
+      };
+      let overrides = loadOverrides();
+      const saveOverrides = () => {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
+        } catch {}
+      };
+
+      const state = {
+        typeFilter: "all",
+        surfaceFilter: "all",
+        bugOnly: false,
+        search: "",
+        activeCardId: null,
+        dragCardId: null,
+      };
+
+      const esc = (str) =>
+        String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+
+      const getCardColumn = (card) => overrides.columns?.[card.id] || card.column;
+      const isCheckDone = (card, idx, fallbackDone) => {
+        const key = `${card.id}:${idx}`;
+        if (overrides.checks && typeof overrides.checks[key] === "boolean") {
+          return overrides.checks[key];
+        }
+        return Boolean(fallbackDone);
+      };
+
+      function renderMetaAndTelemetry() {
+        const meta = data.meta || {};
+        document.getElementById("projectTitle").textContent = `${meta.project || "Sherlink"}: Spec & Bug Kanban`;
+        const sourcesHtml = (meta.mergedSources || [])
+          .map((s) => `<span class="mono-pill">${esc(s)}</span>`)
+          .join("");
+        document.getElementById("projectMeta").innerHTML = `
+          <span class="mono-pill">branch: ${esc(meta.branch)} (${esc(meta.headCommit)})</span>
+          <span>อัปเดต: ${esc(meta.updatedAt)}</span>
+          ${sourcesHtml}
+        `;
+
+        const totalChecks = data.cards.reduce((acc, c) => acc + (c.checklist?.length || 0), 0);
+        const doneChecks = data.cards.reduce(
+          (acc, c) =>
+            acc + (c.checklist || []).filter((item, idx) => isCheckDone(c, idx, item.done)).length,
+          0
+        );
+        const doneCards = data.cards.filter((c) => getCardColumn(c) === "done").length;
+        const pct = totalChecks ? Math.round((doneChecks / totalChecks) * 100) : 0;
+
+        document.getElementById("overallProgress").innerHTML = `
+          <div class="progress-bar-track"><div class="progress-bar-fill" style="width:${pct}%"></div></div>
+          <span class="progress-label">เสร็จ ${doneCards}/${data.cards.length} การ์ด · เช็คลิสต์ ${doneChecks}/${totalChecks} (${pct}%)</span>
+        `;
+
+        document.getElementById("telemetryGrid").innerHTML = (meta.testBaseline || [])
+          .map(
+            (t) => `
+            <div class="telemetry-chip" title="${esc(t.detail)}">
+              <div class="telemetry-top">
+                <span class="telemetry-name">${esc(t.label)}</span>
+                <span class="status-dot ${esc(t.status)}">${
+                  t.status === "pass" ? "PASS" : t.status === "warn" ? "PARTIAL" : "FAIL"
+                }</span>
+              </div>
+              <div class="telemetry-val">${esc(t.summary)}</div>
+              <div class="telemetry-note">${esc(t.detail)}</div>
+            </div>
+          `
+          )
+          .join("");
+      }
+
+      function renderFilters() {
+        const typeOpts = [
+          { id: "all", label: "ทั้งหมด" },
+          { id: "fix", label: "แก้บัค" },
+          { id: "feature", label: "ฟีเจอร์ใหม่" },
+          { id: "ops", label: "Git / Infra" },
+        ];
+        document.getElementById("typeFilters").innerHTML = typeOpts
+          .map(
+            (opt) =>
+              `<button type="button" class="filter-pill ${state.typeFilter === opt.id ? "active" : ""}" data-type-filter="${opt.id}">${esc(opt.label)}</button>`
+          )
+          .join("");
+
+        const surfaceOpts = ["all", "Web/PC", "Mobile", "Backend", "Extension", "DB"];
+        document.getElementById("surfaceFilters").innerHTML = surfaceOpts
+          .map(
+            (s) =>
+              `<button type="button" class="filter-pill ${state.surfaceFilter === s ? "active" : ""}" data-surface-filter="${esc(s)}">${
+                s === "all" ? "ทุกแพลตฟอร์ม" : esc(s)
+              }</button>`
+          )
+          .join("");
+
+        const bugBtn = document.getElementById("bugOnlyBtn");
+        bugBtn.classList.toggle("active", state.bugOnly);
+      }
+
+      function cardMatches(card) {
+        if (state.typeFilter !== "all" && card.type !== state.typeFilter) return false;
+        if (state.surfaceFilter !== "all" && !(card.surfaces || []).includes(state.surfaceFilter)) return false;
+        if (state.bugOnly && !(card.bugsFound && card.bugsFound.length)) return false;
+        const q = state.search.trim().toLowerCase();
+        if (q) {
+          const haystack = [
+            card.id,
+            card.title,
+            card.spec,
+            card.doneSummary,
+            ...(card.bugsFound || []),
+            ...(card.commits || []),
+            ...(card.files || []),
+            ...(card.surfaces || []),
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      }
+
+      function renderBoard() {
+        const filtered = data.cards.filter(cardMatches);
+        const grid = document.getElementById("boardGrid");
+
+        grid.innerHTML = data.columns
+          .map((col) => {
+            const colCards = filtered.filter((c) => getCardColumn(c) === col.id);
+            const cardsHtml = colCards.length
+              ? colCards
+                  .map((card) => {
+                    const total = card.checklist?.length || 0;
+                    const doneCount = (card.checklist || []).filter((item, idx) =>
+                      isCheckDone(card, idx, item.done)
+                    ).length;
+                    const checkPct = total ? Math.round((doneCount / total) * 100) : 0;
+                    const typeLabel =
+                      card.type === "fix" ? "แก้บัค" : card.type === "feature" ? "ฟีเจอร์" : "Git/Ops";
+                    const bugCount = card.bugsFound?.length || 0;
+
+                    return `
+                      <article class="card" draggable="true" data-card-id="${esc(card.id)}" tabindex="0" role="button">
+                        <div class="card-top">
+                          <div class="card-badges-left">
+                            <span class="card-id">${esc(card.id)}</span>
+                            <span class="prio-badge prio-${esc(card.priority)}">${esc(card.priority)}</span>
+                          </div>
+                          <span class="type-badge type-${esc(card.type)}">${typeLabel}</span>
+                        </div>
+                        <h3 class="card-title">${esc(card.title)}</h3>
+                        <div class="card-surfaces">
+                          ${(card.surfaces || []).map((s) => `<span class="surface-tag">${esc(s)}</span>`).join("")}
+                        </div>
+                        ${
+                          card.commits && card.commits.length
+                            ? `<div class="commits-row">${card.commits
+                                .map((cm) => `<span class="commit-chip">${esc(cm)}</span>`)
+                                .join("")}</div>`
+                            : ""
+                        }
+                        <div class="card-foot">
+                          <div class="check-mini">
+                            <div class="mini-track"><div class="mini-fill" style="width:${checkPct}%"></div></div>
+                            <span>${doneCount}/${total}</span>
+                          </div>
+                          ${
+                            bugCount > 0
+                              ? `<span class="bug-pill">${bugCount} จุดต้องแก้</span>`
+                              : ""
+                          }
+                        </div>
+                      </article>
+                    `;
+                  })
+                  .join("")
+              : `<div class="col-empty">ไม่มีการ์ดที่ตรงกับตัวกรอง</div>`;
+
+            return `
+              <section class="kanban-col" data-col-id="${esc(col.id)}">
+                <header class="col-head">
+                  <div>
+                    <div class="col-title-row">
+                      <span class="col-dot" style="background:${esc(col.accent)}"></span>
+                      <h2 class="col-title">${esc(col.title)}</h2>
+                    </div>
+                    <p class="col-subtitle">${esc(col.subtitle)}</p>
+                  </div>
+                  <span class="col-count">${colCards.length}</span>
+                </header>
+                <div class="col-cards">${cardsHtml}</div>
+              </section>
+            `;
+          })
+          .join("");
+
+        bindBoardInteractions();
+      }
+
+      function bindBoardInteractions() {
+        document.querySelectorAll(".card").forEach((el) => {
+          el.addEventListener("click", () => {
+            openDrawer(el.getAttribute("data-card-id"));
+          });
+          el.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openDrawer(el.getAttribute("data-card-id"));
+            }
+          });
+          el.addEventListener("dragstart", (e) => {
+            state.dragCardId = el.getAttribute("data-card-id");
+            el.classList.add("dragging");
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", state.dragCardId);
+            }
+          });
+          el.addEventListener("dragend", () => {
+            state.dragCardId = null;
+            el.classList.remove("dragging");
+            document.querySelectorAll(".kanban-col").forEach((c) => c.classList.remove("drag-over"));
+          });
+        });
+
+        document.querySelectorAll(".kanban-col").forEach((colEl) => {
+          colEl.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            colEl.classList.add("drag-over");
+          });
+          colEl.addEventListener("dragleave", () => {
+            colEl.classList.remove("drag-over");
+          });
+          colEl.addEventListener("drop", (e) => {
+            e.preventDefault();
+            colEl.classList.remove("drag-over");
+            const cardId = state.dragCardId || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
+            const targetCol = colEl.getAttribute("data-col-id");
+            if (cardId && targetCol) {
+              overrides.columns = overrides.columns || {};
+              overrides.columns[cardId] = targetCol;
+              saveOverrides();
+              renderMetaAndTelemetry();
+              renderBoard();
+            }
+          });
+        });
+      }
+
+      function openDrawer(cardId) {
+        const card = data.cards.find((c) => c.id === cardId);
+        if (!card) return;
+        state.activeCardId = cardId;
+        const currentCol = getCardColumn(card);
+        const typeLabel =
+          card.type === "fix" ? "แก้บัค" : card.type === "feature" ? "ฟีเจอร์ใหม่" : "Git / Infra";
+
+        document.getElementById("drawerBadges").innerHTML = `
+          <span class="card-id">${esc(card.id)}</span>
+          <span class="prio-badge prio-${esc(card.priority)}">${esc(card.priority)}</span>
+          <span class="type-badge type-${esc(card.type)}">${typeLabel}</span>
+          ${(card.surfaces || []).map((s) => `<span class="surface-tag">${esc(s)}</span>`).join("")}
+        `;
+        document.getElementById("drawerTitle").textContent = card.title;
+
+        const bugsHtml =
+          card.bugsFound && card.bugsFound.length
+            ? `<section class="drawer-section">
+                 <h3 class="section-label">บัค / จุดที่ยังไม่ตรงสเปค</h3>
+                 <div class="box-bugs">
+                   <ul class="detail-list">
+                     ${card.bugsFound.map((b) => `<li>${esc(b)}</li>`).join("")}
+                   </ul>
+                 </div>
+               </section>`
+            : "";
+
+        const questionsHtml =
+          card.openQuestions && card.openQuestions.length
+            ? `<section class="drawer-section">
+                 <h3 class="section-label">จุดที่ต้องคุยตกลงก่อนลงมือทำ</h3>
+                 <div class="box-questions">
+                   <ul class="detail-list">
+                     ${card.openQuestions.map((q) => `<li>${esc(q)}</li>`).join("")}
+                   </ul>
+                 </div>
+               </section>`
+            : "";
+
+        const checklistHtml = (card.checklist || [])
+          .map((item, idx) => {
+            const checked = isCheckDone(card, idx, item.done);
+            return `
+              <label class="checklist-item ${checked ? "is-done" : ""}">
+                <input type="checkbox" data-check-idx="${idx}" ${checked ? "checked" : ""} />
+                <span class="check-text">${esc(item.text)}</span>
+                <span class="area-chip">${esc(item.area)}</span>
+              </label>
+            `;
+          })
+          .join("");
+
+        document.getElementById("drawerBody").innerHTML = `
+          <section class="drawer-section">
+            <h3 class="section-label">สถานะคอลัมน์ (กดเพื่อย้าย)</h3>
+            <div class="move-col-row">
+              ${data.columns
+                .map(
+                  (col) =>
+                    `<button type="button" class="move-col-btn ${currentCol === col.id ? "active" : ""}" data-move-col="${esc(col.id)}">${esc(col.title)}</button>`
+                )
+                .join("")}
+            </div>
+          </section>
+
+          <section class="drawer-section">
+            <h3 class="section-label">สเปคที่ต้องการ</h3>
+            <div class="box-plain">${esc(card.spec)}</div>
+          </section>
+
+          <section class="drawer-section">
+            <h3 class="section-label">สิ่งที่ทำไปแล้ว</h3>
+            <div class="box-plain">${esc(card.doneSummary)}</div>
+          </section>
+
+          ${bugsHtml}
+          ${questionsHtml}
+
+          <section class="drawer-section">
+            <h3 class="section-label">เช็คลิสต์ Feature &amp; UI</h3>
+            <div class="checklist-ul">${checklistHtml}</div>
+          </section>
+
+          <section class="drawer-section">
+            <h3 class="section-label">Commits &amp; ไฟล์ที่เกี่ยวข้อง</h3>
+            <div class="box-plain">
+              ${
+                card.commits && card.commits.length
+                  ? `<div style="margin-bottom:8px;"><strong>Commits:</strong> ${card.commits
+                      .map((c) => `<span class="commit-chip">${esc(c)}</span>`)
+                      .join(" ")}</div>`
+                  : ""
+              }
+              <div>${(card.files || []).map((f) => `<span class="file-pill">${esc(f)}</span>`).join("")}</div>
+            </div>
+          </section>
+        `;
+
+        document.getElementById("drawerBackdrop").classList.add("open");
+
+        document.querySelectorAll("[data-move-col]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const targetCol = btn.getAttribute("data-move-col");
+            overrides.columns = overrides.columns || {};
+            overrides.columns[card.id] = targetCol;
+            saveOverrides();
+            renderMetaAndTelemetry();
+            renderBoard();
+            openDrawer(card.id);
+          });
+        });
+
+        document.querySelectorAll("[data-check-idx]").forEach((chk) => {
+          chk.addEventListener("change", () => {
+            const idx = chk.getAttribute("data-check-idx");
+            overrides.checks = overrides.checks || {};
+            overrides.checks[`${card.id}:${idx}`] = chk.checked;
+            saveOverrides();
+            chk.closest(".checklist-item")?.classList.toggle("is-done", chk.checked);
+            renderMetaAndTelemetry();
+            renderBoard();
+          });
+        });
+      }
+
+      function closeDrawer() {
+        state.activeCardId = null;
+        document.getElementById("drawerBackdrop").classList.remove("open");
+      }
+
+      document.getElementById("typeFilters").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-type-filter]");
+        if (!btn) return;
+        state.typeFilter = btn.getAttribute("data-type-filter");
+        renderFilters();
+        renderBoard();
+      });
+
+      document.getElementById("surfaceFilters").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-surface-filter]");
+        if (!btn) return;
+        state.surfaceFilter = btn.getAttribute("data-surface-filter");
+        renderFilters();
+        renderBoard();
+      });
+
+      document.getElementById("bugOnlyBtn").addEventListener("click", () => {
+        state.bugOnly = !state.bugOnly;
+        renderFilters();
+        renderBoard();
+      });
+
+      document.getElementById("searchInput").addEventListener("input", (e) => {
+        state.search = e.target.value || "";
+        renderBoard();
+      });
+
+      document.getElementById("resetBtn").addEventListener("click", () => {
+        overrides = { columns: {}, checks: {} };
+        try {
+          localStorage.removeItem(STORAGE_KEY);
+        } catch {}
+        renderMetaAndTelemetry();
+        renderBoard();
+        if (state.activeCardId) openDrawer(state.activeCardId);
+      });
+
+      document.getElementById("closeDrawerBtn").addEventListener("click", closeDrawer);
+      document.getElementById("drawerBackdrop").addEventListener("click", (e) => {
+        if (e.target.id === "drawerBackdrop") closeDrawer();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closeDrawer();
+      });
+
+      renderMetaAndTelemetry();
+      renderFilters();
+      renderBoard();
+    })();
+  </script>
+</body>
+</html>

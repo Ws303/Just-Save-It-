@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 import urllib.parse
 import uuid
@@ -20,7 +21,10 @@ from .schemas import (
     FolderCreateRequest,
     FolderUpdateRequest,
     InviteCreateRequest,
+    ItemCommentCreateRequest,
+    ItemCommentUpdateRequest,
     ItemCreateRequest,
+    ItemReactionToggleRequest,
     ItemUpdateRequest,
     ReminderConfig,
     TagCreateRequest,
@@ -341,7 +345,93 @@ def _with_item_compat_fields(item: Dict[str, Any]) -> Dict[str, Any]:
     item.setdefault("is_favorite", bool(item.get("is_favorite", False)))
     item.setdefault("is_pinned", bool(item.get("is_pinned", False)))
     item.setdefault("pinned_at", item.get("pinned_at") or None)
+    item.setdefault("comment_count", int(item.get("comment_count") or 0))
+    if not isinstance(item.get("reaction_summary"), list):
+        item["reaction_summary"] = []
     return item
+
+
+def _attach_engagement_summary_batch(db: Any, items: List[Dict[str, Any]]) -> None:
+    """Attach comment_count and top reaction_summary onto shared-folder items without N+1 queries."""
+    if not items:
+        return
+    for row in items:
+        row.setdefault("comment_count", 0)
+        row.setdefault("reaction_summary", [])
+
+    folder_ids = list({str(row["folder_id"]) for row in items if row.get("folder_id")})
+    if not folder_ids:
+        return
+
+    try:
+        f_res = db.table("folders").select("id, is_shared").in_("id", folder_ids).execute()
+    except Exception as exc:
+        logger.debug("Skipping engagement batch folder lookup: %s", exc)
+        return
+
+    shared_folder_ids = {str(f["id"]) for f in (f_res.data or []) if f.get("id") and f.get("is_shared")}
+    if not shared_folder_ids:
+        return
+
+    shared_item_ids = [
+        str(row["id"])
+        for row in items
+        if row.get("id") and row.get("folder_id") and str(row["folder_id"]) in shared_folder_ids
+    ]
+    if not shared_item_ids:
+        return
+
+    if (
+        hasattr(db, "rpc")
+        and callable(getattr(db, "rpc", None))
+        and all(_is_valid_uuid(iid) for iid in shared_item_ids)
+    ):
+        try:
+            rpc_res = db.rpc("get_items_engagement_summary", {"p_item_ids": shared_item_ids}).execute()
+            rpc_rows = getattr(rpc_res, "data", None)
+            if isinstance(rpc_rows, list):
+                summary_by_id = {str(r.get("item_id") or ""): r for r in rpc_rows if r.get("item_id")}
+                for row in items:
+                    iid = str(row.get("id") or "")
+                    if iid in summary_by_id:
+                        entry = summary_by_id[iid]
+                        row["comment_count"] = int(entry.get("comment_count") or 0)
+                        raw_sum = entry.get("reaction_summary")
+                        row["reaction_summary"] = raw_sum if isinstance(raw_sum, list) else []
+                return
+        except Exception as exc:
+            logger.debug("get_items_engagement_summary RPC fallback to Python batch: %s", exc)
+
+    comment_counts: Dict[str, int] = {}
+    reaction_counts: Dict[str, Dict[str, int]] = {}
+    try:
+        c_res = db.table("item_comments").select("item_id").in_("item_id", shared_item_ids).limit(10000).execute()
+        for crow in c_res.data or []:
+            iid = str(crow.get("item_id") or "")
+            if iid:
+                comment_counts[iid] = comment_counts.get(iid, 0) + 1
+    except Exception as exc:
+        logger.debug("Skipping engagement comment count lookup: %s", exc)
+
+    try:
+        r_res = db.table("item_reactions").select("item_id, emoji").in_("item_id", shared_item_ids).limit(10000).execute()
+        for rrow in r_res.data or []:
+            iid = str(rrow.get("item_id") or "")
+            emoji = str(rrow.get("emoji") or "")
+            if iid and emoji:
+                bucket = reaction_counts.setdefault(iid, {})
+                bucket[emoji] = bucket.get(emoji, 0) + 1
+    except Exception as exc:
+        logger.debug("Skipping engagement reaction count lookup: %s", exc)
+
+    for row in items:
+        iid = str(row.get("id") or "")
+        if not iid or str(row.get("folder_id") or "") not in shared_folder_ids:
+            continue
+        row["comment_count"] = comment_counts.get(iid, 0)
+        emojis_map = reaction_counts.get(iid, {})
+        sorted_emojis = sorted(emojis_map.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+        row["reaction_summary"] = [{"emoji": em, "count": cnt} for em, cnt in sorted_emojis]
 
 
 def create_or_bump_item(db: Any, user_id: str, req: ItemCreateRequest) -> Dict[str, Any]:
@@ -559,6 +649,8 @@ def create_or_bump_item(db: Any, user_id: str, req: ItemCreateRequest) -> Dict[s
     else:
         item["tags"] = _fetch_item_tags(db, item_id) if item_id else []
     item["deduplicated"] = deduplicated
+    if item.get("folder_id"):
+        _attach_engagement_summary_batch(db, [item])
     return _with_item_compat_fields(item)
 
 
@@ -681,6 +773,7 @@ def list_and_search_items(
                         reverse=True,
                     )
                 _attach_tags_batch(db, results)
+                _attach_engagement_summary_batch(db, results)
                 for item_dict in results:
                     _with_item_compat_fields(item_dict)
                 return results
@@ -789,6 +882,7 @@ def list_and_search_items(
             sliced = candidates[offset : offset + limit]
 
     _attach_tags_batch(db, sliced)
+    _attach_engagement_summary_batch(db, sliced)
     for row in sliced:
         _with_item_compat_fields(row)
     return sliced
@@ -802,6 +896,7 @@ def get_item_for_user(db: Any, user_id: str, item_id: str) -> Dict[str, Any]:
     if not can_access_item(db, user_id, item, require_editor=False):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
     item["tags"] = _fetch_item_tags(db, item_id)
+    _attach_engagement_summary_batch(db, [item])
     rem_res = db.table("reminders").select("*").eq("item_id", item_id).eq("user_id", user_id).execute()
     item["reminders"] = rem_res.data or []
     return _with_item_compat_fields(item)
@@ -897,6 +992,8 @@ def update_item_for_user(db: Any, user_id: str, item_id: str, req: ItemUpdateReq
         )
     else:
         item["tags"] = _fetch_item_tags(db, item_id)
+    if item.get("folder_id"):
+        _attach_engagement_summary_batch(db, [item])
     return _with_item_compat_fields(item)
 
 
@@ -906,6 +1003,9 @@ def delete_item_for_user(db: Any, user_id: str, item_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found.")
     if res.data[0].get("owner_id") != user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only owner can delete item.")
+    if getattr(db, "is_local_dev", False):
+        db.table("item_comments").delete().eq("item_id", item_id).execute()
+        db.table("item_reactions").delete().eq("item_id", item_id).execute()
     db.table("items").delete().eq("id", item_id).execute()
     return {"deleted": True, "item_id": item_id}
 
@@ -1747,3 +1847,428 @@ def list_user_beta_feedback(db: Any, user_id: str) -> List[Dict[str, Any]]:
     rows = [dict(r) for r in (res.data or [])]
     rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
     return rows
+
+
+# -----------------------------------------------------------------------------
+# Shared Folder Item Comments & IG-Style Standard Emoji Reactions (F20)
+# -----------------------------------------------------------------------------
+
+_MAX_USER_REACTIONS_PER_ITEM = 10
+_MAX_TOTAL_EMOJI_TYPES_PER_ITEM = 24
+_reaction_toggle_lock = threading.Lock()
+
+
+def _resolve_shared_item_context(
+    db: Any,
+    user_id: str,
+    item_id: str,
+    *,
+    require_editor: bool = False,
+    require_shared_folder: bool = True,
+) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], Optional[str]]:
+    """Fetch item + folder + user's role and enforce shared-folder engagement permissions."""
+    item_res = db.table("items").select("*").eq("id", item_id).execute()
+    if not item_res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found.")
+    item = dict(item_res.data[0])
+
+    if not can_access_item(db, user_id, item, require_editor=False):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+
+    folder_id = item.get("folder_id")
+    if not folder_id:
+        if require_shared_folder:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Comments and reactions are only available for items in shared folders.",
+            )
+        return item, None, None
+
+    f_res = db.table("folders").select("id, owner_id, name, is_shared").eq("id", folder_id).execute()
+    folder = dict(f_res.data[0]) if f_res.data else None
+    is_shared = bool(folder and folder.get("is_shared"))
+    if not is_shared:
+        if require_shared_folder:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Comments and reactions are only available in shared folders.",
+            )
+        return item, folder, None
+
+    role = get_folder_role(db, user_id, folder_id)
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    if require_editor and role not in ("owner", "editor"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="View-only members cannot comment or react.",
+        )
+    return item, folder, role
+
+
+def _fetch_profile_map(db: Any, user_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Batch-fetch non-sensitive profile display info (display_name, avatar_url) without N+1."""
+    clean_ids = list({str(uid) for uid in user_ids if uid})
+    if not clean_ids:
+        return {}
+    profile_map: Dict[str, Dict[str, Any]] = {}
+    try:
+        prof_res = db.table("profiles").select("id, display_name, avatar_url").in_("id", clean_ids).execute()
+        for row in prof_res.data or []:
+            uid = str(row.get("id") or "")
+            if uid:
+                profile_map[uid] = {
+                    "display_name": row.get("display_name") or "สมาชิก",
+                    "avatar_url": row.get("avatar_url"),
+                }
+    except Exception as exc:
+        logger.debug("Profile batch fetch fallback for engagement: %s", exc)
+    return profile_map
+
+
+def _build_reaction_summary(
+    raw_rows: List[Dict[str, Any]],
+    user_id: str,
+    profile_map: Dict[str, Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Aggregate item_reactions rows into sorted reaction pills with reactor names."""
+    grouped: Dict[str, Dict[str, Any]] = {}
+    for row in raw_rows:
+        emoji = str(row.get("emoji") or "")
+        uid = str(row.get("user_id") or "")
+        if not emoji or not uid:
+            continue
+        bucket = grouped.get(emoji)
+        created_at = str(row.get("created_at") or "")
+        if bucket is None:
+            bucket = {
+                "emoji": emoji,
+                "count": 0,
+                "reacted_by_me": False,
+                "reactors": [],
+                "_seen_users": set(),
+                "_first_at": created_at,
+            }
+            grouped[emoji] = bucket
+        if uid in bucket["_seen_users"]:
+            continue
+        bucket["_seen_users"].add(uid)
+        bucket["count"] += 1
+        if uid == user_id:
+            bucket["reacted_by_me"] = True
+        prof = profile_map.get(uid) or {}
+        bucket["reactors"].append(
+            {
+                "user_id": uid,
+                "display_name": prof.get("display_name") or "สมาชิก",
+            }
+        )
+        if created_at and (not bucket["_first_at"] or created_at < bucket["_first_at"]):
+            bucket["_first_at"] = created_at
+
+    items_list = sorted(
+        grouped.values(),
+        key=lambda b: (-b["count"], b["_first_at"], b["emoji"]),
+    )
+    return [
+        {
+            "emoji": b["emoji"],
+            "count": b["count"],
+            "reacted_by_me": b["reacted_by_me"],
+            "reactors": b["reactors"],
+        }
+        for b in items_list
+    ]
+
+
+def _hydrate_comment_row(
+    row: Dict[str, Any],
+    *,
+    current_user_id: str,
+    role: str,
+    profile_map: Dict[str, Dict[str, Any]],
+) -> Dict[str, Any]:
+    uid = str(row.get("user_id") or "")
+    prof = profile_map.get(uid) or {}
+    is_author = uid == current_user_id
+    can_write = role in ("owner", "editor")
+    return {
+        "id": row.get("id"),
+        "item_id": row.get("item_id"),
+        "user_id": uid,
+        "author_name": prof.get("display_name") or "สมาชิก",
+        "author_avatar_url": prof.get("avatar_url"),
+        "body": row.get("body") or "",
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+        "edited_at": row.get("edited_at"),
+        "can_edit": bool(is_author and can_write),
+        "can_delete": bool((is_author and can_write) or role == "owner"),
+    }
+
+
+def get_item_engagement_for_user(db: Any, user_id: str, item_id: str) -> Dict[str, Any]:
+    """Return shared-folder comments, IG-style reaction aggregates, and caller capabilities."""
+    item, _folder, role = _resolve_shared_item_context(
+        db, user_id, item_id, require_editor=False, require_shared_folder=False
+    )
+    if role is None:
+        return {
+            "item_id": item_id,
+            "folder_id": item.get("folder_id"),
+            "is_shared_folder": False,
+            "role": None,
+            "can_comment": False,
+            "can_react": False,
+            "comments": [],
+            "reactions": [],
+        }
+
+    c_res = (
+        db.table("item_comments")
+        .select("*")
+        .eq("item_id", item_id)
+        .order("created_at", desc=False)
+        .limit(500)
+        .execute()
+    )
+    comment_rows = [dict(r) for r in (c_res.data or [])]
+    comment_rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")))
+
+    r_res = db.table("item_reactions").select("*").eq("item_id", item_id).limit(1000).execute()
+    reaction_rows = [dict(r) for r in (r_res.data or [])]
+
+    all_uids = [str(r.get("user_id") or "") for r in comment_rows] + [
+        str(r.get("user_id") or "") for r in reaction_rows
+    ]
+    profile_map = _fetch_profile_map(db, all_uids)
+
+    hydrated_comments = [
+        _hydrate_comment_row(r, current_user_id=user_id, role=role, profile_map=profile_map)
+        for r in comment_rows
+    ]
+    reactions = _build_reaction_summary(reaction_rows, user_id, profile_map)
+    can_write = role in ("owner", "editor")
+    return {
+        "item_id": item_id,
+        "folder_id": item.get("folder_id"),
+        "is_shared_folder": True,
+        "role": role,
+        "can_comment": can_write,
+        "can_react": can_write,
+        "comments": hydrated_comments,
+        "reactions": reactions,
+    }
+
+
+def create_item_comment_for_user(
+    db: Any,
+    user_id: str,
+    item_id: str,
+    req: ItemCommentCreateRequest,
+) -> Dict[str, Any]:
+    """Create a comment on a shared-folder item (owner/editor only)."""
+    _item, _folder, role = _resolve_shared_item_context(
+        db, user_id, item_id, require_editor=True, require_shared_folder=True
+    )
+    now_iso = _now_iso()
+    payload = {
+        "id": str(uuid.uuid4()),
+        "item_id": item_id,
+        "user_id": user_id,
+        "body": req.body,
+        "edited_at": None,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    res = db.table("item_comments").insert(payload).execute()
+    row = dict(res.data[0]) if res.data else payload
+    profile_map = _fetch_profile_map(db, [user_id])
+    return _hydrate_comment_row(row, current_user_id=user_id, role=role or "editor", profile_map=profile_map)
+
+
+def update_item_comment_for_user(
+    db: Any,
+    user_id: str,
+    item_id: str,
+    comment_id: str,
+    req: ItemCommentUpdateRequest,
+) -> Dict[str, Any]:
+    """Edit own comment on a shared-folder item while retaining owner/editor role."""
+    _item, _folder, role = _resolve_shared_item_context(
+        db, user_id, item_id, require_editor=True, require_shared_folder=True
+    )
+    c_res = (
+        db.table("item_comments")
+        .select("*")
+        .eq("id", comment_id)
+        .eq("item_id", item_id)
+        .execute()
+    )
+    if not c_res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found.")
+    existing = dict(c_res.data[0])
+    if existing.get("user_id") != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only edit your own comments.",
+        )
+
+    now_iso = _now_iso()
+    upd_res = (
+        db.table("item_comments")
+        .update({"body": req.body, "edited_at": now_iso, "updated_at": now_iso})
+        .eq("id", comment_id)
+        .eq("item_id", item_id)
+        .execute()
+    )
+    row = dict(upd_res.data[0]) if upd_res.data else {**existing, "body": req.body, "edited_at": now_iso, "updated_at": now_iso}
+    profile_map = _fetch_profile_map(db, [user_id])
+    return _hydrate_comment_row(row, current_user_id=user_id, role=role or "editor", profile_map=profile_map)
+
+
+def delete_item_comment_for_user(
+    db: Any,
+    user_id: str,
+    item_id: str,
+    comment_id: str,
+) -> Dict[str, Any]:
+    """Delete a comment (author while owner/editor, or folder owner)."""
+    _item, _folder, role = _resolve_shared_item_context(
+        db, user_id, item_id, require_editor=False, require_shared_folder=True
+    )
+    if role not in ("owner", "editor"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="View-only members cannot delete comments.",
+        )
+    c_res = (
+        db.table("item_comments")
+        .select("*")
+        .eq("id", comment_id)
+        .eq("item_id", item_id)
+        .execute()
+    )
+    if not c_res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found.")
+    existing = dict(c_res.data[0])
+    if existing.get("user_id") != user_id and role != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only comment author or folder owner can delete this comment.",
+        )
+    db.table("item_comments").delete().eq("id", comment_id).eq("item_id", item_id).execute()
+    return {"deleted": True, "item_id": item_id, "comment_id": comment_id}
+
+
+def toggle_item_reaction_for_user(
+    db: Any,
+    user_id: str,
+    item_id: str,
+    req: ItemReactionToggleRequest,
+) -> Dict[str, Any]:
+    """Toggle a standard Unicode emoji reaction on a shared-folder item (owner/editor only)."""
+    _resolve_shared_item_context(
+        db, user_id, item_id, require_editor=True, require_shared_folder=True
+    )
+    emoji = req.emoji
+
+    if (
+        hasattr(db, "rpc")
+        and callable(getattr(db, "rpc", None))
+        and _is_valid_uuid(item_id)
+        and _is_valid_uuid(user_id)
+    ):
+        try:
+            rpc_res = db.rpc(
+                "toggle_item_reaction_atomic",
+                {
+                    "p_item_id": item_id,
+                    "p_user_id": user_id,
+                    "p_emoji": emoji,
+                    "p_max_per_user": _MAX_USER_REACTIONS_PER_ITEM,
+                    "p_max_types_per_item": _MAX_TOTAL_EMOJI_TYPES_PER_ITEM,
+                },
+            ).execute()
+            rpc_data = getattr(rpc_res, "data", None)
+            if isinstance(rpc_data, list):
+                rpc_data = rpc_data[0] if rpc_data else None
+            if isinstance(rpc_data, dict):
+                err_code = rpc_data.get("error_code")
+                if err_code == "user_cap":
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"You can add up to {_MAX_USER_REACTIONS_PER_ITEM} reactions per item.",
+                    )
+                if err_code == "item_cap":
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Maximum {_MAX_TOTAL_EMOJI_TYPES_PER_ITEM} unique emoji types allowed per item.",
+                    )
+                active = bool(rpc_data.get("active"))
+                r_res = db.table("item_reactions").select("*").eq("item_id", item_id).limit(1000).execute()
+                remaining = [dict(r) for r in (r_res.data or [])]
+                profile_map = _fetch_profile_map(db, [str(r.get("user_id") or "") for r in remaining])
+                return {
+                    "item_id": item_id,
+                    "emoji": emoji,
+                    "active": active,
+                    "reactions": _build_reaction_summary(remaining, user_id, profile_map),
+                }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.debug("toggle_item_reaction_atomic RPC fallback to Python lock: %s", exc)
+
+    with _reaction_toggle_lock:
+        r_res = db.table("item_reactions").select("*").eq("item_id", item_id).limit(1000).execute()
+        all_rows = [dict(r) for r in (r_res.data or [])]
+
+        existing = next(
+            (r for r in all_rows if r.get("user_id") == user_id and r.get("emoji") == emoji),
+            None,
+        )
+        if existing is not None:
+            db.table("item_reactions").delete().eq("item_id", item_id).eq("user_id", user_id).eq("emoji", emoji).execute()
+            active = False
+            remaining = [r for r in all_rows if not (r.get("user_id") == user_id and r.get("emoji") == emoji)]
+        else:
+            user_distinct = {r.get("emoji") for r in all_rows if r.get("user_id") == user_id and r.get("emoji")}
+            if len(user_distinct) >= _MAX_USER_REACTIONS_PER_ITEM:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"You can add up to {_MAX_USER_REACTIONS_PER_ITEM} reactions per item.",
+                )
+            total_distinct = {r.get("emoji") for r in all_rows if r.get("emoji")}
+            if emoji not in total_distinct and len(total_distinct) >= _MAX_TOTAL_EMOJI_TYPES_PER_ITEM:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Maximum {_MAX_TOTAL_EMOJI_TYPES_PER_ITEM} unique emoji types allowed per item.",
+                )
+            new_row = {
+                "id": str(uuid.uuid4()),
+                "item_id": item_id,
+                "user_id": user_id,
+                "emoji": emoji,
+                "created_at": _now_iso(),
+            }
+            try:
+                db.table("item_reactions").insert(new_row).execute()
+                active = True
+                remaining = all_rows + [new_row]
+            except Exception as exc:
+                err_str = str(exc).lower()
+                if "23505" in err_str or "duplicate key" in err_str or "unique" in err_str:
+                    fresh = db.table("item_reactions").select("*").eq("item_id", item_id).limit(1000).execute()
+                    remaining = [dict(r) for r in (fresh.data or [])]
+                    active = True
+                else:
+                    raise
+
+    profile_map = _fetch_profile_map(db, [str(r.get("user_id") or "") for r in remaining])
+    return {
+        "item_id": item_id,
+        "emoji": emoji,
+        "active": active,
+        "reactions": _build_reaction_summary(remaining, user_id, profile_map),
+    }

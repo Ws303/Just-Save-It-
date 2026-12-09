@@ -780,6 +780,25 @@ export default function FolderDetailScreen() {
                   <Text style={styles.figmaLinkMeta} numberOfLines={1}>
                     {seen ? "ดูแล้ว" : "ยังไม่ได้ดู"}
                   </Text>
+                  {!isVirtualInbox &&
+                  Boolean(folder?.is_shared || sharedPeerCount > 0 || (effectiveRole && effectiveRole !== "owner")) &&
+                  ((item.comment_count || 0) > 0 || (item.reaction_summary?.length || 0) > 0) ? (
+                    <View style={styles.engagementBadgeRow}>
+                      {(item.comment_count || 0) > 0 ? (
+                        <View style={styles.engagementBadgePill}>
+                          <Ionicons name="chatbubble-outline" size={11} color={ink.inkSecondary} />
+                          <Text style={styles.engagementBadgeText}>{item.comment_count}</Text>
+                        </View>
+                      ) : null}
+                      {(item.reaction_summary || []).slice(0, 2).map((r) => (
+                        <View key={r.emoji} style={styles.engagementBadgePill}>
+                          <Text style={styles.engagementBadgeText}>
+                            {r.emoji} {r.count}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
                 </View>
 
                 <View style={styles.cardActionsRow}>
@@ -1413,6 +1432,29 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
       fontSize: 11,
       color: ink.inkSubtle,
       marginTop: 2,
+    },
+    engagementBadgeRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: 5,
+      marginTop: 4,
+    },
+    engagementBadgePill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+      paddingHorizontal: 7,
+      paddingVertical: 1.5,
+      borderRadius: 999,
+      backgroundColor: ink.bgMuted,
+      borderWidth: 1,
+      borderColor: ink.borderLight,
+    },
+    engagementBadgeText: {
+      fontSize: 10.5,
+      fontWeight: "600",
+      color: ink.inkSecondary,
     },
     cardActionIconBtn: {
       width: 34,

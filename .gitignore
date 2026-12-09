@@ -23,6 +23,7 @@ mobile/node_modules/
 mobile/.expo/
 mobile/dist/
 mobile/web-build/
+mobile/android/
 
 # Logs
 npm-debug.log*

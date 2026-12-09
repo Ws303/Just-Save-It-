@@ -6,6 +6,7 @@
  * - Spec 2B Reminder Bottom Sheet: 319:5142 + compact recurrence row (once / every_n_days)
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
+import { QUICK_REACTION_EMOJIS, EMOJI_PICKER_CATEGORIES } from "../data/emojiCatalog.js";
 import {
   getFolderById,
   getLinkById,
@@ -1315,6 +1316,242 @@ export function renderOriginalDescriptionBlock(item, uiState = {}) {
   `;
 }
 
+export function isFolderSharedFlag(folder) {
+  if (!folder) return false;
+  if (folder.is_shared === true || folder.shared === true || folder.isShared === true) return true;
+  if (Number(folder.sharedCount ?? folder.member_count ?? 0) > 0) return true;
+  if (folder.role && String(folder.role).trim().toLowerCase() !== "owner") return true;
+  return false;
+}
+
+function formatEngagementRelativeTime(iso) {
+  if (!iso) return "เมื่อสักครู่";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "เมื่อสักครู่";
+  const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
+  if (diffSec < 60) return "เมื่อสักครู่";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} นาทีที่แล้ว`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} ชั่วโมงที่แล้ว`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return `${diffDay} วันที่แล้ว`;
+  try {
+    return dt.toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+  } catch {
+    return String(iso).slice(0, 10);
+  }
+}
+
+export function renderSharedEngagementSection(state, item) {
+  if (!item?.id) return "";
+  const folders = state?.data?.folders || [];
+  const folder = item.folderId ? folders.find((f) => f.id === item.folderId) || getFolderById(item.folderId) : null;
+  const ui = state?.ui || {};
+  const engagement = ui.itemEngagementById?.[item.id] || null;
+  const isShared = Boolean(engagement?.loaded ? engagement.isSharedFolder : isFolderSharedFlag(folder));
+  if (!isShared) return "";
+
+  const roleNorm = String(engagement?.role || folder?.role || "owner").trim().toLowerCase();
+  const canComment = engagement?.loaded ? Boolean(engagement.canComment) : roleNorm !== "viewer";
+  const canReact = engagement?.loaded ? Boolean(engagement.canReact) : roleNorm !== "viewer";
+  const comments = Array.isArray(engagement?.comments) ? engagement.comments : [];
+  const reactions = Array.isArray(engagement?.reactions) ? engagement.reactions : [];
+  const activeReactionMap = new Map(reactions.map((r) => [r.emoji, r]));
+  const pickerOpen = ui.emojiPickerOpenForItemId === item.id && canReact;
+  const activeTab = ui.emojiPickerTab || "popular";
+  const currentCategory = EMOJI_PICKER_CATEGORIES.find((c) => c.id === activeTab) || EMOJI_PICKER_CATEGORIES[0];
+  const draftVal = ui.commentDraftByItemId?.[item.id] ?? "";
+  const safeId = escHtml(item.id);
+
+  // Build IG-style reaction bar: active reactions first, plus remaining quick defaults when writable
+  const quickSuggestions = canReact
+    ? QUICK_REACTION_EMOJIS.filter((em) => !activeReactionMap.has(em)).slice(0, Math.max(0, 6 - reactions.length))
+    : [];
+
+  return `
+    <section class="shared-engagement-block" data-shared-engagement="${safeId}">
+      <div class="shared-engagement-head">
+        <div class="shared-engagement-title-wrap">
+          <span class="shared-engagement-ico">${icons.chat(16)}</span>
+          <h3 class="shared-engagement-title">ความคิดเห็นและปฏิกิริยา</h3>
+          <span class="shared-engagement-count">${comments.length}</span>
+        </div>
+        ${
+          roleNorm === "viewer"
+            ? `<span class="shared-role-pill viewer">สิทธิ์ดูอย่างเดียว</span>`
+            : ""
+        }
+      </div>
+
+      <div class="reaction-bar" role="group" aria-label="ปฏิกิริยาต่อโพสต์">
+        ${reactions
+          .map((r) => {
+            const reactorNames = (r.reactors || []).map((u) => u.display_name || "สมาชิก").join(", ");
+            const cls = `reaction-pill ${r.reacted_by_me ? "active" : ""}`;
+            if (!canReact) {
+              return `<span class="${cls} readonly" title="${escHtml(reactorNames)}"><span class="reaction-emoji">${escHtml(r.emoji)}</span><span class="reaction-count">${Number(r.count || 0)}</span></span>`;
+            }
+            return `
+              <button
+                type="button"
+                class="${cls}"
+                data-toggle-reaction="${safeId}"
+                data-emoji="${escHtml(r.emoji)}"
+                title="${escHtml(reactorNames || r.emoji)}"
+              >
+                <span class="reaction-emoji">${escHtml(r.emoji)}</span>
+                <span class="reaction-count">${Number(r.count || 0)}</span>
+              </button>`;
+          })
+          .join("")}
+        ${quickSuggestions
+          .map(
+            (em) => `
+          <button
+            type="button"
+            class="reaction-pill suggestion"
+            data-toggle-reaction="${safeId}"
+            data-emoji="${escHtml(em)}"
+            title="กดปฏิกิริยา ${escHtml(em)}"
+          >
+            <span class="reaction-emoji">${escHtml(em)}</span>
+          </button>`
+          )
+          .join("")}
+        ${
+          canReact
+            ? `<button
+                 type="button"
+                 class="reaction-add-btn ${pickerOpen ? "active" : ""}"
+                 data-toggle-emoji-picker="${safeId}"
+                 title="เลือกอิโมจิเพิ่มเติม"
+                 aria-label="เลือกอิโมจิเพิ่มเติม"
+               >${icons.plus(14)}</button>`
+            : ""
+        }
+      </div>
+
+      ${
+        pickerOpen
+          ? `
+        <div class="emoji-picker-popover" role="dialog" aria-label="เลือกอิโมจิมาตรฐาน">
+          <div class="emoji-picker-tabs">
+            ${EMOJI_PICKER_CATEGORIES.map(
+              (cat) => `
+              <button
+                type="button"
+                class="emoji-picker-tab ${cat.id === currentCategory.id ? "active" : ""}"
+                data-emoji-picker-tab="${escHtml(cat.id)}"
+              >${escHtml(cat.label)}</button>`
+            ).join("")}
+          </div>
+          <div class="emoji-picker-grid">
+            ${currentCategory.emojis
+              .map(
+                (em) => `
+              <button
+                type="button"
+                class="emoji-picker-btn ${activeReactionMap.get(em)?.reacted_by_me ? "active" : ""}"
+                data-toggle-reaction="${safeId}"
+                data-emoji="${escHtml(em)}"
+                aria-label="เลือก ${escHtml(em)}"
+              >${escHtml(em)}</button>`
+              )
+              .join("")}
+          </div>
+          <div class="emoji-picker-custom-row">
+            <input
+              type="text"
+              class="emoji-picker-custom-input"
+              maxlength="16"
+              placeholder="พิมพ์อิโมจิจากคีย์บอร์ด เช่น 🧋"
+              data-custom-emoji-input="${safeId}"
+            />
+            <button
+              type="button"
+              class="emoji-picker-custom-submit"
+              data-submit-custom-emoji="${safeId}"
+            >เพิ่ม</button>
+          </div>
+        </div>`
+          : ""
+      }
+
+      ${
+        engagement?.loading && comments.length === 0
+          ? `<p class="shared-engagement-hint">กำลังโหลดความคิดเห็น...</p>`
+          : comments.length === 0
+            ? `<p class="shared-engagement-hint">${canComment ? "ยังไม่มีความคิดเห็น · เริ่มคุยกับเพื่อนในโฟลเดอร์ได้เลย" : "ยังไม่มีความคิดเห็น"}</p>`
+            : `<div class="comment-list">
+                ${comments
+                  .map((c) => {
+                    const author = String(c.author_name || "สมาชิก");
+                    const initial = author.trim().charAt(0).toUpperCase() || "U";
+                    const isEditing = ui.editingCommentId === c.id;
+                    return `
+                      <div class="comment-item" data-comment-id="${escHtml(c.id)}">
+                        <div class="comment-avatar">${escHtml(initial)}</div>
+                        <div class="comment-content">
+                          <div class="comment-meta">
+                            <strong class="comment-author">${escHtml(author)}</strong>
+                            <span class="comment-time">${escHtml(formatEngagementRelativeTime(c.created_at))}${c.edited_at ? " · แก้ไขแล้ว" : ""}</span>
+                            <div class="comment-item-actions">
+                              ${
+                                c.can_edit && !isEditing
+                                  ? `<button type="button" class="comment-action-btn" data-edit-comment="${escHtml(c.id)}" data-item-id="${safeId}" title="แก้ไขความคิดเห็น" aria-label="แก้ไขความคิดเห็น">${icons.pencil(13)}</button>`
+                                  : ""
+                              }
+                              ${
+                                c.can_delete && !isEditing
+                                  ? `<button type="button" class="comment-action-btn danger" data-delete-comment="${escHtml(c.id)}" data-item-id="${safeId}" title="ลบความคิดเห็น" aria-label="ลบความคิดเห็น">${icons.trash(13)}</button>`
+                                  : ""
+                              }
+                            </div>
+                          </div>
+                          ${
+                            isEditing
+                              ? `<div class="comment-edit-box">
+                                   <textarea
+                                     class="comment-edit-input"
+                                     rows="2"
+                                     maxlength="1000"
+                                     data-edit-comment-input="${escHtml(c.id)}"
+                                   >${escHtml(ui.editingCommentDraft ?? c.body)}</textarea>
+                                   <div class="comment-edit-actions">
+                                     <button type="button" class="btn-outline-pill sm" data-cancel-comment-edit="1">ยกเลิก</button>
+                                     <button type="button" class="btn-accent-pill sm" data-save-comment-edit="${escHtml(c.id)}" data-item-id="${safeId}">บันทึก</button>
+                                   </div>
+                                 </div>`
+                              : `<p class="comment-body">${escHtml(c.body)}</p>`
+                          }
+                        </div>
+                      </div>`;
+                  })
+                  .join("")}
+              </div>`
+      }
+
+      ${
+        canComment
+          ? `<div class="comment-composer">
+               <textarea
+                 class="comment-composer-input"
+                 rows="2"
+                 maxlength="1000"
+                 placeholder="แสดงความคิดเห็นในโฟลเดอร์แชร์..."
+                 data-comment-input="${safeId}"
+               >${escHtml(draftVal)}</textarea>
+               <button type="button" class="comment-send-btn" data-submit-comment="${safeId}">ส่ง</button>
+             </div>`
+          : `<div class="comment-readonly-banner">
+               <span>คุณมีสิทธิ์ดูอย่างเดียว · ไม่สามารถแสดงความคิดเห็นหรือกดปฏิกิริยาได้</span>
+             </div>`
+      }
+    </section>
+  `;
+}
+
 export function renderLinkDetailScreen(state) {
   const links = state.data.links || [];
   const item = getLinkById(state.ui.activeLinkId) || links[0];
@@ -1474,6 +1711,8 @@ export function renderLinkDetailScreen(state) {
             </button>`
           }
         </div>
+
+        ${renderSharedEngagementSection(state, item)}
 
         <button type="button" class="figma-detail-edge-hint bottom" data-link-nav="1" ${navIds.length <= 1 ? "disabled" : ""}>
           <span class="figma-edge-chevron">⌃</span>

@@ -50,6 +50,8 @@ export interface MobileLinkItem {
   ai_summary?: string | null;
   folder_id?: string | null;
   saved_at?: string | null;
+  comment_count?: number;
+  reaction_summary?: Array<{ emoji: string; count: number }>;
 }
 
 export interface MobileFolderItem {
@@ -61,6 +63,45 @@ export interface MobileFolderItem {
   item_count?: number;
   owner_id?: string;
   role?: string;
+  is_shared?: boolean;
+  member_count?: number;
+}
+
+export interface ItemReactionReactor {
+  user_id: string;
+  display_name: string;
+}
+
+export interface ItemReactionSummary {
+  emoji: string;
+  count: number;
+  reacted_by_me: boolean;
+  reactors?: ItemReactionReactor[];
+}
+
+export interface ItemComment {
+  id: string;
+  item_id: string;
+  user_id: string;
+  author_name: string;
+  author_avatar_url?: string | null;
+  body: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+  edited_at?: string | null;
+  can_edit: boolean;
+  can_delete: boolean;
+}
+
+export interface ItemEngagementResponse {
+  item_id: string;
+  folder_id?: string | null;
+  is_shared_folder: boolean;
+  role?: string | null;
+  can_comment: boolean;
+  can_react: boolean;
+  comments: ItemComment[];
+  reactions: ItemReactionSummary[];
 }
 
 export interface MobileAiConfig {

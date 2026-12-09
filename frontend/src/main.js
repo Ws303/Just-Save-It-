@@ -2,6 +2,7 @@
  * Application Entrypoint, Event Dispatcher & Focus-Preserving Renderer for Sherlink Web App.
  */
 import { COVER_CHOICES, FOLDER_NAME_SUGGESTIONS } from "./data/seed.js";
+import { extractFirstStandardEmoji } from "./data/emojiCatalog.js";
 import {
   store,
   inferPlatform,
@@ -57,6 +58,7 @@ import {
   renderSaveAndReminderSheets,
   renderDuplicateUrlWarningBanner,
   isGenericOrNoisyTitle,
+  isFolderSharedFlag,
   resolveDetailNavIds,
 } from "./screens/links.js";
 import { renderAiScreen } from "./screens/ai.js";
@@ -526,6 +528,27 @@ function patchSearchResultsInPlace(scope, prevValue, nextValue) {
   return false;
 }
 
+function maybeFetchItemEngagement(itemId) {
+  if (!itemId) return;
+  const item = getLinkById(itemId);
+  const folder = item?.folderId ? getFolderById(item.folderId) : null;
+  if (!isFolderSharedFlag(folder)) return;
+  apiClient.fetchItemEngagement(itemId).catch(() => {});
+}
+
+function navigateToLinkDetail(itemId, extras = {}) {
+  const targetId = itemId || store.state.ui.activeLinkId;
+  const ok = store.navigate("linkDetail", {
+    ...(targetId ? { activeLinkId: targetId } : {}),
+    ...extras,
+    viewportMode: extras.viewportMode || (store.state.ui.viewportMode === "web" ? "web" : "mobile"),
+  });
+  if (ok && targetId) {
+    maybeFetchItemEngagement(targetId);
+  }
+  return ok;
+}
+
 function maybeAutoEnrichItem(itemId) {
   if (!itemId || store.state.api.mode !== "live" || _autoEnrichedItemIds.has(itemId)) return;
   const item = getLinkById(itemId);
@@ -637,6 +660,11 @@ appEl.addEventListener("input", (e) => {
     api.userId = el.value;
   } else if (el.dataset.bindLatency) {
     api.latencyMs = Number(el.value) || 0;
+  } else if (el.dataset.commentInput) {
+    ui.commentDraftByItemId = ui.commentDraftByItemId || {};
+    ui.commentDraftByItemId[el.dataset.commentInput] = el.value;
+  } else if (el.dataset.editCommentInput) {
+    ui.editingCommentDraft = el.value;
   }
 });
 
@@ -785,10 +813,46 @@ const PASSIVE_DATASET_KEYS = new Set([
   "tag",
   "scheduleType",
   "delta",
+  "commentInput",
+  "editCommentInput",
+  "customEmojiInput",
+  "sharedEngagement",
+  "commentId",
 ]);
 
 const _pinInFlightIds = new Set();
 const _titleSaveInFlightIds = new Set();
+const _commentSubmitInFlightIds = new Set();
+const _commentSaveEditInFlightIds = new Set();
+const _commentDeleteInFlightIds = new Set();
+const _reactionInFlightKeys = new Set();
+
+async function submitCommentGuarded(targetId, rawDraft) {
+  if (!targetId || _commentSubmitInFlightIds.has(targetId)) return;
+  const trimmed = String(rawDraft || "").trim();
+  if (!trimmed) {
+    store.showToast("กรุณาพิมพ์ความคิดเห็นก่อนส่ง");
+    return;
+  }
+  _commentSubmitInFlightIds.add(targetId);
+  try {
+    await apiClient.createItemComment(targetId, trimmed);
+  } finally {
+    _commentSubmitInFlightIds.delete(targetId);
+  }
+}
+
+async function toggleReactionGuarded(targetId, emoji) {
+  if (!targetId || !emoji) return;
+  const lockKey = `${targetId}:${emoji}`;
+  if (_reactionInFlightKeys.has(lockKey)) return;
+  _reactionInFlightKeys.add(lockKey);
+  try {
+    await apiClient.toggleItemReaction(targetId, emoji);
+  } finally {
+    _reactionInFlightKeys.delete(lockKey);
+  }
+}
 
 function findInteractiveTarget(startEl) {
   let cur = startEl;
@@ -1008,10 +1072,7 @@ appEl.addEventListener("click", async (e) => {
       ui.notificationScreenOpen = false;
       ui.showNotifications = false;
       if (n?.linkId) {
-        store.navigate("linkDetail", {
-          activeLinkId: n.linkId,
-          viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
-        });
+        navigateToLinkDetail(n.linkId);
       } else if (n?.folderId) {
         store.navigate("folderDetail", {
           activeFolderId: n.folderId,
@@ -1396,7 +1457,7 @@ appEl.addEventListener("click", async (e) => {
       return;
     }
     if (d.quickJump === "reminderSheet") {
-      if (store.navigate("linkDetail", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" })) {
+      if (navigateToLinkDetail(ui.activeLinkId)) {
         openReminderSheet(ui.activeLinkId);
       }
       return;
@@ -1490,13 +1551,11 @@ appEl.addEventListener("click", async (e) => {
     }
     const navIds = list.map((l) => l.id);
     if (!navIds.includes(d.openLink)) navIds.unshift(d.openLink);
-    store.navigate("linkDetail", {
-      activeLinkId: d.openLink,
+    navigateToLinkDetail(d.openLink, {
       detailNavIds: navIds,
       detailContextLabel: ctxLabel,
       descExpanded: false,
       prevPcSection: ui.pcSection && ui.pcSection !== "linkDetail" ? ui.pcSection : ui.prevPcSection || "home",
-      viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
     });
     maybeAutoEnrichItem(d.openLink);
     return;
@@ -1507,11 +1566,7 @@ appEl.addEventListener("click", async (e) => {
       const curIdx = Math.max(0, navIds.indexOf(ui.activeLinkId));
       const nextIdx = (curIdx + Number(d.linkNav) + navIds.length) % navIds.length;
       const nextId = navIds[nextIdx];
-      store.navigate("linkDetail", {
-        activeLinkId: nextId,
-        descExpanded: false,
-        viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
-      });
+      navigateToLinkDetail(nextId, { descExpanded: false });
       maybeAutoEnrichItem(nextId);
     }
     return;
@@ -1754,6 +1809,88 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
 
+  // 4B. Shared Folder Comments & IG-Style Standard Emoji Reactions (F20)
+  if (d.toggleEmojiPicker) {
+    ui.emojiPickerOpenForItemId = ui.emojiPickerOpenForItemId === d.toggleEmojiPicker ? null : d.toggleEmojiPicker;
+    store.emit();
+    return;
+  }
+  if (d.emojiPickerTab) {
+    ui.emojiPickerTab = d.emojiPickerTab;
+    store.emit();
+    return;
+  }
+  if (d.toggleReaction) {
+    await toggleReactionGuarded(d.toggleReaction, d.emoji);
+    return;
+  }
+  if (d.submitCustomEmoji) {
+    const targetId = d.submitCustomEmoji;
+    const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(targetId)) : String(targetId).replace(/"/g, '\\"');
+    const inputEl = appEl.querySelector(`[data-custom-emoji-input="${escId}"]`);
+    const emoji = extractFirstStandardEmoji(inputEl?.value || "");
+    if (!emoji) {
+      store.showToast("กรุณาเลือกหรือพิมพ์อิโมจิมาตรฐาน 1 ตัว");
+      return;
+    }
+    await toggleReactionGuarded(targetId, emoji);
+    return;
+  }
+  if (d.submitComment) {
+    const targetId = d.submitComment;
+    const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(targetId)) : String(targetId).replace(/"/g, '\\"');
+    const inputEl = appEl.querySelector(`[data-comment-input="${escId}"]`);
+    const draft = (inputEl ? inputEl.value : ui.commentDraftByItemId?.[targetId]) || "";
+    await submitCommentGuarded(targetId, draft);
+    return;
+  }
+  if (d.editComment) {
+    const targetId = d.itemId || ui.activeLinkId;
+    const comments = ui.itemEngagementById?.[targetId]?.comments || [];
+    const found = comments.find((c) => c.id === d.editComment);
+    ui.editingCommentId = d.editComment;
+    ui.editingCommentDraft = found?.body || "";
+    store.emit();
+    return;
+  }
+  if (d.cancelCommentEdit) {
+    ui.editingCommentId = null;
+    ui.editingCommentDraft = "";
+    store.emit();
+    return;
+  }
+  if (d.saveCommentEdit) {
+    const targetId = d.itemId || ui.activeLinkId;
+    const commentId = d.saveCommentEdit;
+    if (!targetId || !commentId || _commentSaveEditInFlightIds.has(commentId)) return;
+    const escCid = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(commentId)) : String(commentId).replace(/"/g, '\\"');
+    const inputEl = appEl.querySelector(`[data-edit-comment-input="${escCid}"]`);
+    const nextBody = (inputEl ? inputEl.value : ui.editingCommentDraft) || "";
+    if (!nextBody.trim()) {
+      store.showToast("ข้อความคอมเมนต์ห้ามว่าง");
+      return;
+    }
+    _commentSaveEditInFlightIds.add(commentId);
+    try {
+      await apiClient.updateItemComment(targetId, commentId, nextBody);
+    } finally {
+      _commentSaveEditInFlightIds.delete(commentId);
+    }
+    return;
+  }
+  if (d.deleteComment) {
+    const targetId = d.itemId || ui.activeLinkId;
+    const commentId = d.deleteComment;
+    if (!targetId || !commentId || _commentDeleteInFlightIds.has(commentId)) return;
+    _commentDeleteInFlightIds.add(commentId);
+    try {
+      await apiClient.deleteItemComment(targetId, commentId);
+    } finally {
+      _commentDeleteInFlightIds.delete(commentId);
+    }
+    return;
+  }
+
   // 5. Post Menu & Delete Dialog
   if (d.openPostMenu) {
     store.openSheet({
@@ -1840,10 +1977,8 @@ appEl.addEventListener("click", async (e) => {
   }
   if (d.triggerAiSheet) {
     store.closeSheet();
-    store.navigate("linkDetail", {
-      activeLinkId: d.triggerAiSheet,
+    navigateToLinkDetail(d.triggerAiSheet, {
       prevPcSection: ui.pcSection && ui.pcSection !== "linkDetail" ? ui.pcSection : ui.prevPcSection || "home",
-      viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
     });
     ui.aiConfirmModalOpen = true;
     ui.aiSummaryStatus = "confirm";
@@ -2474,14 +2609,12 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.selectWebLink) {
-    store.navigate("linkDetail", {
-      activeLinkId: d.selectWebLink,
+    navigateToLinkDetail(d.selectWebLink, {
       prevPcSection: ui.pcSection && ui.pcSection !== "linkDetail" ? ui.pcSection : ui.prevPcSection || "home",
       carouselIndex: 0,
       videoPlaying: false,
       noteEditing: false,
       tagPopoverOpen: false,
-      viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
     });
     maybeAutoEnrichItem(d.selectWebLink);
     return;
@@ -2787,11 +2920,7 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
           const curIdx = Math.max(0, navIds.indexOf(store.state.ui.activeLinkId));
           const delta = dx < 0 ? 1 : -1;
           const nextId = navIds[(curIdx + delta + navIds.length) % navIds.length];
-          store.navigate("linkDetail", {
-            activeLinkId: nextId,
-            descExpanded: false,
-            viewportMode: store.state.ui.viewportMode === "web" ? "web" : "mobile",
-          });
+          navigateToLinkDetail(nextId, { descExpanded: false });
           maybeAutoEnrichItem(nextId);
         }
       }
@@ -2825,12 +2954,26 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
         const curIdx = Math.max(0, navIds.indexOf(ui.activeLinkId));
         const delta = e.key === "ArrowRight" ? 1 : -1;
         const nextId = navIds[(curIdx + delta + navIds.length) % navIds.length];
-        store.navigate("linkDetail", {
-          activeLinkId: nextId,
-          descExpanded: false,
-          viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
-        });
+        navigateToLinkDetail(nextId, { descExpanded: false });
         maybeAutoEnrichItem(nextId);
+      }
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && e.target?.dataset?.commentInput) {
+      e.preventDefault();
+      const targetId = e.target.dataset.commentInput;
+      const draft = e.target.value || "";
+      void submitCommentGuarded(targetId, draft);
+      return;
+    }
+    if (e.key === "Enter" && e.target?.dataset?.customEmojiInput) {
+      e.preventDefault();
+      const targetId = e.target.dataset.customEmojiInput;
+      const emoji = extractFirstStandardEmoji(e.target.value || "");
+      if (emoji) {
+        void toggleReactionGuarded(targetId, emoji);
+      } else {
+        store.showToast("กรุณาเลือกหรือพิมพ์อิโมจิมาตรฐาน 1 ตัว");
       }
       return;
     }
@@ -2842,6 +2985,13 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
     }
     if (ui.aiConfirmModalOpen || (ui.aiSummaryStatus && ui.aiSummaryStatus !== "idle")) {
       store.dismissAiSummaryModal();
+      return;
+    }
+    if (ui.emojiPickerOpenForItemId || ui.editingCommentId) {
+      ui.emojiPickerOpenForItemId = null;
+      ui.editingCommentId = null;
+      ui.editingCommentDraft = "";
+      store.emit();
       return;
     }
     if (ui.folderPickerSheetOpen) {
@@ -2946,10 +3096,7 @@ function applyPendingDeepLinks() {
       const targetId = _pendingOpenItemId;
       _pendingOpenItemId = null;
       cleanHandledQueryParams(["item"]);
-      store.navigate("linkDetail", {
-        activeLinkId: targetId,
-        viewportMode: store.state.ui.viewportMode === "web" ? "web" : "mobile",
-      });
+      navigateToLinkDetail(targetId);
     }
   }
   if (_pendingShareDraft) {
@@ -3094,10 +3241,7 @@ if (typeof navigator !== "undefined" && navigator.serviceWorker?.addEventListene
       const targetId = String(event.data.itemId);
       const found = getLinkById(targetId);
       if (found && store.state.data.user?.isAuthenticated) {
-        store.navigate("linkDetail", {
-          activeLinkId: targetId,
-          viewportMode: store.state.ui.viewportMode === "web" ? "web" : "mobile",
-        });
+        navigateToLinkDetail(targetId);
       } else {
         _pendingOpenItemId = targetId;
         if (store.state.data.user?.isAuthenticated) {

@@ -13,8 +13,8 @@
 
 | # | ปัญหา | สาเหตุย่อย | ฟีเจอร์ที่แก้ |
 |---|---|---|---|
-| P1 | เก็บของที่สนใจไว้ แต่ไม่กลับมาดู | **ลืม** | Reminder ตั้งเอง + Daily/Weekly Digest |
-| | | **ขี้เกียจ / ไม่อยากสลับไปเปิดหลายแอป** | AI สรุป 3 บรรทัด + **ดูพรีวิวในแอปได้เลย** (เล่นวิดีโอผ่าน Official Embed + ปัดดูรูปสูงสุด 5 รูปเหมือน IG) + Focus Mode |
+| P1 | เก็บของที่สนใจไว้ แต่ไม่กลับมาดู | **ลืม** | Reminder ตั้งเอง (ครั้งเดียว / ซ้ำทุก N วัน) |
+| | | **ขี้เกียจ / ไม่อยากสลับไปเปิดหลายแอป** | AI สรุป 3 บรรทัด + **ดูพรีวิวในแอปได้เลย** (เล่นวิดีโอผ่าน Official Embed + ปัดดูรูปสูงสุด 5 รูปเหมือน IG) |
 | | | **ลำบาก — เก็บกระจายหลายแอป** | ที่เดียวรับจากทุกแอปผ่าน Share Sheet / Extension + ตัด Tracking URL กันเซฟซ้ำ |
 | | | **ลำบาก — เก็บในแชท (LINE Keep / ส่งหาตัวเอง) เสิร์ชไม่ได้ จัดไม่ได้** | Folder + Tag + Note + Full-text search (ไทย) + กรองตาม Platform/ประเภทสื่อ |
 | | | **ลำบาก — เปิดดูช้า / รูปปกแตก** | รูปปกบีบอัดเป็น WebP เก็บใน Storage ถาวร (โหลดฟีด < 1.5s), เปิดลิงก์ต้นทางใน 1 แตะ |
@@ -38,7 +38,7 @@
 | แพลตฟอร์ม | iOS + Web (ไม่มี Android) | Android + iOS | ปิดบริการแล้ว (ก.ค. 2025) | **Web + Android + iOS + Extension** |
 | Share Sheet | ✅ | ✅ | – | ✅ |
 | AI จัดหมวด/แท็ก | ✅ | ❌ | – | ✅ + สรุปลง Note |
-| Reminder | ✅ | ❌ (มี Focus Mode) | – | ✅ + Focus Mode |
+| Reminder | ✅ | ❌ (มี Focus Mode) | – | ✅ |
 | แชร์กับเพื่อน | แชร์รายชิ้น/กลุ่ม | ❌ | – | **Shared Folder แก้ไขร่วม realtime** |
 | Sync หลายเครื่อง | ✅ | Pro (iCloud/Drive) | – | ✅ ฟรี |
 | MCP / AI ภายนอก | ❌ | ❌ | – | **✅ (จุดขายเฉพาะ)** |
@@ -47,7 +47,7 @@
 
 **Positioning:** *"Sprink ที่ใช้ได้ทุกเครื่อง + แชร์กับแก๊งได้ + ให้ AI ใช้ได้ — ภาษาไทยตั้งแต่วันแรก"*
 
-**ยืมไอเดียที่ดีจากคู่แข่ง:** Focus Mode (Tuckii), Import screenshot + "Turn saves into action" (Sprink), Export JSON (Tuckii — ข้อมูลเป็นของผู้ใช้)
+**ยืมไอเดียที่ดีจากคู่แข่ง:** Import screenshot + "Turn saves into action" (Sprink), Export JSON (Tuckii — ข้อมูลเป็นของผู้ใช้)
 
 ---
 
@@ -70,20 +70,19 @@
 | F11 | **Multi-device Sync** | บัญชีเดียว ข้อมูลเดียว ทุกแพลตฟอร์ม (Supabase Realtime + Keyset Pagination) |
 | F12 | **MCP Server (Full-Featured)** | Remote MCP (`/mcp`, Streamable HTTP + SHA-256 PAT `jsi_live_xxx`) ครบ **13 Tools** (จัดการ items, tags, folders, share invite link, summarize-to-note, reminders) |
 
-### 🟡 SHOULD (ถ้าเหลือเวลา / สัปดาห์ 5–6)
-- F13 Focus Mode — ไล่ inbox ทีละใบแบบเต็มตา (ปัดซ้าย=archive, ขวา=todo พร้อมดู 5 รูป/กดเล่นวิดีโอพรีวิวได้ทันที)
-- F14 Daily Digest — "วันนี้มี 5 อันที่คุณเซฟไว้แต่ยังไม่ดู" (push/email)
-- F15 Semantic Search (`pgvector`) — "ร้านกาแฟเปิดเช้าแถวอารีย์"
-- F16 Export JSON / Import bookmarks HTML (รองรับ Bookmarks Browser ทั่วไป)
-- F16.1 Extension DOM Assist — เมื่อเซฟจาก Chrome Extension บนหน้าเว็บเปิดอยู่ ให้แนบ public meta + รูปเนื้อหา $\le 5$ รูปที่ผ่านตัวกรองมาช่วยลดงาน Server (สำหรับเว็บ SPA/CSR)
+### 🟡 SHOULD & Active Expansion
+- F15 Semantic Search (`pgvector`) — "ร้านกาแฟเปิดเช้าแถวอารีย์" *(ค้างไว้ก่อน จนกว่า F20 จะเสร็จ 100%)*
+- F16 Export CSV / JSON (รองรับการนำออกข้อมูลของผู้ใช้ — ✅ ทำแล้วทั้ง CSV บน Web/Mobile และ JSON บน Web; **ตัด Import Bookmarks HTML ออกถาวร**)
+- F16.1 Extension DOM Assist — เมื่อเซฟจาก Chrome Extension บนหน้าเว็บเปิดอยู่ ให้แนบ public meta + รูปเนื้อหา $\le 5$ รูปที่ผ่านตัวกรองมาช่วยลดงาน Server (สำหรับเว็บ SPA/CSR) — ✅ ทำแล้ว
+- **F20 (Active Now) Comment / Reaction ใน Shared Folder** — คอมเมนต์และกด Reaction มาตรฐานสไตล์ IG DM (Quick 6 + Picker อิโมจิมาตรฐานทุกตัว + คีย์บอร์ด OS) ต่อโพสต์ภายใน Shared Folder โดยทุกคนที่เข้าโฟลเดอร์ได้ (`owner`/`editor`/`viewer`) มองเห็นทั้งหมด และ **เฉพาะ `owner`/`editor` เท่านั้นที่คอมเมนต์/แก้ไข/ลบ/กด Reaction ได้** (`viewer` อ่านได้อย่างเดียว 100%)
 
-### 🔵 COULD (Phase 2 — ต่อยอด)
+### 🔵 COULD (Phase 2 — ต่อยอด, ค้างไว้จนกว่า F20 จะเสร็จ 100%)
 - F17 **Pro tier / Payment** (จำกัดจำนวน Folder, AI credits)
 - F18 **บันทึกรูปภาพ / Screenshot** (+ AI อ่านรูป OCR)
 - F19 AI "Turn saves into action" — รวมโฟลเดอร์สูตรอาหาร → meal plan, ทริป → itinerary
-- F20 Comment/Reaction ใน Shared Folder
 
-### ❌ WON'T (ไม่ทำ — ด้วยเหตุผลด้านกฎหมาย ToS และความคุ้มค่า Server)
+### ❌ WON'T (ไม่ทำ — รวมถึงฟีเจอร์ที่ตัดออกจากสเปค)
+- Focus Mode (`F13`), Daily Digest (`F14`), และ Import Bookmarks HTML — **ตัดออกจากสเปคถาวรตามคำสั่ง CEO**
 - ดึงเนื้อหาโพสต์ส่วนตัว/ต้องล็อกอิน หรือใช้บอต/บัญชีปลอมล็อกอินเข้าไป Scrape IG/FB
 - ดาวน์โหลดไฟล์วิดีโอเก็บไว้บน Server หรือดูด Direct MP4 Stream ข้าม Official Player (`yt-dlp` stream proxy) — เสี่ยงลิขสิทธิ์, ผิด ToS แพลตฟอร์ม, เปลือง Bandwidth มหาศาล และเสี่ยงโดน App Store/Play Store รีเจกต์
 - รัน Headless Browser Farm (Playwright/Puppeteer) บน Server สำหรับทุกการเซฟ — กิน RAM/CPU สูงเกินความคุ้มค่าของ MVP
@@ -168,8 +167,11 @@ sequenceDiagram
   - **iOS (ช่วงทดสอบก่อนจ่าย $99/ปี ไม่มี APNs):** แอป iOS ซิงค์รายการ `reminders` ลงเครื่อง (`expo-notifications` Local Sync ≤ 64 slots; สำหรับแบบทุกๆ $N$ วัน ระบบจะ unroll รอบถัดๆ ไปออกมาเป็นวัน/เวลาจริงทีละรอบ) → ถึงเวลาแล้วเด้งบน iPhone แม้ออฟไลน์ *(มีข้อจำกัดถ้าไม่เปิดแอป iOS — ดู §8.4)*
 - **เมื่อกดแจ้งเตือน:** เปิดเข้าหน้ารายละเอียดการ์ดทันที → ปัดดู 5 รูป / กดดูวิดีโอ / อ่านสรุป AI → ติ๊ก `done` (DB Trigger ยกเลิกทั้งเตือนครั้งเดียวและเตือนซ้ำให้อัตโนมัติ) หรือกดเลื่อนเวลา (Snooze) / กดหยุดเตือนซ้ำ
 
-### 5.3 Shared Folder
-`เจ้าของสร้าง folder → Share → ได้ invite link (token หมดอายุ 7 วัน) → เพื่อนเปิด → ล็อกอิน → เข้าเป็น editor → ใครเซฟลงก็เห็นทันที`
+### 5.3 Shared Folder & Item Engagement (`F20`)
+`เจ้าของสร้าง folder → Share → ได้ invite link (token หมดอายุ/ไม่หมดอายุ) → เพื่อนเปิด → ล็อกอิน → เข้าเป็น viewer/editor → ใครเซฟลงก็เห็นทันที`
+- **Comment & IG-Style Reaction (`F20`):** โพสต์ที่อยู่ใน Shared Folder (`folders.is_shared = true`) จะเปิดกล่อง **ความคิดเห็นและปฏิกิริยา** ใต้ AI Summary ในหน้า Link Detail (Web/PC/Mobile) พร้อมแสดง badge สรุปจำนวนบนการ์ดใน Folder Detail เฉพาะโพสต์ที่มี engagement แล้ว:
+  - **สิทธิ์:** `owner`, `editor`, `viewer` อ่านได้ทุกคน; **เฉพาะ `owner` และ `editor` เท่านั้น** ที่เพิ่มคอมเมนต์หรือกด/ถอด Reaction ได้ (`viewer` อ่านอย่างเดียว 100%, ถูกบล็อกทั้ง Backend 403 และ Postgres RLS); เจ้าของคอมเมนต์ (`editor`/`owner`) แก้ไข/ลบคอมเมนต์ตัวเองได้ และ `owner` ลบคอมเมนต์ทุกคนในโฟลเดอร์ได้
+  - **IG-Style Standard Emoji Reactions:** แถบปุ่มด่วน 6 อิโมจิ (`❤️ 👍 🔥 😂 👀 🎉`) + ปุ่ม `+` เปิด Standard Emoji Picker (4 หมวด + ช่องพิมพ์รับอิโมจิมาตรฐานจากคีย์บอร์ด iOS/Android/Desktop 1 ตัวต่อครั้ง), ซิงค์ Realtime (`item_comments`, `item_reactions` with `REPLICA IDENTITY FULL`), จำกัด spam สูงสุด 10 อิโมจิต่อคน/โพสต์ และ 24 แบบต่อโพสต์
 
 ### 5.4 MCP
 `Web → Settings → "Connect AI" → สร้าง token (โชว์ครั้งเดียว) → copy config ไปใส่ Claude Desktop/Cursor → AI ค้น/เซฟ/อ่านสรุป/สร้างลิงก์แชร์ได้`
@@ -681,9 +683,9 @@ Just-Save-It-/
 │   ├── Unfurl/                  # ✅ สร้างแล้ว (security, extractors 0-token, webp_storage, service 7-day cache, router)
 │   ├── Login/                   # ✅ สร้างแล้ว (auth_dep JWT/Dev bypass, router /me + DELETE /me + tokens)
 │   ├── Reminders/               # ✅ สร้างแล้ว (schemas, unroller <=64 DST-safe, push_adapters Expo/FCM/WebPush, service, router)
-│   └── tests/                   # ✅ test_ai_module.py, test_db_and_auth.py, test_unfurl_engine.py, test_reminders_engine.py
-├── supabase/                    # ✅ สร้างแล้ว (README.md + migrations 0001..0009)
-│   └── migrations/              # ✅ 0001..0009 (Storage, Realtime, pg_cron 5m, RPCs, beta_feedback, private schema grants/revoke)
+│   └── tests/                   # ✅ test_ai_module.py, test_db_and_auth.py, test_unfurl_engine.py, test_reminders_engine.py, test_shared_comments_reactions.py
+├── supabase/                    # ✅ สร้างแล้ว (README.md + migrations 0001..0012)
+│   └── migrations/              # ✅ 0001..0012 (Storage, Realtime, pg_cron 5m, RPCs, Discord invites, Item pinning, Shared comments/reactions)
 ├── frontend/                    # ✅ Web App & PWA (1:1 Figma Mobile + Desktop, Realtime, Web Push, Share Target)
 ├── extension/                   # ✅ Chrome Extension MV3 (Popup E1..E10, Recent/Search, Offline Queue, Alarms, Web Connect)
 ├── mobile/                      # ✅ Expo Router React Native (Android Share Intent + Push, iOS Local Sync ≤64)

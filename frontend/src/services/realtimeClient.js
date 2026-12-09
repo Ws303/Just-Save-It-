@@ -129,6 +129,8 @@ function connectWebSocket() {
                 { event: "*", schema: "public", table: "folders" },
                 { event: "*", schema: "public", table: "folder_members" },
                 { event: "*", schema: "public", table: "reminders" },
+                { event: "*", schema: "public", table: "item_comments" },
+                { event: "*", schema: "public", table: "item_reactions" },
               ],
             },
             access_token: token,

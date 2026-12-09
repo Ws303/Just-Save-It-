@@ -7,13 +7,13 @@
 - **Backend FastAPI (`backend/main.py`):**
   - Health: `GET`/`HEAD /health` (zero-DB liveness for Render/UptimeRobot)
   - Auth (`backend/Login/router.py` + `auth_dep.py`): `/api/auth/register`, `/login`, `/magic-link`, `/native`, `/oauth/{provider}`, `/oauth/callback`, `/refresh`, `/logout`, `/me`, `/profile`, `/tokens`
-  - Items/Folders/Tags (`backend/Database/router.py`): `/api/workspace`, `/api/items*`, `/api/folders*`, `/api/invites*`, `/api/tags*`, `/api/devices`, `/api/export`, `/api/feedback`
+  - Items/Folders/Tags (`backend/Database/router.py`): `/api/workspace`, `/api/items*`, `/api/items/{id}/engagement`, `/api/items/{id}/comments*`, `/api/items/{id}/reactions/toggle`, `/api/folders*`, `/api/invites*`, `/api/tags*`, `/api/devices`, `/api/export`, `/api/feedback`
   - Unfurl (`backend/Unfurl/router.py`): `/api/preview`, `/api/items/{id}/refresh-preview`, `/api/items/{id}/video`, `/hooks/item-created`, `/cron/retry-enrich`
   - Reminders (`backend/Reminders/router.py`): `/api/reminders*`, `/api/devices/deactivate`, `/cron/reminders`
   - AI & MCP (`backend/Ai/router.py`, `mcp_server.py`): `/api/ai/summarize`, `/mcp`
 - **Web/PC PWA (`frontend/src/main.js`, `frontend/src/screens/*.js`):**
-  - Mobile-width & Desktop PC 2-column views (`webExtension.js`), Folder Detail (`folders.js`), Link Detail + Edit Title modal + Pre-save Duplicate Banner (`links.js`), 2-item Post Menu (`common.js`), Display Light/Dark selector (`profile.js`).
+  - Mobile-width & Desktop PC 2-column views (`webExtension.js`), Folder Detail + shared engagement card badges (`folders.js`, `common.js`), Link Detail + Edit Title modal + Pre-save Duplicate Banner + Shared Comments & IG-Style Emoji Reactions (`links.js`), 2-item Post Menu (`common.js`), Display Light/Dark selector (`profile.js`).
 - **Mobile & iOS Share Extension (`mobile/app/**/*.tsx`, `mobile/ios/SherlinkShareExtension/ShareSheetView.swift`):**
-  - Home + Quick Save pre/post duplicate warning (`(tabs)/index.tsx`), Folders & Folder Detail with Pin button + Watch Later (`(tabs)/folders.tsx`, `folder/[id].tsx`), Link Detail with 2-mode Safari Sheet + Edit Title modal + Pin (`item/[id].tsx`), Profile & Auth (`(tabs)/profile.tsx`, `login.tsx`, `auth-callback.tsx`).
+  - Home + Quick Save pre/post duplicate warning (`(tabs)/index.tsx`), Folders & Folder Detail with Pin button + shared engagement badges + Watch Later (`(tabs)/folders.tsx`, `folder/[id].tsx`), Link Detail with 2-mode Safari Sheet + Edit Title modal + Pin + Shared Comments & Emoji Picker (`item/[id].tsx`), Profile & Auth (`(tabs)/profile.tsx`, `login.tsx`, `auth-callback.tsx`).
 - **Chrome Extension (`extension/popup.html`, `popup.js`, `background.js`, `content_assist.js`):**
   - Figma `319:541` popup with pre-save duplicate warning banner + post-save `deduplicated` status, DOM assist, and context menu quick save.

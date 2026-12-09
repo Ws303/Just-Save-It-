@@ -39,6 +39,8 @@ ALL_TABLES: Tuple[str, ...] = (
     "daily_ai_usage",
     "api_tokens",
     "beta_feedback",
+    "item_comments",
+    "item_reactions",
 )
 
 COMPOSITE_KEY_TABLES = {"folder_members", "item_tags", "daily_ai_usage", "folder_invites"}
@@ -49,6 +51,8 @@ TIMESTAMPED_TABLES = {
     "devices",
     "api_tokens",
     "beta_feedback",
+    "item_comments",
+    "item_reactions",
 }
 
 _DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / ".local_dev_db.json"

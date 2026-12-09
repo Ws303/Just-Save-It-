@@ -1,18 +1,18 @@
 # Project Status — Sherlink (Just-Save-It-)
 
 - **Core Goal:** Cross-platform social link saver, folder organizer, AI summarizer, and reminder manager (Backend FastAPI + MCP, Web/PC PWA, Expo Mobile + iOS Share Extension, Chrome MV3 Extension, Supabase PostgreSQL/Auth/Realtime).
-- **Current Phase:** `Core` (Wave 1–3 Audited & Hardened)
-- **Active Branch:** `feat/sherlink-unified` (local only — do NOT push without CEO approval)
-- **Last Updated:** 2026-12-09
+- **Current Phase:** `Core` (Wave 1–3 Audited & Hardened + `F20` Shared Comments & Reactions Verified)
+- **Active Branch:** `comment-react` (branched from `feat/sherlink-unified` `9eb86d4`, pushed to `origin/comment-react`)
+- **Last Updated:** 2026-12-10
 
 ## Progress vs Spec
 
 | Surface / Area | Layer | Status | Verification Artifact |
 | :--- | :--- | :--- | :--- |
-| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (172 passed, 0 failed) + `GET`/`HEAD /health` 200 |
-| DB Migrations & Schema (`0001..0011`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced Locally | `test_schema_sql_parity_with_migrations_0010_and_0011` + cursor isolation test |
-| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (49 passed) + `ui_eye.py` Light & Dark PNGs |
-| Mobile App & iOS Share Ext (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (32 passed), Android export |
+| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (178 passed, 0 failed) + `GET`/`HEAD /health` 200 |
+| DB Migrations & Schema (`0001..0012`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced Locally | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migration_0012` + cursor isolation test |
+| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (52 passed) + `ui_eye.py` Light & Dark PNGs |
+| Mobile App & iOS Share Ext (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (33 passed), Android export (1,195 modules) |
 | Browser Extension (`extension/`) | Controller / Data | `[x]` Verified | `node --check extension/*.js` (Exit 0) + pre/post duplicate warning |
 | Nous v3.1 Non-Breaking Rails (`.nous/`, `ruff.toml`) | Governance | `[x]` Active | `verify.py --project C:\Projects\Just-Save-It- --diff` (Exit 0) |
 
@@ -28,12 +28,14 @@
 | W6 | `FIX-01..FIX-08` Parity & Dark Mode: Lemon8 hydration fallback, Mobile 2-mode Safari Sheet + privateBox CTA, Watch Later Figma `401:2715`/`404:2952` parity, Light/Dark Mode (`0` `FIGMA_INK.`), PC 2-col `.pc-link-grid`, sticky `.pc-detail-arrow`, PC Login cream | `ui_eye.py` Light & Dark Desktop (`1440x900`) + Mobile (`390x844`) + `git grep "FIGMA_INK."` == 0 | `[x]` |
 | W7 | Mobile Production Bundle Readiness: Hermes `query-string: 7.1.3` preserved, clean Android bundle export | `npx expo export --platform android --output-dir .tmp_dist --clear` Exit 0 (then `.tmp_dist` removed) | `[x]` |
 | W8 | Non-Breaking Nous v3.1 Governance: `.nous/` docs + `rules.json` + `ruff.toml` + synced `DEVELOPER_GUIDE.md` | `C:\Projects\Nous\.venv\Scripts\python.exe C:\Projects\Nous\tools\verify.py --project C:\Projects\Just-Save-It- --diff` Exit 0 | `[x]` |
+| W9 | Spec Pruning (`F13` Focus Mode, `F14` Daily Digest, Import Bookmarks HTML removed) & `F20` Shared Folder Comments + IG-Style Reactions (DB `0012`, FastAPI, Web/PC PWA, Expo Mobile, Realtime) | `verify.py --diff` Exit 0 (`178` pytest / `52` frontend / `33` mobile / `1,195` Android modules) + Read-Only Re-Audit `VERDICT: PASS (0/0/0/0/0)` | `[x]` |
 
 ## Supabase Cloud & Production Deployment Checklist (CEO Action Required)
 
 1. **Run `supabase/migrations/0011_item_pinning.sql` in Supabase Cloud SQL Editor** (adds `is_pinned`, `pinned_at`, `idx_items_folder_pinned`, and updates `search_user_items_for_user` with folder-scoped keyset cursor isolation).
-2. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
-3. **Push & Deploy (when CEO approves):** `git push origin feat/sherlink-unified` (currently local-only).
+2. **Run `supabase/migrations/0012_shared_folder_comments_reactions.sql` in Supabase Cloud SQL Editor** (adds `item_comments`, `item_reactions`, InitPlan RLS policies guarded by `is_shared = true`, `supabase_realtime` publication entries, and atomic RPCs `get_items_engagement_summary` & `toggle_item_reaction_atomic`).
+3. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
+4. **Branch & PR:** `comment-react` is pushed to `origin/comment-react` and ready for PR/merge when CEO approves.
 
 ## AI Blind-Spots & Risks
 - **Hermes Regex `/v` Crash:** Upgrading `query-string` beyond `7.1.3` breaks Hermes (`hermesc.exe`) while `expo-router@5.1.11` requires `query-string` at runtime without declaring it.

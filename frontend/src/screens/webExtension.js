@@ -31,6 +31,7 @@ import {
   renderOriginalDescriptionBlock,
   renderRichPreviewBox,
   renderSavedPreviewScreen,
+  renderSharedEngagementSection,
   resolveDetailNavIds,
 } from "./links.js";
 
@@ -346,6 +347,8 @@ function renderDesktopLinkDetail(state) {
               </button>`
             }
           </div>
+
+          ${renderSharedEngagementSection(state, item)}
         </div>
       </div>
 

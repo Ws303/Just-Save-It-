@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .text_hygiene import clean_text_field
+from .text_hygiene import clean_text_field, normalize_and_validate_reaction_emoji
 
 
 def parse_remind_time(value: Optional[str]) -> Optional[str]:
@@ -339,3 +339,39 @@ class FeedbackCreateRequest(BaseModel):
             return None
         cleaned = value.strip()
         return cleaned or None
+
+
+def _clean_comment_body(value: str) -> str:
+    cleaned = clean_text_field(value, unescape_html=False)
+    if not cleaned:
+        raise ValueError("Comment body cannot be blank.")
+    if len(cleaned) > 1000:
+        raise ValueError("Comment body must be 1000 characters or fewer.")
+    return cleaned
+
+
+class ItemCommentCreateRequest(BaseModel):
+    body: str = Field(..., min_length=1, max_length=1000)
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, value: str) -> str:
+        return _clean_comment_body(value)
+
+
+class ItemCommentUpdateRequest(BaseModel):
+    body: str = Field(..., min_length=1, max_length=1000)
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, value: str) -> str:
+        return _clean_comment_body(value)
+
+
+class ItemReactionToggleRequest(BaseModel):
+    emoji: str = Field(..., min_length=1, max_length=16)
+
+    @field_validator("emoji")
+    @classmethod
+    def validate_emoji(cls, value: str) -> str:
+        return normalize_and_validate_reaction_emoji(value)
