@@ -2631,6 +2631,43 @@ a {
   gap: 16px;
 }
 
+.figma-auth-body.left-verify {
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding-top: 8px;
+  gap: 14px;
+}
+
+.figma-auth-divider {
+  width: 100%;
+  height: 1px;
+  background: #eceef1;
+  margin: 4px 0 2px;
+}
+
+.figma-verify-square-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: #fdf0f1;
+  color: var(--theme-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.figma-verify-email-pill {
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #f5f5f7;
+  color: #171f30;
+  font-weight: 700;
+  font-size: 13.5px;
+  text-align: center;
+  box-sizing: border-box;
+}
+
 .figma-verify-check-circle {
   width: 64px;
   height: 64px;
@@ -5165,30 +5202,19 @@ a {
   min-height: 100vh;
   position: relative;
   overflow: hidden;
-  background: linear-gradient(180deg, #fff8ee 0%, #f8eedf 100%);
+  background: #fcf4e7;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 36px 48px;
+  padding: 28px 48px;
 }
 
-.pc-auth-wave-red {
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 340px;
-  height: auto;
-  pointer-events: none;
-  z-index: 0;
-}
-
+.pc-auth-wave-red,
 .pc-auth-wave-lavender {
   position: absolute;
-  left: -20px;
-  right: -20px;
-  bottom: -8px;
-  width: calc(100% + 40px);
-  height: 190px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
   pointer-events: none;
   z-index: 0;
@@ -5198,9 +5224,9 @@ a {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 1180px;
+  max-width: 1260px;
   display: grid;
-  grid-template-columns: minmax(340px, 1.05fr) minmax(420px, 486px);
+  grid-template-columns: minmax(420px, 1.15fr) minmax(420px, 486px);
   align-items: center;
   gap: 48px;
 }
@@ -5209,33 +5235,34 @@ a {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 24px;
+  gap: 18px;
 }
 
 .pc-auth-brand-copy {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
 }
 
 .pc-auth-wordmark {
-  font-family: var(--font-brand);
-  font-size: 82px;
-  font-weight: 800;
-  letter-spacing: -3.5px;
-  line-height: 0.95;
+  font-family: "Nunito", var(--font-brand);
+  font-size: clamp(64px, 6.4vw, 92px);
+  font-weight: 900;
+  letter-spacing: -2px;
+  line-height: 1;
   color: #07112f;
 }
 
 .pc-auth-tagline {
   margin: 0;
-  font-size: 21px;
-  font-weight: 600;
-  color: #1b2135;
+  font-size: clamp(28px, 2.85vw, 41px);
+  font-weight: 700;
+  line-height: 1.36;
+  color: #091027;
 }
 
 .pc-auth-cherries-art {
-  width: 340px;
+  width: clamp(380px, 42vw, 620px);
   max-width: 100%;
   height: auto;
   display: block;
@@ -5250,14 +5277,90 @@ a {
 .pc-auth-card {
   width: 100%;
   max-width: 486px;
-  background: #ffffff;
-  border: 1px solid #eadfd2;
-  border-radius: 24px;
-  padding: 36px 34px;
-  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.08);
+  background: #fffefb;
+  border: 1px solid #dcd3cd;
+  border-radius: 26px;
+  padding: 24px 34px 28px;
+  box-shadow: 0 14px 36px rgba(43, 26, 43, 0.13);
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.pc-auth-card .figma-landing-card-body {
+  padding: 14px 0 5px;
+  gap: 22px;
+}
+
+.pc-auth-card .pc-landing-title {
+  font-size: 43px;
+  line-height: 1.15;
+  color: #091027;
+}
+
+.pc-auth-card .figma-auth-title {
+  font-size: 34px;
+  color: #091027;
+}
+
+.pc-auth-card .figma-auth-sub {
+  font-size: 15px;
+  color: #575966;
+}
+
+.pc-auth-card .figma-input,
+.pc-auth-card .figma-password-wrap {
+  height: 52px;
+  border-radius: 12px;
+  border-color: #dcd3cd;
+  background: #ffffff;
+}
+
+.pc-auth-card [data-node-id="383:11574"] .figma-input,
+.pc-auth-card [data-node-id="383:11574"] .figma-password-wrap {
+  height: 48px;
+}
+
+.pc-auth-card .figma-primary-btn.figma-red-pill {
+  height: 54px;
+  border-radius: 28px;
+  background: #b80d1d;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.pc-auth-card .figma-primary-btn.figma-red-pill.tall,
+.pc-auth-card .figma-oauth-btn.figma-google-pill.tall {
+  height: 58px;
+  border-radius: 29px;
+  font-size: 16px;
+}
+
+.pc-auth-card .figma-oauth-btn.figma-google-pill {
+  border-color: #dcd3cd;
+  color: #0a1429;
+}
+
+.pc-auth-card .figma-auth-divider {
+  background: #dcd3cd;
+}
+
+.pc-auth-card .figma-verify-square-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: #fcecef;
+}
+
+.pc-auth-card .figma-verify-email-pill {
+  height: 50px;
+  border-radius: 13px;
+  background: #f4f5f7;
+  color: #233642;
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .pc-auth-card .figma-auth-body,
@@ -6169,15 +6272,18 @@ a {
   border-color: #ffffff;
 }
 
-/* Dedicated 2-Card Link Detail View (383:13673) */
+/* Dedicated 2-Card Link Detail View (383:13673 / 383:14124) */
 .pc-detail-stage {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
   width: 100%;
+  min-height: calc(100vh - 160px);
 }
 
 .pc-detail-arrow {
+  position: sticky;
+  top: clamp(220px, 40vh, 340px);
   width: 52px;
   height: 52px;
   border-radius: 50%;
@@ -6189,11 +6295,18 @@ a {
   justify-content: center;
   flex-shrink: 0;
   box-shadow: 0 4px 12px rgba(23, 31, 48, 0.06);
+  z-index: 2;
 }
 
 .pc-detail-arrow:hover {
   border-color: var(--theme-accent);
   color: var(--theme-accent);
+}
+
+.pc-detail-arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
 }
 
 .pc-detail-grid {
