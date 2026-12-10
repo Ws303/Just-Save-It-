@@ -564,6 +564,36 @@ function maybeFetchItemEngagement(itemId) {
   apiClient.fetchItemEngagement(itemId).catch(() => {});
 }
 
+function buildDetailNavContext(targetId) {
+  const { ui, data } = store.state;
+  const inFolderView = ui.screen === "folderDetail" || (ui.viewportMode === "web" && ui.pcSection === "folderDetail");
+  const inFavView = ui.viewportMode === "web" && ui.pcSection === "favorite";
+  let list = data.links || [];
+  let detailContextLabel = "";
+  if (inFolderView) {
+    const f = resolveFolderDetailTarget(store.state);
+    const folderLinks = getLinksForFolderDetail(store.state, f);
+    list = sortFolderLinksPinnedFirst(
+      filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter, {
+        platform: ui.folderPlatformFilter || "all",
+        contentType: ui.folderContentTypeFilter || "all",
+      })
+    );
+    detailContextLabel = f?.name || "";
+  } else if (inFavView) {
+    list = filterLinks(list.filter((l) => Boolean(l.favorite)), ui.homeSearch, "all");
+    detailContextLabel = "ชื่นชอบ";
+  } else {
+    list = filterLinks(list, ui.homeSearch, ui.homeFilter, {
+      platform: ui.homePlatformFilter || "all",
+      contentType: ui.homeContentTypeFilter || "all",
+    });
+  }
+  const detailNavIds = list.map((l) => l.id);
+  if (targetId && !detailNavIds.includes(targetId)) detailNavIds.unshift(targetId);
+  return { detailNavIds, detailContextLabel };
+}
+
 function navigateToLinkDetail(itemId, extras = {}) {
   const targetId = itemId || store.state.ui.activeLinkId;
   const ok = store.navigate("linkDetail", {
@@ -1690,26 +1720,10 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.openLink) {
-    const inFolderView = ui.screen === "folderDetail" || (ui.viewportMode === "web" && ui.pcSection === "folderDetail");
-    const inFavView = ui.viewportMode === "web" && ui.pcSection === "favorite";
-    let list = data.links || [];
-    let ctxLabel = "";
-    if (inFolderView) {
-      const f = resolveFolderDetailTarget(store.state);
-      const folderLinks = getLinksForFolderDetail(store.state, f);
-      list = sortFolderLinksPinnedFirst(filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter));
-      ctxLabel = f?.name || "";
-    } else if (inFavView) {
-      list = filterLinks(list.filter((l) => Boolean(l.favorite)), ui.homeSearch, "all");
-      ctxLabel = "ชื่นชอบ";
-    } else {
-      list = filterLinks(list, ui.homeSearch, ui.homeFilter);
-    }
-    const navIds = list.map((l) => l.id);
-    if (!navIds.includes(d.openLink)) navIds.unshift(d.openLink);
+    const { detailNavIds, detailContextLabel } = buildDetailNavContext(d.openLink);
     navigateToLinkDetail(d.openLink, {
-      detailNavIds: navIds,
-      detailContextLabel: ctxLabel,
+      detailNavIds,
+      detailContextLabel,
       descExpanded: false,
       prevPcSection: ui.pcSection && ui.pcSection !== "linkDetail" ? ui.pcSection : ui.prevPcSection || "home",
     });
@@ -2799,7 +2813,11 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.selectWebLink) {
+    const { detailNavIds, detailContextLabel } = buildDetailNavContext(d.selectWebLink);
     navigateToLinkDetail(d.selectWebLink, {
+      detailNavIds,
+      detailContextLabel,
+      descExpanded: false,
       prevPcSection: ui.pcSection && ui.pcSection !== "linkDetail" ? ui.pcSection : ui.prevPcSection || "home",
       carouselIndex: 0,
       videoPlaying: false,

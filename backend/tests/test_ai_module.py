@@ -304,8 +304,9 @@ async def test_a4_call_builtin_llm_gemini_with_groq_failover():
 
 
 @pytest.mark.asyncio
-async def test_a5_call_byok_and_custom_llm_keyless():
+async def test_a5_call_byok_and_custom_llm_keyless(monkeypatch):
     """A5: BYOK with user API key & Custom keyless Ollama endpoint."""
+    monkeypatch.setenv("ENV", "development")
     mock_out = AISummaryOutput(
         summary_th="• สรุปจาก Ollama",
         suggested_tags=["LocalAI"],

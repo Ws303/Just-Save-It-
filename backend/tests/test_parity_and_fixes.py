@@ -1664,8 +1664,10 @@ async def test_sherlink_discord_invites_folder_cover_upload_and_ai_preserves_des
     assert row_after["description"] == orig_desc
 
 
-def test_wave3_feat01_edit_title_and_feat03_folder_pinning(isolated_db):
+def test_wave3_feat01_edit_title_and_feat03_folder_pinning(isolated_db, monkeypatch):
     """FEAT-01 updates title cleanly; FEAT-03 pins/unpins items, sorts pinned first in folder, and enforces editor role."""
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("ALLOW_DEV_AUTH_BYPASS", "true")
     from Database.repository import create_folder_for_user, create_or_bump_item
     from Database.schemas import FolderCreateRequest, ItemCreateRequest
     from main import app
@@ -1776,8 +1778,10 @@ def test_wave3_feat01_edit_title_and_feat03_folder_pinning(isolated_db):
     assert [it["id"] for it in listed_after.json()["items"]] == [third["id"], second["id"], first["id"]]
 
 
-def test_folder_cursor_lookup_isolated_from_foreign_pinned_items(isolated_db):
+def test_folder_cursor_lookup_isolated_from_foreign_pinned_items(isolated_db, monkeypatch):
     """Passing another tenant's pinned item ID as cursor must not skip pinned items in target folder."""
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("ALLOW_DEV_AUTH_BYPASS", "true")
     from Database.repository import create_folder_for_user, create_or_bump_item
     from Database.schemas import FolderCreateRequest, ItemCreateRequest
     from main import app
