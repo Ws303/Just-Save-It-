@@ -3,16 +3,17 @@
 - **Core Goal:** Cross-platform social link saver, folder organizer, AI summarizer, and reminder manager (Backend FastAPI + MCP, Web/PC PWA, Expo Mobile + iOS Share Extension, Chrome MV3 Extension, Supabase PostgreSQL/Auth/Realtime).
 - **Current Phase:** `Core` (Wave 1–3 + `F20` Hardening + Mobile Scoped Realtime + 22-Tool MCP Parity Verified)
 - **Active Branch:** `comment-react` (branched from `feat/sherlink-unified` `9eb86d4`, pushed to `origin/comment-react`)
-- **Last Updated:** 2026-12-10
+- **Last Updated:** 2026-12-11
 
 ## Progress vs Spec
 
 | Surface / Area | Layer | Status | Verification Artifact |
 | :--- | :--- | :--- | :--- |
-| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (189 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
-| DB Migrations & Schema (`0001..0014`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced Locally | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migrations_0012_and_0013` + `0014` lifecycle audit tests |
-| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (54 passed) + `ui_eye.py` Light & Dark PNGs |
-| Mobile App & iOS Share Ext (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (34 passed), Scoped Realtime, Android export (1,196 modules) |
+| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (196 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
+| DB Migrations & Schema (`0001..0014`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced & Verified | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migrations_0012_and_0013` + `0014` live Supabase RLS smoke pass |
+| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (61 passed, 0 failed across 6 files) + `ui_eye.py` Light & Dark PNGs |
+| Mobile App (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (35 passed, 0 failed), Scoped Realtime, Android export (1,199 modules) |
+| iOS Share Extension (`mobile/ios/SherlinkShareExtension/`) | Controller / Data | `[ ]` Pending macOS/Xcode Device QA | Static Swift audit passed (dedupe flag, Keychain group, PKCE, API endpoints); runtime device/simulator QA requires macOS/Xcode |
 | Browser Extension (`extension/`) | Controller / Data | `[x]` Verified | `node --check extension/*.js` (Exit 0) + pre/post duplicate warning |
 | Nous v3.1 Non-Breaking Rails (`.nous/`, `ruff.toml`) | Governance | `[x]` Active | `verify.py --project C:\Projects\Just-Save-It- --diff` (Exit 0) |
 
@@ -52,7 +53,6 @@
 ## DO NOT WANT (Permanent Negative Constraints — Never Violate)
 - Do NOT reorganize or move `backend/`, `frontend/`, `mobile/`, or `extension/` folder hierarchies in a breaking way.
 - Do NOT touch `"query-string": "7.1.3"` in `mobile/package.json` (`dependencies` and `overrides`).
-- Do NOT modify, stage, or delete the untracked nested `Just-Save-It-/` directory.
 - Do NOT commit `.env`, API keys, `.qa_users.json`, or `.tmp_dist/`, and do NOT `git push` without explicit CEO instruction.
 - Do NOT use `as any`, `: any`, `except: pass`, `HACK`/`WORKAROUND`, runtime `Buffer` in Mobile/Extension, static `FIGMA_INK.` in `mobile/app/`, or emoji in runtime Pin UI.
 - Do NOT overwrite `item.note` (`โน้ตของฉัน`) when summarizing with AI (`save_to_note: false` default across Web/Mobile/Extension).

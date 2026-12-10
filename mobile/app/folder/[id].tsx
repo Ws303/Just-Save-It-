@@ -891,7 +891,10 @@ export default function FolderDetailScreen() {
                     </Pressable>
                   ) : null}
                   <Pressable
-                    style={styles.cardActionIconBtn}
+                    style={[
+                      styles.cardActionIconBtn,
+                      !canEditMobileItemContent(item, allFolders, selfUserId) && { opacity: 0.35 },
+                    ]}
                     hitSlop={8}
                     disabled={!canEditMobileItemContent(item, allFolders, selfUserId)}
                     onPress={(e) => {
@@ -1148,7 +1151,10 @@ export default function FolderDetailScreen() {
             {menuItem ? (
               <View style={styles.actionSheetList}>
                 <Pressable
-                  style={styles.actionSheetRow}
+                  style={[
+                    styles.actionSheetRow,
+                    !canDeleteMobileItem(menuItem, allFolders, selfUserId) && { opacity: 0.45 },
+                  ]}
                   disabled={!canDeleteMobileItem(menuItem, allFolders, selfUserId)}
                   onPress={() => {
                     const target = menuItem;
@@ -1160,7 +1166,11 @@ export default function FolderDetailScreen() {
                   <Text style={styles.actionSheetRowText}>{tr("ย้ายไปโฟลเดอร์อื่น", "Move to another folder")}</Text>
                 </Pressable>
                 <Pressable
-                  style={[styles.actionSheetRow, styles.actionSheetDanger]}
+                  style={[
+                    styles.actionSheetRow,
+                    styles.actionSheetDanger,
+                    !canDeleteMobileItem(menuItem, allFolders, selfUserId) && { opacity: 0.45 },
+                  ]}
                   disabled={!canDeleteMobileItem(menuItem, allFolders, selfUserId)}
                   onPress={() => handleDeleteFromMenu(menuItem)}
                 >
