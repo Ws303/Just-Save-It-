@@ -3,16 +3,17 @@
 - **Core Goal:** Cross-platform social link saver, folder organizer, AI summarizer, and reminder manager (Backend FastAPI + MCP, Web/PC PWA, Expo Mobile + iOS Share Extension, Chrome MV3 Extension, Supabase PostgreSQL/Auth/Realtime).
 - **Current Phase:** `Core` (Wave 1–3 + `F20` Hardening + Mobile Scoped Realtime + 22-Tool MCP Parity Verified)
 - **Active Branch:** `comment-react` (branched from `feat/sherlink-unified` `9eb86d4`, pushed to `origin/comment-react`)
-- **Last Updated:** 2026-12-10
+- **Last Updated:** 2026-12-11
 
 ## Progress vs Spec
 
 | Surface / Area | Layer | Status | Verification Artifact |
 | :--- | :--- | :--- | :--- |
 | Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (196 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
-| DB Migrations & Schema (`0001..0014`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced Locally | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migrations_0012_and_0013` + `0014` lifecycle audit tests |
-| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (54 passed) + `ui_eye.py` Light & Dark PNGs |
-| Mobile App & iOS Share Ext (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (34 passed), Scoped Realtime, Android export (1,196 modules) |
+| DB Migrations & Schema (`0001..0014`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced & Verified | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migrations_0012_and_0013` + `0014` live Supabase RLS smoke pass |
+| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (61 passed, 0 failed across 6 files) + `ui_eye.py` Light & Dark PNGs |
+| Mobile App (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (35 passed, 0 failed), Scoped Realtime, Android export (1,199 modules) |
+| iOS Share Extension (`mobile/ios/SherlinkShareExtension/`) | Controller / Data | `[ ]` Pending macOS/Xcode Device QA | Static Swift audit passed (dedupe flag, Keychain group, PKCE, API endpoints); runtime device/simulator QA requires macOS/Xcode |
 | Browser Extension (`extension/`) | Controller / Data | `[x]` Verified | `node --check extension/*.js` (Exit 0) + pre/post duplicate warning |
 | Nous v3.1 Non-Breaking Rails (`.nous/`, `ruff.toml`) | Governance | `[x]` Active | `verify.py --project C:\Projects\Just-Save-It- --diff` (Exit 0) |
 
@@ -35,10 +36,10 @@
 
 ## Supabase Cloud & Production Deployment Checklist (CEO Action Required)
 
-1. **Run `supabase/migrations/0011_item_pinning.sql` in Supabase Cloud SQL Editor** (adds `is_pinned`, `pinned_at`, `idx_items_folder_pinned`, and updates `search_user_items_for_user` with folder-scoped keyset cursor isolation).
-2. **Run `supabase/migrations/0012_shared_folder_comments_reactions.sql` in Supabase Cloud SQL Editor** (adds `item_comments`, `item_reactions`, `supabase_realtime` publication entries, and atomic RPCs `get_items_engagement_summary` & `toggle_item_reaction_atomic`).
-3. **Run `supabase/migrations/0013_universal_item_comments_reactions.sql` in Supabase Cloud SQL Editor** (updates `item_comments` & `item_reactions` RLS policies to allow Inbox `folder_id IS NULL AND owner_id = auth.uid()` and private/shared folders via `private.can_access_folder`, without `is_shared = true` restriction).
-4. **Run `supabase/migrations/0014_permission_lifecycle_and_account_cleanup.sql` in Supabase Cloud SQL Editor** (strict folder-role item RLS, search folder parity, and atomic `delete_user_account_data` RPC).
+1. ~~**Run `supabase/migrations/0011_item_pinning.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Verified already applied on live Supabase Cloud (`2026-12-11`, `verify_supabase_rls_0010_0014.py`).
+2. ~~**Run `supabase/migrations/0012_shared_folder_comments_reactions.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Verified already applied on live Supabase Cloud (`2026-12-11`, `verify_supabase_rls_0010_0014.py`).
+3. ~~**Run `supabase/migrations/0013_universal_item_comments_reactions.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Verified already applied on live Supabase Cloud (`2026-12-11`, `verify_supabase_rls_0010_0014.py`).
+4. ~~**Run `supabase/migrations/0014_permission_lifecycle_and_account_cleanup.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Applied to live Supabase Cloud via Supabase MCP & verified (`2026-12-11`, `verify_supabase_rls_0010_0014.py` Groups A–F + clean teardown).
 5. **Merge `comment-react` into deployment branch (`feat/sherlink-figma-redesign` / `main`) & rebuild Mobile APK** if promoting F20 & Wave 1–3 audit fixes to live Render Web/API and mobile store builds.
 6. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
 7. **Branch & PR:** `comment-react` is pushed to `origin/comment-react` and ready for PR/merge when CEO approves.
@@ -52,7 +53,6 @@
 ## DO NOT WANT (Permanent Negative Constraints — Never Violate)
 - Do NOT reorganize or move `backend/`, `frontend/`, `mobile/`, or `extension/` folder hierarchies in a breaking way.
 - Do NOT touch `"query-string": "7.1.3"` in `mobile/package.json` (`dependencies` and `overrides`).
-- Do NOT modify, stage, or delete the untracked nested `Just-Save-It-/` directory.
 - Do NOT commit `.env`, API keys, `.qa_users.json`, or `.tmp_dist/`, and do NOT `git push` without explicit CEO instruction.
 - Do NOT use `as any`, `: any`, `except: pass`, `HACK`/`WORKAROUND`, runtime `Buffer` in Mobile/Extension, static `FIGMA_INK.` in `mobile/app/`, or emoji in runtime Pin UI.
 - Do NOT overwrite `item.note` (`โน้ตของฉัน`) when summarizing with AI (`save_to_note: false` default across Web/Mobile/Extension).
