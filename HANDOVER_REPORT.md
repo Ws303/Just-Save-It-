@@ -21,7 +21,7 @@ Full Deep Audit Waves 1–3 on top of F20 (comments/reactions) hardening, spread
 ## Not finished / for the next person
 1. **Run backend tests** (`cd backend; pytest -q`) and fix anything broken by the last edits; also run `tools/verify.py` from the Nous harness.
 2. **Last session was mid-edit** (final steps touched `mobile/app/folder/[id].tsx`, `mobile/app/(tabs)/profile.tsx`, `extension/popup.html`): re-read these files for a leftover import mistake (`sortFolderItemsPinnedFirst` was dropped then restored) and confirm the folder action sheet (Move / Delete) renders and the disabled states follow `canDeleteMobileItem` / `canEditMobileItemContent`.
-3. **Apply migration `0014`** to the real Supabase project (and any earlier unapplied ones, `0010`–`0013`), then smoke-test RLS for viewers/editors/owners.
+3. ~~**Apply migration `0014`** to the real Supabase project (and any earlier unapplied ones, `0010`–`0013`), then smoke-test RLS for viewers/editors/owners.~~ — **[DONE 2026-12-11]** Confirmed `0010`–`0013` already applied, applied `0014` via Supabase MCP, verified all 14 tables & RPC privileges, and passed `backend/scripts/verify_supabase_rls_0010_0014.py` (Groups A–F + clean teardown).
 4. **Visual QA**: re-run Playwright/`ui_eye.py` screenshots (Desktop 1440×900, Mobile 390×844, light + dark) after the last UI edits — not re-done after final changes.
 5. **Mobile**: re-run `npx expo export --platform android` and test the iOS share extension on a device/simulator.
 6. Delete the stray nested duplicate folder `Just-Save-It-/Just-Save-It-/` (an old copy, git-ignored now).

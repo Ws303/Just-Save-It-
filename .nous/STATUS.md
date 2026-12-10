@@ -35,10 +35,10 @@
 
 ## Supabase Cloud & Production Deployment Checklist (CEO Action Required)
 
-1. **Run `supabase/migrations/0011_item_pinning.sql` in Supabase Cloud SQL Editor** (adds `is_pinned`, `pinned_at`, `idx_items_folder_pinned`, and updates `search_user_items_for_user` with folder-scoped keyset cursor isolation).
-2. **Run `supabase/migrations/0012_shared_folder_comments_reactions.sql` in Supabase Cloud SQL Editor** (adds `item_comments`, `item_reactions`, `supabase_realtime` publication entries, and atomic RPCs `get_items_engagement_summary` & `toggle_item_reaction_atomic`).
-3. **Run `supabase/migrations/0013_universal_item_comments_reactions.sql` in Supabase Cloud SQL Editor** (updates `item_comments` & `item_reactions` RLS policies to allow Inbox `folder_id IS NULL AND owner_id = auth.uid()` and private/shared folders via `private.can_access_folder`, without `is_shared = true` restriction).
-4. **Run `supabase/migrations/0014_permission_lifecycle_and_account_cleanup.sql` in Supabase Cloud SQL Editor** (strict folder-role item RLS, search folder parity, and atomic `delete_user_account_data` RPC).
+1. ~~**Run `supabase/migrations/0011_item_pinning.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Verified already applied on live Supabase Cloud (`2026-12-11`, `verify_supabase_rls_0010_0014.py`).
+2. ~~**Run `supabase/migrations/0012_shared_folder_comments_reactions.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Verified already applied on live Supabase Cloud (`2026-12-11`, `verify_supabase_rls_0010_0014.py`).
+3. ~~**Run `supabase/migrations/0013_universal_item_comments_reactions.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Verified already applied on live Supabase Cloud (`2026-12-11`, `verify_supabase_rls_0010_0014.py`).
+4. ~~**Run `supabase/migrations/0014_permission_lifecycle_and_account_cleanup.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Applied to live Supabase Cloud via Supabase MCP & verified (`2026-12-11`, `verify_supabase_rls_0010_0014.py` Groups A–F + clean teardown).
 5. **Merge `comment-react` into deployment branch (`feat/sherlink-figma-redesign` / `main`) & rebuild Mobile APK** if promoting F20 & Wave 1–3 audit fixes to live Render Web/API and mobile store builds.
 6. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
 7. **Branch & PR:** `comment-react` is pushed to `origin/comment-react` and ready for PR/merge when CEO approves.
