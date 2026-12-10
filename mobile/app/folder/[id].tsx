@@ -780,9 +780,7 @@ export default function FolderDetailScreen() {
                   <Text style={styles.figmaLinkMeta} numberOfLines={1}>
                     {seen ? "ดูแล้ว" : "ยังไม่ได้ดู"}
                   </Text>
-                  {!isVirtualInbox &&
-                  Boolean(folder?.is_shared || sharedPeerCount > 0 || (effectiveRole && effectiveRole !== "owner")) &&
-                  ((item.comment_count || 0) > 0 || (item.reaction_summary?.length || 0) > 0) ? (
+                  {(item.comment_count || 0) > 0 || (item.reaction_summary?.length || 0) > 0 ? (
                     <View style={styles.engagementBadgeRow}>
                       {(item.comment_count || 0) > 0 ? (
                         <View style={styles.engagementBadgePill}>

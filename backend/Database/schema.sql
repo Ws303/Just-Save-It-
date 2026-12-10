@@ -14,6 +14,7 @@
 --   supabase/migrations/0010_discord_invites.sql
 --   supabase/migrations/0011_item_pinning.sql
 --   supabase/migrations/0012_shared_folder_comments_reactions.sql
+--   supabase/migrations/0013_universal_item_comments_reactions.sql
 --
 -- Safe & idempotent: can be pasted directly into Supabase SQL Editor as one run.
 -- =============================================================================
@@ -1561,7 +1562,7 @@ create index if not exists idx_items_folder_pinned
   where is_pinned = true;
 
 -- -----------------------------------------------------------------------------
--- SECTION: 0012_shared_folder_comments_reactions.sql
+-- SECTION: 0012_shared_folder_comments_reactions.sql & 0013_universal_item_comments_reactions.sql
 -- -----------------------------------------------------------------------------
 
 create table if not exists public.item_comments (
@@ -1603,10 +1604,11 @@ create policy item_comments_select on public.item_comments
     exists (
       select 1
         from public.items i
-        join public.folders f on f.id = i.folder_id
        where i.id = item_id
-         and f.is_shared = true
-         and (select private.can_access_folder(i.folder_id, 'viewer'))
+         and (
+           (i.folder_id is null and i.owner_id = (select auth.uid()))
+           or (i.folder_id is not null and (select private.can_access_folder(i.folder_id, 'viewer')))
+         )
     )
   );
 
@@ -1617,10 +1619,11 @@ create policy item_comments_insert on public.item_comments
     and exists (
       select 1
         from public.items i
-        join public.folders f on f.id = i.folder_id
        where i.id = item_id
-         and f.is_shared = true
-         and (select private.can_access_folder(i.folder_id, 'editor'))
+         and (
+           (i.folder_id is null and i.owner_id = (select auth.uid()))
+           or (i.folder_id is not null and (select private.can_access_folder(i.folder_id, 'editor')))
+         )
     )
   );
 
@@ -1631,10 +1634,11 @@ create policy item_comments_update on public.item_comments
     and exists (
       select 1
         from public.items i
-        join public.folders f on f.id = i.folder_id
        where i.id = item_id
-         and f.is_shared = true
-         and (select private.can_access_folder(i.folder_id, 'editor'))
+         and (
+           (i.folder_id is null and i.owner_id = (select auth.uid()))
+           or (i.folder_id is not null and (select private.can_access_folder(i.folder_id, 'editor')))
+         )
     )
   )
   with check (
@@ -1642,10 +1646,11 @@ create policy item_comments_update on public.item_comments
     and exists (
       select 1
         from public.items i
-        join public.folders f on f.id = i.folder_id
        where i.id = item_id
-         and f.is_shared = true
-         and (select private.can_access_folder(i.folder_id, 'editor'))
+         and (
+           (i.folder_id is null and i.owner_id = (select auth.uid()))
+           or (i.folder_id is not null and (select private.can_access_folder(i.folder_id, 'editor')))
+         )
     )
   );
 
@@ -1657,19 +1662,29 @@ create policy item_comments_delete on public.item_comments
       and exists (
         select 1
           from public.items i
-          join public.folders f on f.id = i.folder_id
          where i.id = item_id
-           and f.is_shared = true
-           and (select private.can_access_folder(i.folder_id, 'editor'))
+           and (
+             (i.folder_id is null and i.owner_id = (select auth.uid()))
+             or (i.folder_id is not null and (select private.can_access_folder(i.folder_id, 'editor')))
+           )
       )
     )
     or exists (
       select 1
         from public.items i
-        join public.folders f on f.id = i.folder_id
        where i.id = item_id
-         and f.is_shared = true
-         and f.owner_id = (select auth.uid())
+         and (
+           (i.folder_id is null and i.owner_id = (select auth.uid()))
+           or (
+             i.folder_id is not null
+             and exists (
+               select 1
+                 from public.folders f
+                where f.id = i.folder_id
+                  and f.owner_id = (select auth.uid())
+             )
+           )
+         )
     )
   );
 
@@ -1681,10 +1696,11 @@ create policy item_reactions_select on public.item_reactions
     exists (
       select 1
         from public.items i
-        join public.folders f on f.id = i.folder_id
        where i.id = item_id
-         and f.is_shared = true
-         and (select private.can_access_folder(i.folder_id, 'viewer'))
+         and (
+           (i.folder_id is null and i.owner_id = (select auth.uid()))
+           or (i.folder_id is not null and (select private.can_access_folder(i.folder_id, 'viewer')))
+         )
     )
   );
 
@@ -1695,10 +1711,11 @@ create policy item_reactions_insert on public.item_reactions
     and exists (
       select 1
         from public.items i
-        join public.folders f on f.id = i.folder_id
        where i.id = item_id
-         and f.is_shared = true
-         and (select private.can_access_folder(i.folder_id, 'editor'))
+         and (
+           (i.folder_id is null and i.owner_id = (select auth.uid()))
+           or (i.folder_id is not null and (select private.can_access_folder(i.folder_id, 'editor')))
+         )
     )
   );
 
@@ -1709,10 +1726,11 @@ create policy item_reactions_delete on public.item_reactions
     and exists (
       select 1
         from public.items i
-        join public.folders f on f.id = i.folder_id
        where i.id = item_id
-         and f.is_shared = true
-         and (select private.can_access_folder(i.folder_id, 'editor'))
+         and (
+           (i.folder_id is null and i.owner_id = (select auth.uid()))
+           or (i.folder_id is not null and (select private.can_access_folder(i.folder_id, 'editor')))
+         )
     )
   );
 

@@ -196,10 +196,21 @@ def test_mcp_f20_comments_and_reactions_full_parity(mcp_db):
     with pytest.raises(PermissionError):
         get_item_engagement(iid)
 
-    # Private item rejects engagement writes
+    # Private & Inbox items support owner engagement in MCP get_item_detail + comments + reactions
     set_authenticated_user_id(ctx["owner_id"])
-    with pytest.raises(ValueError, match="shared"):
-        manage_item_comment(ctx["private_item"]["id"], action="create", body="no")
+    priv_c = manage_item_comment(ctx["private_item"]["id"], action="create", body="คอมเมนต์ในโฟลเดอร์ส่วนตัว")
+    assert priv_c["can_edit"] is True
+    assert manage_item_comment(ctx["private_item"]["id"], action="delete", comment_id=priv_c["id"])["deleted"] is True
+
+    with patch("Ai.mcp_server.validate_safe_url", side_effect=lambda u: u):
+        it_uncat = create_item(
+            url="https://example.com/inbox-note",
+            title="Inbox Article",
+            folder_id=None,
+        )
+    uncat_detail = get_item_detail(it_uncat["id"])
+    assert uncat_detail["engagement"]["is_shared_folder"] is False
+    assert uncat_detail["engagement"]["can_comment"] is True
 
     # Owner can moderate (delete editor's comment)
     mod_del = manage_item_comment(iid, action="delete", comment_id=created_c["id"])

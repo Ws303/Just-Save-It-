@@ -32,13 +32,87 @@ test("emojiCatalog provides Quick 6, 4 picker categories, and extracts single st
   assert.equal(extractFirstStandardEmoji("<script>"), "");
 });
 
-test("renderSharedEngagementSection hides on private folders, locks viewer, and escapes XSS", () => {
-  const privateState = {
+test("renderSharedEngagementSection always renders on private/inbox/shared items, locks viewer, escapes XSS, and shows frosted loading overlay + error retry", () => {
+  const loadedPrivateState = {
     data: { folders: [{ id: "f-priv", name: "Private", is_shared: false, role: "owner" }] },
-    ui: { itemEngagementById: {} },
+    ui: {
+      itemEngagementById: {
+        "i-1": {
+          loaded: true,
+          loading: false,
+          isSharedFolder: false,
+          role: "owner",
+          canComment: true,
+          canReact: true,
+          reactions: [],
+          comments: [],
+        },
+      },
+    },
   };
-  const privHtml = renderSharedEngagementSection(privateState, { id: "i-1", folderId: "f-priv" });
-  assert.equal(privHtml, "");
+  const privHtml = renderSharedEngagementSection(loadedPrivateState, { id: "i-1", folderId: "f-priv" });
+  assert.match(privHtml, /data-submit-comment="i-1"/);
+  assert.match(privHtml, /เขียนความคิดเห็นบนโพสต์นี้\.\.\./);
+  assert.doesNotMatch(privHtml, /shared-engagement-loading-overlay/);
+
+  // Unloaded / pending item still keeps the comment block visible with frosted translucent gray overlay
+  const loadingInboxHtml = renderSharedEngagementSection(
+    { data: { folders: [] }, ui: { itemEngagementById: {} } },
+    { id: "i-inbox", folderId: null }
+  );
+  assert.match(loadingInboxHtml, /class="shared-engagement-block is-loading"/);
+  assert.match(loadingInboxHtml, /aria-busy="true"/);
+  assert.match(loadingInboxHtml, /shared-engagement-loading-overlay/);
+  assert.match(loadingInboxHtml, /กำลังโหลดความคิดเห็น\.\.\./);
+  assert.match(loadingInboxHtml, /data-submit-comment="i-inbox" disabled/);
+
+  // Failed fetch displays error banner & retry button without hiding the section
+  const errorState = {
+    data: { folders: [] },
+    ui: {
+      itemEngagementById: {
+        "i-err": {
+          loaded: false,
+          loading: false,
+          error: "ไม่สามารถเชื่อมต่อ API",
+          isSharedFolder: false,
+          comments: [],
+          reactions: [],
+        },
+      },
+    },
+  };
+  const errorHtml = renderSharedEngagementSection(errorState, { id: "i-err", folderId: null });
+  assert.match(errorHtml, /shared-engagement-error-banner/);
+  assert.match(errorHtml, /ไม่สามารถเชื่อมต่อ API/);
+  assert.match(errorHtml, /<button type="button" class="shared-engagement-retry-btn" data-retry-engagement="i-err">ลองใหม่<\/button>/);
+  assert.match(errorHtml, /data-submit-comment="i-err" disabled/);
+  assert.doesNotMatch(errorHtml, /shared-engagement-loading-overlay/);
+
+  const truncatedHtml = renderSharedEngagementSection(
+    {
+      data: { folders: [] },
+      ui: {
+        itemEngagementById: {
+          "i-trunc": {
+            loaded: true,
+            loading: false,
+            isSharedFolder: false,
+            role: "owner",
+            canComment: true,
+            canReact: true,
+            hasMoreComments: true,
+            commentCount: 505,
+            reactions: [],
+            comments: [{ id: "c-505", author_name: "มิน", body: "ล่าสุด", created_at: new Date().toISOString() }],
+          },
+        },
+      },
+    },
+    { id: "i-trunc", folderId: null }
+  );
+  assert.match(truncatedHtml, /shared-engagement-count">505</);
+  assert.match(truncatedHtml, /แสดง 500 ความคิดเห็นล่าสุดจากทั้งหมด 505 รายการ/);
 
   const sharedFolder = { id: "f-shared", name: "ทริปญี่ปุ่น", is_shared: true, role: "viewer" };
   const viewerState = {
@@ -102,7 +176,7 @@ test("renderSharedEngagementSection hides on private folders, locks viewer, and 
   assert.match(editorHtml, /🧋/);
 });
 
-test("renderLinkCard shows engagement badge only inside shared folders with >0 engagement", () => {
+test("renderLinkCard shows engagement badge on any item with >0 engagement and stays clean when 0", () => {
   assert.equal(isFolderSharedFlag({ id: "f1", is_shared: false, role: "owner", sharedCount: 0 }), false);
   assert.equal(isFolderSharedFlag({ id: "f2", is_shared: true, role: "owner" }), true);
 
@@ -120,6 +194,21 @@ test("renderLinkCard shows engagement badge only inside shared folders with >0 e
   );
   assert.doesNotMatch(zeroHtml, /card-engagement-row/);
 
+  const inboxCountHtml = renderLinkCard(
+    {
+      id: "i-inbox-cnt",
+      folderId: null,
+      title: "โน้ตคอมเมนต์",
+      url: "https://example.com/inbox",
+      status: "inbox",
+      commentCount: 2,
+      reactionSummary: [{ emoji: "❤️", count: 1 }],
+    },
+    {}
+  );
+  assert.match(inboxCountHtml, /card-engagement-row/);
+  assert.match(inboxCountHtml, />2</);
+
   // Realtime client subscribes to item_comments and item_reactions
   const rtSrc = fs.readFileSync(path.join(frontendRoot, "src", "services", "realtimeClient.js"), "utf8");
   assert.match(rtSrc, /table:\s*"item_comments"/);
@@ -129,34 +218,123 @@ test("renderLinkCard shows engagement badge only inside shared folders with >0 e
   const webExtSrc = fs.readFileSync(path.join(frontendRoot, "src", "screens", "webExtension.js"), "utf8");
   assert.match(webExtSrc, /renderSharedEngagementSection\(state, item\)/);
 
-  // All linkDetail transitions in main.js route through navigateToLinkDetail + double-submit locks exist
+  // Dynamic linkDetail transitions + render-time hydration guard exist in main.js
   const mainSrc = fs.readFileSync(path.join(frontendRoot, "src", "main.js"), "utf8");
   const rawNavMatches = mainSrc.match(/store\.navigate\("linkDetail"/g) || [];
   assert.equal(rawNavMatches.length, 1, "Only navigateToLinkDetail may call store.navigate('linkDetail')");
+  assert.match(mainSrc, /ensureActiveLinkDetailEngagementLoaded\(state\)/);
+  assert.match(mainSrc, /redirect\.screen === "linkDetail"[\s\S]{0,120}navigateToLinkDetail/);
+  assert.match(mainSrc, /d\.quickJump === "linkDetail"[\s\S]{0,120}navigateToLinkDetail/);
   assert.match(mainSrc, /_commentSubmitInFlightIds/);
   assert.match(mainSrc, /_reactionInFlightKeys/);
   assert.match(mainSrc, /_commentDeleteInFlightIds/);
   assert.match(mainSrc, /window\.confirm\(/);
 });
 
-test("F20 hardening: private folder hides stale cache, reaction delta rollback preserves concurrent toggles, and realtime delta skips full workspace reload", async () => {
-  const stalePrivateState = {
-    data: { folders: [{ id: "f-priv", name: "Private", is_shared: false, role: "owner" }] },
-    ui: {
-      itemEngagementById: {
-        "i-moved": {
-          loaded: true,
-          isSharedFolder: true,
-          role: "owner",
-          canComment: true,
-          canReact: true,
-          comments: [{ id: "c1", body: "stale", author_name: "เมย์" }],
-          reactions: [{ emoji: "❤️", count: 1, reacted_by_me: true }],
-        },
-      },
-    },
+test("F20 hardening: failed fetch stays visible with error state, reaction delta rollback preserves concurrent toggles, and realtime delta skips full workspace reload", async () => {
+  // Failed fetch keeps section visible with error and preserves loading=false without claiming false success
+  const origModeFail = store.state.api.mode;
+  const origTokenFail = store.state.api.bearerToken;
+  const origBaseFail = store.state.api.baseUrl;
+  const origFetchFail = globalThis.fetch;
+  const origEngFail = { ...(store.state.ui.itemEngagementById || {}) };
+  store.state.api.mode = "live";
+  store.state.api.bearerToken = "tok-fail";
+  store.state.api.baseUrl = "https://api.example.test";
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 500,
+    headers: new Headers({ "content-type": "application/json" }),
+    text: async () => JSON.stringify({ detail: "migration 0013 pending" }),
+  });
+  try {
+    const failRes = await apiClient.fetchItemEngagement("i-fail-500");
+    assert.equal(failRes.ok, false);
+    const bucket = store.state.ui.itemEngagementById["i-fail-500"];
+    assert.equal(bucket.loaded, false);
+    assert.equal(bucket.loading, false);
+    assert.ok(bucket.error);
+    const html = renderSharedEngagementSection(store.state, { id: "i-fail-500", folderId: null });
+    assert.match(html, /shared-engagement-error-banner/);
+    assert.match(html, /data-retry-engagement="i-fail-500"/);
+  } finally {
+    globalThis.fetch = origFetchFail;
+    store.state.api.mode = origModeFail;
+    store.state.api.bearerToken = origTokenFail;
+    store.state.api.baseUrl = origBaseFail;
+    store.state.ui.itemEngagementById = origEngFail;
+  }
+
+  // Monotonic sequence guard: slow stale fetch #1 must NOT overwrite newer fetch #2
+  const origModeSeq = store.state.api.mode;
+  const origTokenSeq = store.state.api.bearerToken;
+  const origBaseSeq = store.state.api.baseUrl;
+  const origFetchSeq = globalThis.fetch;
+  const origEngSeq = { ...(store.state.ui.itemEngagementById || {}) };
+  store.state.api.mode = "live";
+  store.state.api.bearerToken = "tok-seq";
+  store.state.api.baseUrl = "https://api.example.test";
+  let resolveSlowFetch;
+  let resolveFastFetch;
+  let seqCallCount = 0;
+  globalThis.fetch = async () => {
+    seqCallCount += 1;
+    if (seqCallCount === 1) {
+      return new Promise((resolve) => {
+        resolveSlowFetch = resolve;
+      });
+    }
+    return new Promise((resolve) => {
+      resolveFastFetch = resolve;
+    });
   };
-  assert.equal(renderSharedEngagementSection(stalePrivateState, { id: "i-moved", folderId: "f-priv" }), "");
+  try {
+    const p1 = apiClient.fetchItemEngagement("it-seq");
+    const p2 = apiClient.fetchItemEngagement("it-seq");
+    resolveFastFetch({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () =>
+        JSON.stringify({
+          item_id: "it-seq",
+          is_shared_folder: false,
+          role: "owner",
+          can_comment: true,
+          can_react: true,
+          comment_count: 1,
+          comments: [{ id: "c-new", body: "newer" }],
+          reactions: [],
+        }),
+    });
+    const r2 = await p2;
+    assert.equal(r2.ok, true);
+    resolveSlowFetch({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () =>
+        JSON.stringify({
+          item_id: "it-seq",
+          is_shared_folder: false,
+          role: "owner",
+          can_comment: true,
+          can_react: true,
+          comment_count: 0,
+          comments: [],
+          reactions: [],
+        }),
+    });
+    const r1 = await p1;
+    assert.equal(r1.stale, true);
+    assert.equal(store.state.ui.itemEngagementById["it-seq"].comments[0].id, "c-new");
+  } finally {
+    globalThis.fetch = origFetchSeq;
+    store.state.api.mode = origModeSeq;
+    store.state.api.bearerToken = origTokenSeq;
+    store.state.api.baseUrl = origBaseSeq;
+    store.state.ui.itemEngagementById = origEngSeq;
+  }
 
   // Delta reaction helper rollback does not clobber concurrent reaction additions
   const initial = [{ emoji: "❤️", count: 1, reacted_by_me: true, reactors: [] }];

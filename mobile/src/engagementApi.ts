@@ -43,6 +43,42 @@ export async function deleteItemComment(
   );
 }
 
+export function resolveMobileEngagementControlState(
+  engagement: ItemEngagementResponse | null,
+  engagementLoading: boolean,
+  engagementError: string,
+) {
+  const isEngLoading = engagementLoading || (!engagement && !engagementError);
+  const engControlsDisabled = isEngLoading || (!engagement && Boolean(engagementError));
+  return {
+    isEngLoading,
+    engControlsDisabled,
+    engComments: engagement?.comments ?? [],
+    engReactions: engagement?.reactions ?? [],
+    engCommentCount:
+      typeof engagement?.comment_count === "number"
+        ? engagement.comment_count
+        : (engagement?.comments?.length ?? 0),
+    engHasMoreComments: Boolean(engagement?.has_more_comments),
+    engCanComment: engagement ? Boolean(engagement.can_comment) : true,
+    engCanReact: engagement ? Boolean(engagement.can_react) : true,
+    engIsViewer: engagement?.role === "viewer",
+    engIsShared: Boolean(engagement?.is_shared_folder),
+  };
+}
+
+export function resolveMobileEngagementRealtimeOutcome(
+  engRes: ApiResult<ItemEngagementResponse>,
+): { kind: "update"; data: ItemEngagementResponse } | { kind: "revoke" | "error"; error: string } {
+  if (engRes.ok && engRes.data) {
+    return { kind: "update", data: engRes.data };
+  }
+  if (engRes.status === 403 || engRes.status === 404) {
+    return { kind: "revoke", error: engRes.error || "คุณไม่มีสิทธิ์เข้าถึงความคิดเห็นของโพสต์นี้แล้ว" };
+  }
+  return { kind: "error", error: engRes.error || "โหลดความคิดเห็นไม่สำเร็จ" };
+}
+
 export async function toggleItemReaction(
   itemId: string,
   emoji: string,

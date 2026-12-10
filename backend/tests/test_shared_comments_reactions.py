@@ -323,7 +323,7 @@ def test_ig_style_reactions_and_batched_item_summaries(shared_db):
     assert heart_entry["reacted_by_me"] is False
 
 
-def test_private_and_moved_items_reject_engagement(shared_db):
+def test_private_inbox_engagement_allowed_and_moved_item_blocks_collaborators(shared_db):
     ctx = _seed_shared_workspace(shared_db)
     client = TestClient(app)
 
@@ -331,16 +331,63 @@ def test_private_and_moved_items_reject_engagement(shared_db):
         get_res = client.get(f"/api/items/{target_id}/engagement", headers={"X-User-Id": ctx["owner_id"]})
         assert get_res.status_code == 200
         assert get_res.json()["is_shared_folder"] is False
-        assert get_res.json()["can_comment"] is False
+        assert get_res.json()["role"] == "owner"
+        assert get_res.json()["can_comment"] is True
+        assert get_res.json()["can_react"] is True
 
         post_res = client.post(
             f"/api/items/{target_id}/comments",
-            json={"body": "ห้ามโพสต์ในโฟลเดอร์ส่วนตัว"},
+            json={"body": "โน้ตส่วนตัวในโพสต์นี้ 📝"},
             headers={"X-User-Id": ctx["owner_id"]},
         )
-        assert post_res.status_code == 400
+        assert post_res.status_code == 201
+        cid = post_res.json()["id"]
 
-    # Moving shared item back to private folder blocks editor immediately
+        react_res = client.post(
+            f"/api/items/{target_id}/reactions/toggle",
+            json={"emoji": "❤️"},
+            headers={"X-User-Id": ctx["owner_id"]},
+        )
+        assert react_res.status_code == 200
+        assert react_res.json()["active"] is True
+
+        item_res = client.get(f"/api/items/{target_id}", headers={"X-User-Id": ctx["owner_id"]})
+        assert item_res.status_code == 200
+        assert item_res.json()["comment_count"] == 1
+        assert item_res.json()["reaction_summary"] == [{"emoji": "❤️", "count": 1}]
+
+        patch_res = client.patch(
+            f"/api/items/{target_id}",
+            json={"title": "อัปเดตชื่อโน้ต"},
+            headers={"X-User-Id": ctx["owner_id"]},
+        )
+        assert patch_res.status_code == 200
+        assert patch_res.json()["comment_count"] == 1
+        assert patch_res.json()["reaction_summary"] == [{"emoji": "❤️", "count": 1}]
+
+        dedup_res = client.post(
+            "/api/items",
+            json={"url": item_res.json()["url"], "folder_id": ctx["private_folder"]["id"] if target_id == ctx["private_item"]["id"] else None},
+            headers={"X-User-Id": ctx["owner_id"]},
+        )
+        assert dedup_res.status_code == 201
+        assert dedup_res.json()["deduplicated"] is True
+        assert dedup_res.json()["comment_count"] == 1
+        assert dedup_res.json()["reaction_summary"] == [{"emoji": "❤️", "count": 1}]
+
+        # Clean up comment & reaction
+        del_res = client.delete(
+            f"/api/items/{target_id}/comments/{cid}",
+            headers={"X-User-Id": ctx["owner_id"]},
+        )
+        assert del_res.status_code == 200
+        client.post(
+            f"/api/items/{target_id}/reactions/toggle",
+            json={"emoji": "❤️"},
+            headers={"X-User-Id": ctx["owner_id"]},
+        )
+
+    # Moving shared item back to private folder blocks former collaborator immediately
     update_item_for_user(
         shared_db,
         ctx["owner_id"],
@@ -352,6 +399,18 @@ def test_private_and_moved_items_reject_engagement(shared_db):
         headers={"X-User-Id": ctx["editor_id"]},
     )
     assert ed_after_move.status_code == 403
+    ed_post_after_move = client.post(
+        f"/api/items/{ctx['shared_item']['id']}/comments",
+        json={"body": "should be 403"},
+        headers={"X-User-Id": ctx["editor_id"]},
+    )
+    assert ed_post_after_move.status_code == 403
+    ed_react_after_move = client.post(
+        f"/api/items/{ctx['shared_item']['id']}/reactions/toggle",
+        json={"emoji": "🔥"},
+        headers={"X-User-Id": ctx["editor_id"]},
+    )
+    assert ed_react_after_move.status_code == 403
 
 
 def test_reaction_per_user_cap_enforced(shared_db):
@@ -375,10 +434,13 @@ def test_reaction_per_user_cap_enforced(shared_db):
     assert over_cap.status_code == 400
 
 
-def test_schema_sql_parity_with_migration_0012():
+def test_schema_sql_parity_with_migrations_0012_and_0013():
     root = Path(__file__).resolve().parents[2]
     schema_sql = (root / "backend" / "Database" / "schema.sql").read_text(encoding="utf-8")
     mig_0012 = (root / "supabase" / "migrations" / "0012_shared_folder_comments_reactions.sql").read_text(
+        encoding="utf-8"
+    )
+    mig_0013 = (root / "supabase" / "migrations" / "0013_universal_item_comments_reactions.sql").read_text(
         encoding="utf-8"
     )
     for token in (
@@ -392,6 +454,13 @@ def test_schema_sql_parity_with_migration_0012():
     ):
         assert token in schema_sql
         assert token in mig_0012
+    for token in (
+        "i.folder_id is null and i.owner_id = (select auth.uid())",
+        "private.can_access_folder(i.folder_id, 'viewer')",
+        "private.can_access_folder(i.folder_id, 'editor')",
+    ):
+        assert token in schema_sql
+        assert token in mig_0013
 
 
 def test_comment_and_reaction_rate_limits_return_429(shared_db):
@@ -482,6 +551,7 @@ def test_engagement_returns_latest_500_comments_with_has_more_flag(shared_db):
     assert res.status_code == 200
     data = res.json()
     assert data["has_more_comments"] is True
+    assert data["comment_count"] == 505
     assert len(data["comments"]) == 500
     assert data["comments"][0]["body"] == "msg-5"
     assert data["comments"][-1]["body"] == "msg-504"

@@ -100,6 +100,8 @@ export interface ItemEngagementResponse {
   role?: string | null;
   can_comment: boolean;
   can_react: boolean;
+  has_more_comments?: boolean;
+  comment_count?: number;
   comments: ItemComment[];
   reactions: ItemReactionSummary[];
 }

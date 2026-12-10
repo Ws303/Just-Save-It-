@@ -74,7 +74,7 @@
 - F15 Semantic Search (`pgvector`) — "ร้านกาแฟเปิดเช้าแถวอารีย์" *(ค้างไว้ก่อน จนกว่า F20 จะเสร็จ 100%)*
 - F16 Export CSV / JSON (รองรับการนำออกข้อมูลของผู้ใช้ — ✅ ทำแล้วทั้ง CSV บน Web/Mobile และ JSON บน Web; **ตัด Import Bookmarks HTML ออกถาวร**)
 - F16.1 Extension DOM Assist — เมื่อเซฟจาก Chrome Extension บนหน้าเว็บเปิดอยู่ ให้แนบ public meta + รูปเนื้อหา $\le 5$ รูปที่ผ่านตัวกรองมาช่วยลดงาน Server (สำหรับเว็บ SPA/CSR) — ✅ ทำแล้ว
-- **F20 (Active Now) Comment / Reaction ใน Shared Folder** — คอมเมนต์และกด Reaction มาตรฐานสไตล์ IG DM (Quick 6 + Picker อิโมจิมาตรฐานทุกตัว + คีย์บอร์ด OS) ต่อโพสต์ภายใน Shared Folder โดยทุกคนที่เข้าโฟลเดอร์ได้ (`owner`/`editor`/`viewer`) มองเห็นทั้งหมด และ **เฉพาะ `owner`/`editor` เท่านั้นที่คอมเมนต์/แก้ไข/ลบ/กด Reaction ได้** (`viewer` อ่านได้อย่างเดียว 100%)
+- **F20 (Active Now) Universal Comment / Reaction (ทุกโพสต์ & Shared Folder)** — คอมเมนต์และกด Reaction มาตรฐานสไตล์ IG DM (Quick 6 + Picker อิโมจิมาตรฐานทุกตัว + คีย์บอร์ด OS) **แสดงกล่องความคิดเห็นเสมอในหน้า Link Detail (Web/PC/Mobile) ทั้ง Inbox โฟลเดอร์ส่วนตัว และ Shared Folder** (ระหว่างรอโหลด API จะคลุมแผ่นสีเทาโปร่งแสงพร้อมสปินเนอร์ครอบทั้งกล่อง และแสดงปุ่มลองใหม่เมื่อโหลดพลาด) โดยใน Shared Folder ทุกคน (`owner`/`editor`/`viewer`) มองเห็นทั้งหมด และ **เฉพาะ `owner`/`editor` เท่านั้นที่คอมเมนต์/แก้ไข/ลบ/กด Reaction ได้** (`viewer` อ่านได้อย่างเดียว 100%)
 
 ### 🔵 COULD (Phase 2 — ต่อยอด, ค้างไว้จนกว่า F20 จะเสร็จ 100%)
 - F17 **Pro tier / Payment** (จำกัดจำนวน Folder, AI credits)
@@ -167,10 +167,10 @@ sequenceDiagram
   - **iOS (ช่วงทดสอบก่อนจ่าย $99/ปี ไม่มี APNs):** แอป iOS ซิงค์รายการ `reminders` ลงเครื่อง (`expo-notifications` Local Sync ≤ 64 slots; สำหรับแบบทุกๆ $N$ วัน ระบบจะ unroll รอบถัดๆ ไปออกมาเป็นวัน/เวลาจริงทีละรอบ) → ถึงเวลาแล้วเด้งบน iPhone แม้ออฟไลน์ *(มีข้อจำกัดถ้าไม่เปิดแอป iOS — ดู §8.4)*
 - **เมื่อกดแจ้งเตือน:** เปิดเข้าหน้ารายละเอียดการ์ดทันที → ปัดดู 5 รูป / กดดูวิดีโอ / อ่านสรุป AI → ติ๊ก `done` (DB Trigger ยกเลิกทั้งเตือนครั้งเดียวและเตือนซ้ำให้อัตโนมัติ) หรือกดเลื่อนเวลา (Snooze) / กดหยุดเตือนซ้ำ
 
-### 5.3 Shared Folder & Item Engagement (`F20`)
-`เจ้าของสร้าง folder → Share → ได้ invite link (token หมดอายุ/ไม่หมดอายุ) → เพื่อนเปิด → ล็อกอิน → เข้าเป็น viewer/editor → ใครเซฟลงก็เห็นทันที`
-- **Comment & IG-Style Reaction (`F20`):** โพสต์ที่อยู่ใน Shared Folder (`folders.is_shared = true`) จะเปิดกล่อง **ความคิดเห็นและปฏิกิริยา** ใต้ AI Summary ในหน้า Link Detail (Web/PC/Mobile) พร้อมแสดง badge สรุปจำนวนบนการ์ดใน Folder Detail เฉพาะโพสต์ที่มี engagement แล้ว:
-  - **สิทธิ์:** `owner`, `editor`, `viewer` อ่านได้ทุกคน; **เฉพาะ `owner` และ `editor` เท่านั้น** ที่เพิ่มคอมเมนต์หรือกด/ถอด Reaction ได้ (`viewer` อ่านอย่างเดียว 100%, ถูกบล็อกทั้ง Backend 403 และ Postgres RLS); เจ้าของคอมเมนต์ (`editor`/`owner`) แก้ไข/ลบคอมเมนต์ตัวเองได้ และ `owner` ลบคอมเมนต์ทุกคนในโฟลเดอร์ได้
+### 5.3 Item Comments & IG-Style Reactions (`F20` — All Folders, Inbox & Shared Folders)
+`เปิดเข้า Link Detail ใดก็ได้ (Inbox / โฟลเดอร์ส่วนตัว / Shared Folder) → เห็นกล่อง "ความคิดเห็นและปฏิกิริยา" เสมอ (มีแผ่นสีเทาโปร่งแสงคลุมระหว่างรอโหลด และแบนเนอร์+ปุ่มลองใหม่หาก API error)`
+- **Comment & IG-Style Reaction (`F20`):** ทุกโพสต์ที่ผู้ใช้มีสิทธิ์เข้าถึง (Inbox, โฟลเดอร์ส่วนตัว, และ Shared Folder) จะแสดงกล่อง **ความคิดเห็นและปฏิกิริยา** ใต้ AI Summary ในหน้า Link Detail (Web/PC/Mobile) พร้อมแสดง badge สรุปจำนวนบนการ์ดเฉพาะโพสต์ที่มี engagement แล้ว:
+  - **สิทธิ์:** เจ้าของโพสต์ใน Inbox/โฟลเดอร์ส่วนตัวคอมเมนต์และกด Reaction ได้เต็มสิทธิ์; ใน Shared Folder (`owner`, `editor`, `viewer`) อ่านได้ทุกคน และ **เฉพาะ `owner` และ `editor` เท่านั้น** ที่เพิ่มคอมเมนต์หรือกด/ถอด Reaction ได้ (`viewer` อ่านอย่างเดียว 100%, ถูกบล็อกทั้ง Backend 403 และ Postgres RLS); เจ้าของคอมเมนต์ (`editor`/`owner`) แก้ไข/ลบคอมเมนต์ตัวเองได้ และ `owner` ลบคอมเมนต์ทุกคนในโฟลเดอร์ได้ (หากย้ายโพสต์กลับโฟลเดอร์ส่วนตัว อดีตสมาชิกจะถูกตัดสิทธิ์ 403 ทันที)
   - **IG-Style Standard Emoji Reactions:** แถบปุ่มด่วน 6 อิโมจิ (`❤️ 👍 🔥 😂 👀 🎉`) + ปุ่ม `+` เปิด Standard Emoji Picker (4 หมวด + ช่องพิมพ์รับอิโมจิมาตรฐานจากคีย์บอร์ด iOS/Android/Desktop 1 ตัวต่อครั้ง), ซิงค์ Realtime (`item_comments`, `item_reactions` with `REPLICA IDENTITY FULL`), จำกัด spam สูงสุด 10 อิโมจิต่อคน/โพสต์ และ 24 แบบต่อโพสต์
 
 ### 5.4 MCP
@@ -605,9 +605,9 @@ create policy items_delete on public.items for delete using (owner_id = (select 
 | | `summarize_item_to_note` | `item_id, force_refresh=false, save_to_note=false, language?` | สั่ง AI สรุปเนื้อหาลิงก์เก็บลง `ai_summary` (และลง `note` เมื่อเปิด `save_to_note=true`) |
 | | `preview_url` | `url, force_refresh=false` | พรีวิวลิงก์แบบอ่านอย่างเดียว (0 writes, rate-limit 30/นาที) |
 | | `refresh_item_preview` | `item_id` | บังคับดึงพรีวิวใหม่ให้ลิงก์ที่มีอยู่ (editor+, rate-limit 10/ชม.) |
-| **F20 Engagement** | `get_item_engagement` | `item_id` | อ่านคอมเมนต์, สรุป Reaction, รายชื่อผู้กด และสิทธิ์ใน Shared Folder |
-| | `manage_item_comment` | `item_id, action ('create'\|'edit'\|'delete'), body?, comment_id?` | คอมเมนต์/แก้ไขของตัวเอง/ลบ (author หรือ folder owner; viewer ถูกบล็อก) |
-| | `toggle_item_reaction` | `item_id, emoji` | กด/ถอด Standard Unicode Emoji Reaction บนโพสต์ใน Shared Folder |
+| **F20 Engagement** | `get_item_engagement` | `item_id` | อ่านคอมเมนต์, สรุป Reaction, รายชื่อผู้กด และสิทธิ์ (Inbox/ส่วนตัว/Shared Folder) |
+| | `manage_item_comment` | `item_id, action ('create'\|'edit'\|'delete'), body?, comment_id?` | คอมเมนต์/แก้ไขของตัวเอง/ลบ (Inbox/ส่วนตัว/Shared Folder; viewer ถูกบล็อก) |
+| | `toggle_item_reaction` | `item_id, emoji` | กด/ถอด Standard Unicode Emoji Reaction บนโพสต์ (ทุกโพสต์ที่แก้ไขได้) |
 | **แท็ก (Tags)** | `list_tags` | – | ดูแท็กทั้งหมดของผู้ใช้พร้อมจำนวนลิงก์ |
 | | `manage_item_tags` | `item_id, add_tags?, remove_tags?` | ติดแท็กเพิ่ม หรือเอาแท็กออกจากบันทึก |
 | | `rename_or_delete_tag` | `tag_name, new_name?, delete=false, color?, create=false` | สร้าง/เปลี่ยนชื่อ/เปลี่ยนสี/ลบแท็ก |

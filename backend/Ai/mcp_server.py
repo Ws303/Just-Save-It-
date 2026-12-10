@@ -278,11 +278,10 @@ def get_item_detail(item_id: str) -> Dict[str, Any]:
         logger.debug("Engagement summary batch skipped for item %s: %s", item_id, e)
 
     engagement: Optional[Dict[str, Any]] = None
-    if item.get("folder_id"):
-        try:
-            engagement = get_item_engagement_for_user(db, user_id, item_id)
-        except Exception as e:
-            logger.debug("Full engagement lookup skipped for item %s: %s", item_id, e)
+    try:
+        engagement = get_item_engagement_for_user(db, user_id, item_id)
+    except Exception as e:
+        logger.debug("Full engagement lookup skipped for item %s: %s", item_id, e)
 
     item["tags"] = tags
     item["reminders"] = reminders
@@ -415,11 +414,10 @@ def create_item(
         _schedule_background_enrich(db, str(item_id))
 
     created_item["deduplicated"] = deduplicated
-    if created_item.get("folder_id"):
-        try:
-            _attach_engagement_summary_batch(db, [created_item])
-        except Exception as exc:
-            logger.debug("Skipping engagement attach on create_item: %s", exc)
+    try:
+        _attach_engagement_summary_batch(db, [created_item])
+    except Exception as exc:
+        logger.debug("Skipping engagement attach on create_item: %s", exc)
     return created_item
 
 
@@ -532,7 +530,7 @@ async def refresh_item_preview(item_id: str) -> Dict[str, Any]:
 # =====================================================================
 
 def get_item_engagement(item_id: str) -> Dict[str, Any]:
-    """Read comments, reaction counts, reactors, and caller permissions for a shared-folder item."""
+    """Read comments, reaction counts, reactors, and caller permissions for any accessible item (inbox, private folder, or shared folder)."""
     user_id = get_authenticated_user_id()
     db = get_active_db()
     return _call_repo(get_item_engagement_for_user, db, user_id, item_id)
@@ -544,7 +542,7 @@ def manage_item_comment(
     body: Optional[str] = None,
     comment_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Create, edit, or delete a comment on a shared-folder item (enforces owner/editor & moderation rules)."""
+    """Create, edit, or delete a comment on any accessible item (inbox, private folder, or shared folder; view-only collaborators remain read-only)."""
     user_id = get_authenticated_user_id()
     db = get_active_db()
 
@@ -574,7 +572,7 @@ def manage_item_comment(
 
 
 def toggle_item_reaction(item_id: str, emoji: str) -> Dict[str, Any]:
-    """Toggle a standard Unicode emoji reaction (e.g. '❤️', '🔥', '🧋') on a shared-folder item."""
+    """Toggle a standard Unicode emoji reaction (e.g. '❤️', '🔥', '🧋') on any accessible item (inbox, private folder, or shared folder; view-only collaborators remain read-only)."""
     user_id = get_authenticated_user_id()
     db = get_active_db()
     _enforce_rate_limiter("reaction_rate_limiter", "Database.router", user_id)

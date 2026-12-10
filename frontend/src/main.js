@@ -218,8 +218,19 @@ function renderViewportContent(state) {
   `;
 }
 
+function ensureActiveLinkDetailEngagementLoaded(state) {
+  const ui = state?.ui;
+  if (!ui || (ui.screen !== "linkDetail" && ui.pcSection !== "linkDetail")) return;
+  const targetItem = (ui.activeLinkId ? getLinkById(ui.activeLinkId) : null) || state.data?.links?.[0] || null;
+  const activeId = targetItem?.id || ui.activeLinkId;
+  if (!activeId || ui.itemEngagementById?.[activeId]) return;
+  if (state.api?.mode !== "mock" && !state.data?.user?.isAuthenticated) return;
+  maybeFetchItemEngagement(activeId);
+}
+
 function renderApp() {
   const state = store.state;
+  ensureActiveLinkDetailEngagementLoaded(state);
   const activeEl = document.activeElement;
   let focusInfo = null;
   if (activeEl && activeEl.tagName && ["INPUT", "TEXTAREA", "SELECT"].includes(activeEl.tagName)) {
@@ -530,9 +541,6 @@ function patchSearchResultsInPlace(scope, prevValue, nextValue) {
 
 function maybeFetchItemEngagement(itemId) {
   if (!itemId) return;
-  const item = getLinkById(itemId);
-  const folder = item?.folderId ? getFolderById(item.folderId) : null;
-  if (!isFolderSharedFlag(folder)) return;
   apiClient.fetchItemEngagement(itemId).catch(() => {});
 }
 
@@ -783,6 +791,13 @@ function completePostAuthNavigation(fallbackScreen = "home") {
     return;
   }
   if (redirect && redirect.screen) {
+    if (redirect.screen === "linkDetail") {
+      navigateToLinkDetail(redirect.activeLinkId ?? store.state.ui.activeLinkId, {
+        viewportMode: redirect.viewportMode || activeVp,
+        activeFolderId: redirect.activeFolderId ?? store.state.ui.activeFolderId,
+      });
+      return;
+    }
     store.navigate(redirect.screen, {
       viewportMode: redirect.viewportMode || activeVp,
       activeFolderId: redirect.activeFolderId ?? store.state.ui.activeFolderId,
@@ -1471,6 +1486,12 @@ appEl.addEventListener("click", async (e) => {
       }
       return;
     }
+    if (d.quickJump === "linkDetail") {
+      navigateToLinkDetail(ui.activeLinkId, {
+        viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
+      });
+      return;
+    }
     store.navigate(d.quickJump, {
       viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
       allowGuestSwitch: ["login", "emailLogin", "checkEmail", "inviteLanding"].includes(d.quickJump),
@@ -1480,10 +1501,22 @@ appEl.addEventListener("click", async (e) => {
 
   // 2. Navigation
   if (d.nav) {
+    if (d.nav === "linkDetail") {
+      navigateToLinkDetail(ui.activeLinkId, { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
+      return;
+    }
     store.navigate(d.nav, { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
     return;
   }
   if (d.pcSection) {
+    if (d.pcSection === "linkDetail") {
+      if (navigateToLinkDetail(ui.activeLinkId, { viewportMode: "web" })) {
+        ui.pcSection = "linkDetail";
+        ui.notificationScreenOpen = false;
+        store.emit();
+      }
+      return;
+    }
     const allowed = store.navigate(d.pcSection === "favorite" ? "home" : d.pcSection === "notifications" ? "home" : d.pcSection, {
       viewportMode: "web",
       allowGuestSwitch: ["login", "emailLogin", "checkEmail", "inviteLanding"].includes(d.pcSection),
@@ -1498,6 +1531,10 @@ appEl.addEventListener("click", async (e) => {
   if (d.goScreen) {
     if (d.authCtx) ui.authContext = d.authCtx;
     else ui.authContext = "app";
+    if (d.goScreen === "linkDetail") {
+      navigateToLinkDetail(ui.activeLinkId, { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
+      return;
+    }
     store.navigate(d.goScreen, {
       viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
       allowGuestSwitch: ui.authContext === "invite" || ["login", "emailLogin", "checkEmail"].includes(d.goScreen),
@@ -1818,6 +1855,10 @@ appEl.addEventListener("click", async (e) => {
   if (d.emojiPickerTab) {
     ui.emojiPickerTab = d.emojiPickerTab;
     store.emit();
+    return;
+  }
+  if (d.retryEngagement) {
+    await apiClient.fetchItemEngagement(d.retryEngagement);
     return;
   }
   if (d.toggleReaction) {

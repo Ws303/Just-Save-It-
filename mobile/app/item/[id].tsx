@@ -42,6 +42,8 @@ import {
   createItemComment,
   deleteItemComment,
   fetchItemEngagement,
+  resolveMobileEngagementControlState,
+  resolveMobileEngagementRealtimeOutcome,
   toggleItemReaction,
   updateItemComment,
 } from "../../src/engagementApi";
@@ -184,6 +186,7 @@ export default function ItemDetailScreen() {
   const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
   const [engagement, setEngagement] = useState<ItemEngagementResponse | null>(null);
   const [engagementLoading, setEngagementLoading] = useState(false);
+  const [engagementError, setEngagementError] = useState("");
   const [commentDraft, setCommentDraft] = useState("");
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [emojiPickerTab, setEmojiPickerTab] = useState("popular");
@@ -218,6 +221,7 @@ export default function ItemDetailScreen() {
   const reactionInFlightRef = useRef<Set<string>>(new Set());
   const reactionInFlightDeltasRef = useRef<Map<string, 1 | -1>>(new Map());
   const commentDeleteInFlightRef = useRef<Set<string>>(new Set());
+  const engagementSeqByItemRef = useRef<Record<string, number>>({});
   const scrollRef = useRef<ScrollView>(null);
   const isDraggingScrollRef = useRef(false);
   const pullEdgeStateRef = useRef<PullEdgeState>("none");
@@ -430,6 +434,7 @@ export default function ItemDetailScreen() {
     setAiConfirmOpen(false);
     setEngagement(null);
     setEngagementLoading(false);
+    setEngagementError("");
     setCommentDraft("");
     setEmojiPickerOpen(false);
     setCustomEmojiInput("");
@@ -443,6 +448,66 @@ export default function ItemDetailScreen() {
     setLightboxOpen(false);
     setLoading(!match);
   }, [id]);
+
+  const loadItemEngagement = useCallback(
+    async (targetItemId: string, loadedItem?: MobileLinkItem | null) => {
+      const cleanId = String(targetItemId || "").trim();
+      if (!cleanId) return;
+      const startGen = getAuthGeneration();
+      const reqSeq = (engagementSeqByItemRef.current[cleanId] || 0) + 1;
+      engagementSeqByItemRef.current[cleanId] = reqSeq;
+      setEngagementLoading(true);
+      setEngagementError("");
+      try {
+        const engRes = await fetchItemEngagement(cleanId);
+        if (
+          getAuthGeneration() !== startGen ||
+          activeIdRef.current !== cleanId ||
+          engagementSeqByItemRef.current[cleanId] !== reqSeq
+        ) {
+          return;
+        }
+        if (engRes.ok && engRes.data) {
+          setEngagement(engRes.data);
+          setEngagementError("");
+          if (loadedItem) {
+            const totalCount =
+              typeof engRes.data.comment_count === "number"
+                ? engRes.data.comment_count
+                : engRes.data.comments.length;
+            const syncedItem: MobileLinkItem = {
+              ...loadedItem,
+              comment_count: totalCount,
+              reaction_summary: engRes.data.reactions.slice(0, 6).map((r) => ({
+                emoji: r.emoji,
+                count: r.count,
+              })),
+            };
+            void upsertCachedLinkItem(syncedItem).catch(() => {});
+          }
+        } else {
+          setEngagementError(engRes.error || "โหลดความคิดเห็นไม่สำเร็จ");
+        }
+      } catch {
+        if (
+          getAuthGeneration() === startGen &&
+          activeIdRef.current === cleanId &&
+          engagementSeqByItemRef.current[cleanId] === reqSeq
+        ) {
+          setEngagementError("โหลดความคิดเห็นไม่สำเร็จ");
+        }
+      } finally {
+        if (
+          getAuthGeneration() === startGen &&
+          activeIdRef.current === cleanId &&
+          engagementSeqByItemRef.current[cleanId] === reqSeq
+        ) {
+          setEngagementLoading(false);
+        }
+      }
+    },
+    [],
+  );
 
   const loadItem = useCallback(async () => {
     if (!id) return;
@@ -462,32 +527,7 @@ export default function ItemDetailScreen() {
       void upsertCachedLinkItem(loaded).catch(() => {});
 
       const itemId = String(loaded.id || targetId);
-      if (loaded.folder_id) {
-        setEngagementLoading(true);
-        void fetchItemEngagement(itemId)
-          .then((engRes) => {
-            if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
-            if (engRes.ok && engRes.data) {
-              setEngagement(engRes.data);
-              const syncedItem: MobileLinkItem = {
-                ...loaded,
-                comment_count: engRes.data.comments.length,
-                reaction_summary: engRes.data.reactions.slice(0, 6).map((r) => ({
-                  emoji: r.emoji,
-                  count: r.count,
-                })),
-              };
-              void upsertCachedLinkItem(syncedItem).catch(() => {});
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            if (activeIdRef.current === targetId) setEngagementLoading(false);
-          });
-      } else {
-        setEngagement(null);
-        setEngagementLoading(false);
-      }
+      void loadItemEngagement(itemId, loaded);
       const targetUrl = String(loaded.canonical_url || loaded.url || "");
       const hasGenericTitle = isGenericOrNoisyTitle(loaded.title, loaded.platform || "", targetUrl);
       const descStr = String(loaded.description || "").trim();
@@ -526,9 +566,12 @@ export default function ItemDetailScreen() {
           })
           .catch(() => {});
       }
+    } else if (!res.ok) {
+      setEngagementError(res.error || "โหลดความคิดเห็นไม่สำเร็จ");
+      setEngagementLoading(false);
     }
     if (activeIdRef.current === targetId) setLoading(false);
-  }, [id]);
+  }, [id, loadItemEngagement]);
 
   useFocusEffect(
     useCallback(() => {
@@ -539,7 +582,10 @@ export default function ItemDetailScreen() {
   useEffect(() => {
     if (!engagement || !engagement.item_id) return;
     const targetId = engagement.item_id;
-    const nextCommentCount = engagement.comments.length;
+    const nextCommentCount =
+      typeof engagement.comment_count === "number"
+        ? engagement.comment_count
+        : engagement.comments.length;
     const nextReactionSummary = engagement.reactions.slice(0, 6).map((r) => ({
       emoji: r.emoji,
       count: r.count,
@@ -567,7 +613,7 @@ export default function ItemDetailScreen() {
     });
   }, [engagement]);
 
-  const sharedRealtimeItemId = engagement?.is_shared_folder ? String(item?.id || "") : "";
+  const sharedRealtimeItemId = engagement ? String(item?.id || "") : "";
   useFocusEffect(
     useCallback(() => {
       if (!sharedRealtimeItemId) return undefined;
@@ -587,14 +633,40 @@ export default function ItemDetailScreen() {
             if (cancelled || getAuthGeneration() !== startGen || activeIdRef.current !== sharedRealtimeItemId) {
               return;
             }
-            void fetchItemEngagement(sharedRealtimeItemId).then((engRes) => {
-              if (cancelled || getAuthGeneration() !== startGen || activeIdRef.current !== sharedRealtimeItemId) {
-                return;
-              }
-              if (engRes.ok && engRes.data) {
-                setEngagement(engRes.data);
-              }
-            });
+            const reqSeq = (engagementSeqByItemRef.current[sharedRealtimeItemId] || 0) + 1;
+            engagementSeqByItemRef.current[sharedRealtimeItemId] = reqSeq;
+            void fetchItemEngagement(sharedRealtimeItemId)
+              .then((engRes) => {
+                if (
+                  cancelled ||
+                  getAuthGeneration() !== startGen ||
+                  activeIdRef.current !== sharedRealtimeItemId ||
+                  engagementSeqByItemRef.current[sharedRealtimeItemId] !== reqSeq
+                ) {
+                  return;
+                }
+                const outcome = resolveMobileEngagementRealtimeOutcome(engRes);
+                if (outcome.kind === "update") {
+                  setEngagement(outcome.data);
+                  setEngagementError("");
+                } else if (outcome.kind === "revoke") {
+                  setEngagement(null);
+                  setEngagementError(outcome.error);
+                } else {
+                  setEngagementError(outcome.error);
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                if (
+                  !cancelled &&
+                  getAuthGeneration() === startGen &&
+                  activeIdRef.current === sharedRealtimeItemId &&
+                  engagementSeqByItemRef.current[sharedRealtimeItemId] === reqSeq
+                ) {
+                  setEngagementLoading(false);
+                }
+              });
           },
         });
       });
@@ -949,9 +1021,13 @@ export default function ItemDetailScreen() {
           setCommentDraft("");
           setEngagement((cur) => {
             if (!cur) return cur;
+            const nextComments = [...cur.comments, res.data as ItemComment];
+            const nextCount =
+              typeof cur.comment_count === "number" ? cur.comment_count + 1 : nextComments.length;
             return {
               ...cur,
-              comments: [...cur.comments, res.data as ItemComment],
+              comment_count: nextCount,
+              comments: nextComments,
             };
           });
         } else {
@@ -1014,9 +1090,15 @@ export default function ItemDetailScreen() {
               if (res.ok) {
                 setEngagement((cur) => {
                   if (!cur) return cur;
+                  const nextComments = cur.comments.filter((c) => c.id !== commentId);
+                  const nextCount =
+                    nextComments.length < cur.comments.length && typeof cur.comment_count === "number"
+                      ? Math.max(nextComments.length, cur.comment_count - 1)
+                      : nextComments.length;
                   return {
                     ...cur,
-                    comments: cur.comments.filter((c) => c.id !== commentId),
+                    comment_count: nextCount,
+                    comments: nextComments,
                   };
                 });
               } else {
@@ -1442,6 +1524,18 @@ export default function ItemDetailScreen() {
   const isSeen = currentStatus === "done" || currentStatus === "read";
   const isPrivate = isPrivateOrRestrictedItem(item);
   const platBadge = formatMobilePlatformLabel(item) || inferMobileDomain(item.url) || "Web";
+  const {
+    isEngLoading,
+    engControlsDisabled,
+    engComments,
+    engReactions,
+    engCommentCount,
+    engHasMoreComments,
+    engCanComment,
+    engCanReact,
+    engIsViewer,
+    engIsShared,
+  } = resolveMobileEngagementControlState(engagement, engagementLoading, engagementError);
   const { displayTitle } = formatPostDetailTitleAndDesc(item);
   const originalDescription = resolveOriginalDescription(item);
   const showDescToggle = originalDescription.length > 130 || originalDescription.includes("\n");
@@ -2204,30 +2298,43 @@ export default function ItemDetailScreen() {
           </Pressable>
         )}
 
-        {/* Shared Folder Comments & IG-Style Standard Emoji Reactions (F20) */}
-        {engagement?.is_shared_folder ? (
-          <View style={styles.engagementBlock}>
+        {/* Item Comments & IG-Style Standard Emoji Reactions (Always visible; F20) */}
+        <View style={styles.engagementBlock}>
+          <View pointerEvents={isEngLoading ? "none" : "auto"} style={[styles.engagementInner, isEngLoading && styles.engagementInnerLoading]}>
             <View style={styles.rowBetween}>
               <View style={styles.inlineIconRow}>
                 <Ionicons name="chatbubble-ellipses-outline" size={17} color={theme.accentText} />
                 <Text style={styles.engagementTitle}>ความคิดเห็นและปฏิกิริยา</Text>
                 <View style={styles.engagementCountBadge}>
-                  <Text style={styles.engagementCountText}>{engagement.comments.length}</Text>
+                  <Text style={styles.engagementCountText}>{engCommentCount}</Text>
                 </View>
               </View>
-              {engagement.role === "viewer" ? (
+              {engIsViewer ? (
                 <View style={styles.viewerBadgePill}>
                   <Text style={styles.viewerBadgeText}>สิทธิ์ดูอย่างเดียว</Text>
                 </View>
               ) : null}
             </View>
 
+            {!isEngLoading && engagementError ? (
+              <View style={styles.engagementErrorBanner}>
+                <Text style={styles.engagementErrorText}>{engagementError}</Text>
+                <Pressable
+                  style={styles.engagementRetryBtn}
+                  hitSlop={6}
+                  onPress={() => item?.id && void loadItemEngagement(item.id, item)}
+                >
+                  <Text style={styles.engagementRetryBtnText}>ลองใหม่</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             {/* Reaction Bar */}
             <View style={styles.reactionBar}>
-              {engagement.reactions.map((r) => (
+              {engReactions.map((r) => (
                 <Pressable
                   key={r.emoji}
-                  disabled={!engagement.can_react}
+                  disabled={engControlsDisabled || !engCanReact}
                   hitSlop={4}
                   style={[
                     styles.reactionPill,
@@ -2246,14 +2353,15 @@ export default function ItemDetailScreen() {
                   </Text>
                 </Pressable>
               ))}
-              {engagement.can_react
+              {engCanReact
                 ? QUICK_REACTION_EMOJIS.filter(
-                    (em) => !engagement.reactions.some((r) => r.emoji === em),
+                    (em) => !engReactions.some((r) => r.emoji === em),
                   )
-                    .slice(0, Math.max(0, 6 - engagement.reactions.length))
+                    .slice(0, Math.max(0, 6 - engReactions.length))
                     .map((em) => (
                       <Pressable
                         key={em}
+                        disabled={engControlsDisabled}
                         hitSlop={4}
                         style={[styles.reactionPill, styles.reactionSuggestion]}
                         onPress={() => void handleToggleReaction(em)}
@@ -2262,8 +2370,9 @@ export default function ItemDetailScreen() {
                       </Pressable>
                     ))
                 : null}
-              {engagement.can_react ? (
+              {engCanReact ? (
                 <Pressable
+                  disabled={engControlsDisabled}
                   style={styles.reactionAddBtn}
                   accessibilityLabel="เลือกอิโมจิเพิ่มเติม"
                   onPress={() => setEmojiPickerOpen(true)}
@@ -2274,17 +2383,22 @@ export default function ItemDetailScreen() {
             </View>
 
             {/* Comment List */}
-            {engagementLoading && engagement.comments.length === 0 ? (
-              <Text style={styles.engagementHint}>กำลังโหลดความคิดเห็น...</Text>
-            ) : engagement.comments.length === 0 ? (
+            {engHasMoreComments ? (
               <Text style={styles.engagementHint}>
-                {engagement.can_comment
-                  ? "ยังไม่มีความคิดเห็น · เริ่มคุยกับเพื่อนในโฟลเดอร์ได้เลย"
+                แสดง 500 ความคิดเห็นล่าสุดจากทั้งหมด {engCommentCount} รายการ
+              </Text>
+            ) : null}
+            {engComments.length === 0 ? (
+              <Text style={styles.engagementHint}>
+                {engCanComment
+                  ? engIsShared
+                    ? "ยังไม่มีความคิดเห็น · เริ่มคุยกับเพื่อนในโฟลเดอร์ได้เลย"
+                    : "ยังไม่มีความคิดเห็น · เขียนโน้ตหรือความคิดเห็นบนโพสต์นี้ได้เลย"
                   : "ยังไม่มีความคิดเห็น"}
               </Text>
             ) : (
               <View style={styles.commentListWrap}>
-                {engagement.comments.map((c) => {
+                {engComments.map((c) => {
                   const initial = (c.author_name || "U").trim().charAt(0).toUpperCase() || "U";
                   return (
                     <View key={c.id} style={styles.commentRow}>
@@ -2305,6 +2419,7 @@ export default function ItemDetailScreen() {
                           <View style={styles.commentActions}>
                             {c.can_edit ? (
                               <Pressable
+                                disabled={isEngLoading}
                                 style={styles.commentIconBtn}
                                 hitSlop={8}
                                 accessibilityLabel="แก้ไขความคิดเห็น"
@@ -2318,6 +2433,7 @@ export default function ItemDetailScreen() {
                             ) : null}
                             {c.can_delete ? (
                               <Pressable
+                                disabled={isEngLoading}
                                 style={styles.commentIconBtn}
                                 hitSlop={8}
                                 accessibilityLabel="ลบความคิดเห็น"
@@ -2337,12 +2453,13 @@ export default function ItemDetailScreen() {
             )}
 
             {/* Composer or Read-Only Banner */}
-            {engagement.can_comment ? (
+            {engCanComment ? (
               <View style={styles.commentComposerRow}>
                 <TextInput
                   style={styles.commentComposerInput}
-                  placeholder="แสดงความคิดเห็นในโฟลเดอร์แชร์..."
+                  placeholder={engIsShared ? "แสดงความคิดเห็นในโฟลเดอร์แชร์..." : "เขียนความคิดเห็นบนโพสต์นี้..."}
                   placeholderTextColor={ink.inkSecondary}
+                  editable={!engControlsDisabled}
                   multiline
                   maxLength={1000}
                   value={commentDraft}
@@ -2352,9 +2469,9 @@ export default function ItemDetailScreen() {
                   style={[
                     styles.commentSendBtn,
                     { backgroundColor: theme.accent },
-                    busy === "comment" && { opacity: 0.65 },
+                    (busy === "comment" || engControlsDisabled) && { opacity: 0.65 },
                   ]}
-                  disabled={busy === "comment"}
+                  disabled={busy === "comment" || engControlsDisabled}
                   onPress={() => void handleSubmitComment()}
                 >
                   <Text style={styles.commentSendBtnText}>
@@ -2370,7 +2487,16 @@ export default function ItemDetailScreen() {
               </View>
             )}
           </View>
-        ) : null}
+
+          {isEngLoading ? (
+            <View style={styles.engagementLoadingOverlay} accessibilityLabel="กำลังโหลดความคิดเห็น">
+              <View style={styles.engagementLoadingPill}>
+                <ActivityIndicator size="small" color={theme.accent} />
+                <Text style={styles.engagementLoadingText}>กำลังโหลดความคิดเห็น...</Text>
+              </View>
+            </View>
+          ) : null}
+        </View>
 
           {renderEdgeNavHint("next")}
         </Animated.View>
@@ -3869,13 +3995,74 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
       height: "100%",
     },
     engagementBlock: {
+      position: "relative",
+      overflow: "hidden",
       marginTop: 14,
       padding: 14,
       borderRadius: 16,
       backgroundColor: ink.bgCard,
       borderWidth: 1,
       borderColor: ink.borderCard,
+    },
+    engagementInner: {
       gap: 12,
+    },
+    engagementInnerLoading: {
+      opacity: 0.45,
+    },
+    engagementLoadingOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 16,
+      backgroundColor: isDark ? "rgba(15, 23, 42, 0.56)" : "rgba(148, 163, 184, 0.28)",
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 16,
+      zIndex: 6,
+    },
+    engagementLoadingPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+    },
+    engagementLoadingText: {
+      fontSize: 12.5,
+      fontWeight: "600",
+      color: ink.inkPrimary,
+    },
+    engagementErrorBanner: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: ink.dangerBg,
+      borderWidth: 1,
+      borderColor: ink.dangerBorder,
+    },
+    engagementErrorText: {
+      flex: 1,
+      fontSize: 12,
+      color: ink.dangerText,
+    },
+    engagementRetryBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: ink.dangerText,
+    },
+    engagementRetryBtnText: {
+      fontSize: 11.5,
+      fontWeight: "700",
+      color: ink.dangerText,
     },
     engagementTitle: {
       fontSize: 14.5,

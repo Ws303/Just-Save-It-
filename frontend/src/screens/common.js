@@ -91,8 +91,7 @@ export function resolveItemThumbnail(item) {
   return resolveMediaThumbUrl(item);
 }
 
-function renderCardEngagementRow(item, folderContextId, folder) {
-  if (!folderContextId || !isFolderSharedFlag(folder)) return "";
+function renderCardEngagementRow(item, _folderContextId, _folder) {
   const commentCount = Number(item?.commentCount ?? item?.comment_count ?? 0);
   const reactions = Array.isArray(item?.reactionSummary)
     ? item.reactionSummary

@@ -67,6 +67,7 @@ function staleAuthResult(status = 409) {
 }
 
 const _inFlightReactionsByItem = new Map();
+const _engagementFetchSeqByItem = new Map();
 
 function mergeUniqueRowsById(targetRows, seenIds, batch) {
   let added = 0;
@@ -1183,12 +1184,7 @@ export const apiClient = {
         if (store.state.ui.itemEngagementById) {
           delete store.state.ui.itemEngagementById[itemId];
         }
-        const nextFolder = nextFolderId ? getFolderById(nextFolderId) : null;
-        if (
-          nextFolder &&
-          (nextFolder.is_shared || nextFolder.shared || (nextFolder.sharedCount || 0) > 0) &&
-          store.state.ui.activeLinkId === itemId
-        ) {
+        if (store.state.ui.activeLinkId === itemId) {
           this.fetchItemEngagement(itemId).catch(() => {});
         }
       }
@@ -1205,7 +1201,11 @@ export const apiClient = {
     const link = getLinkById(itemId);
     if (!link) return;
     if (Array.isArray(engagement.comments)) {
-      link.commentCount = engagement.comments.length;
+      const explicitCount = engagement.commentCount ?? engagement.comment_count;
+      link.commentCount =
+        typeof explicitCount === "number" && Number.isFinite(explicitCount)
+          ? Math.max(0, explicitCount)
+          : engagement.comments.length;
     }
     if (Array.isArray(engagement.reactions)) {
       link.reactionSummary = engagement.reactions.slice(0, 6).map((r) => ({
@@ -1220,11 +1220,14 @@ export const apiClient = {
     const startKey = getAuthContextKey();
     const targetId = String(itemId || "").trim();
     if (!targetId) return { ok: false, status: 400 };
+    const reqSeq = (_engagementFetchSeqByItem.get(targetId) || 0) + 1;
+    _engagementFetchSeqByItem.set(targetId, reqSeq);
+
     const ui = store.state.ui;
     const map = ui.itemEngagementById || (ui.itemEngagementById = {});
     const prev = map[targetId] || {};
-    map[targetId] = { ...prev, loading: !prev.loaded, error: null };
-    if (!prev.loaded) store.emit();
+    map[targetId] = { ...prev, loading: true, error: null };
+    if (!prev.loaded || prev.error) store.emit();
 
     const item = getLinkById(targetId);
     const folder = item?.folderId ? getFolderById(item.folderId) : null;
@@ -1248,17 +1251,26 @@ export const apiClient = {
           item_id: targetId,
           folder_id: item?.folderId || null,
           is_shared_folder: isMockShared,
-          role: isMockShared ? mockRole : null,
-          can_comment: isMockShared && mockRole !== "viewer",
-          can_react: isMockShared && mockRole !== "viewer",
+          role: mockRole,
+          can_comment: mockRole !== "viewer",
+          can_react: mockRole !== "viewer",
+          has_more_comments: Boolean(prev.hasMoreComments),
+          comment_count: typeof prev.commentCount === "number" ? prev.commentCount : (prev.comments || []).length,
           comments: prev.comments || [],
           reactions: prev.reactions || [],
         },
       }),
     });
     if (!isAuthContextCurrent(startKey)) return staleAuthResult();
+    if (_engagementFetchSeqByItem.get(targetId) !== reqSeq) {
+      return { ok: false, status: 409, data: null, error: "Superseded engagement fetch", stale: true };
+    }
 
+    const latestPrev = map[targetId] || {};
     if (res.ok && res.data) {
+      const nextComments = Array.isArray(res.data.comments) ? res.data.comments : [];
+      const nextCount =
+        typeof res.data.comment_count === "number" ? res.data.comment_count : nextComments.length;
       const next = {
         loaded: true,
         loading: false,
@@ -1269,7 +1281,9 @@ export const apiClient = {
         role: res.data.role || null,
         canComment: Boolean(res.data.can_comment),
         canReact: Boolean(res.data.can_react),
-        comments: Array.isArray(res.data.comments) ? res.data.comments : [],
+        hasMoreComments: Boolean(res.data.has_more_comments),
+        commentCount: nextCount,
+        comments: nextComments,
         reactions: Array.isArray(res.data.reactions) ? res.data.reactions : [],
       };
       map[targetId] = next;
@@ -1277,7 +1291,30 @@ export const apiClient = {
       store.emit();
       return { ok: true, data: next };
     }
-    map[targetId] = { ...prev, loaded: true, loading: false, error: res.error || "โหลดความคิดเห็นไม่สำเร็จ" };
+    if (res.status === 403 || res.status === 404) {
+      map[targetId] = {
+        ...latestPrev,
+        loaded: false,
+        loading: false,
+        canComment: false,
+        canReact: false,
+        comments: [],
+        reactions: [],
+        commentCount: 0,
+        hasMoreComments: false,
+        isSharedFolder: false,
+        error: res.error || "คุณไม่มีสิทธิ์เข้าถึงความคิดเห็นของโพสต์นี้แล้ว",
+      };
+      store.emit();
+      return res;
+    }
+    map[targetId] = {
+      ...latestPrev,
+      loaded: Boolean(latestPrev.loaded),
+      loading: false,
+      isSharedFolder: latestPrev.isSharedFolder ?? isMockShared,
+      error: res.error || "โหลดความคิดเห็นไม่สำเร็จ",
+    };
     store.emit();
     return res;
   },
@@ -1365,6 +1402,8 @@ export const apiClient = {
       _optimistic: true,
     };
     bucket.comments = [...(bucket.comments || []), optimisticComment];
+    bucket.commentCount =
+      typeof bucket.commentCount === "number" ? bucket.commentCount + 1 : bucket.comments.length;
     if (ui.commentDraftByItemId) ui.commentDraftByItemId[targetId] = "";
     this._syncLinkEngagementCounts(targetId, bucket);
     store.emit();
@@ -1398,6 +1437,9 @@ export const apiClient = {
       return { ok: true, data: res.data };
     }
     liveBucket.comments = (liveBucket.comments || []).filter((c) => c.id !== tempId);
+    if (typeof liveBucket.commentCount === "number") {
+      liveBucket.commentCount = Math.max(liveBucket.comments.length, liveBucket.commentCount - 1);
+    }
     if (ui.commentDraftByItemId && !ui.commentDraftByItemId[targetId]) {
       ui.commentDraftByItemId[targetId] = bodyText;
     }
@@ -1464,7 +1506,11 @@ export const apiClient = {
       ? { ...bucket.comments.find((c) => c.id === commentId) }
       : null;
     if (bucket) {
+      const prevLen = (bucket.comments || []).length;
       bucket.comments = (bucket.comments || []).filter((c) => c.id !== commentId);
+      if (bucket.comments.length < prevLen && typeof bucket.commentCount === "number") {
+        bucket.commentCount = Math.max(bucket.comments.length, bucket.commentCount - 1);
+      }
       this._syncLinkEngagementCounts(targetId, bucket);
       store.emit();
     }
@@ -1490,6 +1536,9 @@ export const apiClient = {
         liveBucket.comments = [...(liveBucket.comments || []), deletedComment].sort((a, b) =>
           String(a.created_at || "").localeCompare(String(b.created_at || ""))
         );
+        if (typeof liveBucket.commentCount === "number") {
+          liveBucket.commentCount = Math.max(liveBucket.comments.length, liveBucket.commentCount + 1);
+        }
       }
       this._syncLinkEngagementCounts(targetId, liveBucket);
     }
@@ -1908,11 +1957,16 @@ export const apiClient = {
     }
     const engMap = store.state.ui.itemEngagementById;
     if (engMap) {
-      for (const [iid, entry] of Object.entries(engMap)) {
+      for (const entry of Object.values(engMap)) {
         if (entry?.folderId === folderId) {
-          delete engMap[iid];
+          entry.isSharedFolder = false;
         }
       }
+    }
+    const activeId = store.state.ui.activeLinkId;
+    const activeItem = activeId ? getLinkById(activeId) : null;
+    if (activeItem && activeItem.folderId === folderId) {
+      this.fetchItemEngagement(activeId).catch(() => {});
     }
     store.emit();
   },
@@ -2115,6 +2169,7 @@ export const apiClient = {
     if (res.ok && res.data?.invite_url && latestFolder) {
       latestFolder.inviteUrl = res.data.invite_url;
       latestFolder.inviteSlug = res.data.token || slug;
+      latestFolder.is_shared = true;
       latestFolder.sharedCount = Math.max(latestFolder.sharedCount || 0, 1);
       store.emit();
     }
@@ -2370,15 +2425,7 @@ export const apiClient = {
               if (store.state.ui.itemEngagementById) {
                 delete store.state.ui.itemEngagementById[existing.id];
               }
-              const nextFolder = mapped.folderId ? getFolderById(mapped.folderId) : null;
-              const nextIsShared = Boolean(
-                nextFolder &&
-                  (nextFolder.is_shared ||
-                    nextFolder.shared ||
-                    (nextFolder.sharedCount || 0) > 0 ||
-                    (nextFolder.role && String(nextFolder.role).toLowerCase() !== "owner"))
-              );
-              if (nextIsShared && store.state.ui.activeLinkId === existing.id) {
+              if (store.state.ui.activeLinkId === existing.id) {
                 engagementRefreshIds.add(existing.id);
               }
             }

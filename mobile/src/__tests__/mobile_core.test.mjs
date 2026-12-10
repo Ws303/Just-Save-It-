@@ -3478,7 +3478,7 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post wa
   assert.match(iosViewSrc, /ลิงก์นี้บันทึกไว้แล้ว/);
 });
 
-test("F20: Shared folder comments, IG-style standard emoji reactions, viewer guard & zero Buffer/FIGMA_INK", () => {
+test("F20: Shared folder comments, IG-style standard emoji reactions, viewer guard & zero Buffer/FIGMA_INK", async () => {
   assert.deepEqual(QUICK_REACTION_EMOJIS, ["❤️", "👍", "🔥", "😂", "👀", "🎉"]);
   assert.equal(EMOJI_PICKER_CATEGORIES.length, 4);
   assert.equal(extractFirstStandardEmoji("🧋"), "🧋");
@@ -3508,14 +3508,58 @@ test("F20: Shared folder comments, IG-style standard emoji reactions, viewer gua
   assert.match(apiSrc, /\/reactions\/toggle`/);
   assert.doesNotMatch(apiSrc, /\bBuffer\b/);
 
+  const {
+    resolveMobileEngagementControlState,
+    resolveMobileEngagementRealtimeOutcome,
+  } = await import("../engagementApi.ts");
+
+  const loadingControls = resolveMobileEngagementControlState(null, true, "");
+  assert.equal(loadingControls.isEngLoading, true);
+  assert.equal(loadingControls.engControlsDisabled, true);
+
+  const errControls = resolveMobileEngagementControlState(null, false, "โหลดความคิดเห็นไม่สำเร็จ");
+  assert.equal(errControls.isEngLoading, false);
+  assert.equal(errControls.engControlsDisabled, true);
+
+  const loadedControls = resolveMobileEngagementControlState(
+    {
+      item_id: "i-mob",
+      is_shared_folder: false,
+      role: "owner",
+      can_comment: true,
+      can_react: true,
+      has_more_comments: true,
+      comment_count: 505,
+      comments: [{ id: "c1", item_id: "i-mob", user_id: "u1", author_name: "เมย์", body: "hi", created_at: "2026-12-10T00:00:00Z", can_edit: true, can_delete: true }],
+      reactions: [],
+    },
+    false,
+    "",
+  );
+  assert.equal(loadedControls.isEngLoading, false);
+  assert.equal(loadedControls.engControlsDisabled, false);
+  assert.equal(loadedControls.engCommentCount, 505);
+  assert.equal(loadedControls.engHasMoreComments, true);
+
+  assert.equal(resolveMobileEngagementRealtimeOutcome({ ok: false, status: 403, data: null, error: "Forbidden" }).kind, "revoke");
+  assert.equal(resolveMobileEngagementRealtimeOutcome({ ok: false, status: 500, data: null, error: "Server" }).kind, "error");
+
+  assert.match(apiSrc, /engagement\?\.is_shared_folder/);
   const detailSrc = readFileSync(resolve(testDir, "../../app/item/[id].tsx"), "utf8");
-  assert.match(detailSrc, /engagement\?\.is_shared_folder/);
-  assert.match(detailSrc, /engagement\.can_comment/);
-  assert.match(detailSrc, /engagement\.can_react/);
+  assert.doesNotMatch(detailSrc, /\{\s*engagement\?\.is_shared_folder\s*\?\s*\(/);
+  assert.match(detailSrc, /engagementLoadingOverlay/);
+  assert.match(detailSrc, /engagementErrorBanner/);
+  assert.match(detailSrc, /engagementRetryBtn/);
+  assert.match(detailSrc, /engagementSeqByItemRef/);
+  assert.match(detailSrc, /resolveMobileEngagementControlState/);
+  assert.match(detailSrc, /resolveMobileEngagementRealtimeOutcome/);
+  assert.match(detailSrc, /กำลังโหลดความคิดเห็น\.\.\./);
+  assert.match(detailSrc, /engagement\?\.can_comment|engCanComment/);
+  assert.match(detailSrc, /engagement\?\.can_react|engCanReact/);
   assert.match(detailSrc, /คุณมีสิทธิ์ดูอย่างเดียว/);
   assert.match(detailSrc, /emojiPickerOpen/);
   assert.match(detailSrc, /editCommentTarget/);
-  assert.match(detailSrc, /const itemId = String\(loaded\.id \|\| targetId\);[\s\S]{0,160}fetchItemEngagement\(itemId\)/);
+  assert.match(detailSrc, /const itemId = String\(loaded\.id \|\| targetId\);[\s\S]{0,160}loadItemEngagement\(itemId,\s*loaded\)/);
   assert.match(detailSrc, /reactionInFlightRef/);
   assert.match(detailSrc, /commentDeleteInFlightRef/);
   assert.match(detailSrc, /applySingleReactionDelta/);
