@@ -111,10 +111,11 @@ function RootLayoutContent() {
   navReadyRef.current = navReady;
   const bootReadyRef = useRef(false);
   bootReadyRef.current = bootState.ready;
+  const routeHead = String(segments[0] || "");
   const routeHeadRef = useRef("");
-  routeHeadRef.current = String(segments[0] || "");
+  routeHeadRef.current = routeHead;
   const inAuthRouteRef = useRef(false);
-  inAuthRouteRef.current = segments[0] === "login" || segments[0] === "auth-callback";
+  inAuthRouteRef.current = routeHead === "login" || routeHead === "auth-callback";
 
   useEffect(() => {
     void loadThemeMode().then((mode) => setThemeMode(mode)).catch(() => {});
@@ -235,7 +236,6 @@ function RootLayoutContent() {
       try {
         const session = await loadSession();
         if (!active) return;
-        const routeHead = String(segments[0] || "");
         const inLogin = routeHead === "login";
         const inAuthCallback = routeHead === "auth-callback";
 
@@ -295,7 +295,7 @@ function RootLayoutContent() {
     return () => {
       active = false;
     };
-  }, [bootState.ready, navReady, segments, router]);
+  }, [bootState.ready, navReady, routeHead, router]);
 
   useEffect(() => {
     if (!incomingUrl || !bootState.ready || !navReady) return;
@@ -398,6 +398,51 @@ function RootLayoutContent() {
     };
   }, [incomingUrl, bootState.ready, navReady, router]);
 
+  const showWebAuthGuard =
+    Platform.OS === "web" &&
+    bootState.ready &&
+    !bootState.hasSession &&
+    routeHead !== "login" &&
+    routeHead !== "auth-callback";
+
+  useEffect(() => {
+    if (!showWebAuthGuard) return;
+    let cancelled = false;
+    void loadSession()
+      .then((sess) => {
+        if (cancelled) return;
+        if (sess?.access_token) {
+          setBootState((prev) => (prev.hasSession ? prev : { ...prev, hasSession: true }));
+          return;
+        }
+        if (navReady) {
+          router.replace("/login");
+        }
+      })
+      .catch(() => {
+        if (!cancelled && navReady) {
+          router.replace("/login");
+        }
+      });
+
+    const fallbackTimer = setTimeout(() => {
+      if (cancelled) return;
+      void loadSession()
+        .then((sess) => {
+          if (cancelled || sess?.access_token) return;
+          if (typeof window !== "undefined" && window.location.pathname !== "/login") {
+            window.location.replace("/login");
+          }
+        })
+        .catch(() => {});
+    }, 1200);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(fallbackTimer);
+    };
+  }, [showWebAuthGuard, navReady, router]);
+
   const isDark = themeMode === "dark" || (themeMode === "system" && systemScheme === "dark");
   const bgColor = getThemePageBg(themeMode, systemScheme);
   const statusBarStyle = isDark ? "light" : "dark";
@@ -411,13 +456,6 @@ function RootLayoutContent() {
       </View>
     );
   }
-
-  const routeHead = String(segments[0] || "");
-  const showWebAuthGuard =
-    Platform.OS === "web" &&
-    !bootState.hasSession &&
-    routeHead !== "login" &&
-    routeHead !== "auth-callback";
 
   return (
     <View style={{ flex: 1, backgroundColor: bgColor }}>
