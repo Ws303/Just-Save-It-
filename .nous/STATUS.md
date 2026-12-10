@@ -9,7 +9,7 @@
 
 | Surface / Area | Layer | Status | Verification Artifact |
 | :--- | :--- | :--- | :--- |
-| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (189 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
+| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (196 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
 | DB Migrations & Schema (`0001..0014`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced Locally | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migrations_0012_and_0013` + `0014` lifecycle audit tests |
 | Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (54 passed) + `ui_eye.py` Light & Dark PNGs |
 | Mobile App & iOS Share Ext (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (34 passed), Scoped Realtime, Android export (1,196 modules) |
