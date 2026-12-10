@@ -1,4 +1,8 @@
-import { formatRemindTimeAndZone, getDeviceTimezone } from "./itemHelpers";
+import {
+  buildMcpClientConfigJson as _buildMcpClientConfigJson,
+  formatRemindTimeAndZone,
+  getDeviceTimezone,
+} from "./itemHelpers";
 import {
   cancelAllLocalRemindersSafe,
   syncLocalRemindersWithOs,
@@ -58,15 +62,59 @@ const RAW_ENV_SUPABASE_ANON_KEY =
     ? String(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY).trim()
     : "";
 
+function readExtraSupabaseAnonKey(): string {
+  try {
+    const cfg = require("../app.json") as { expo?: { extra?: { supabaseAnonKey?: unknown } } };
+    if (typeof cfg?.expo?.extra?.supabaseAnonKey === "string") {
+      return cfg.expo.extra.supabaseAnonKey.trim();
+    }
+  } catch {
+    // Node ESM test runner falls back to node:fs below
+  }
+  try {
+    const proc = typeof process !== "undefined" ? (process as unknown as {
+      versions?: { node?: string };
+      cwd?: () => string;
+      getBuiltinModule?: (id: string) => Record<string, unknown> | undefined;
+    }) : null;
+    if (proc?.versions?.node && typeof proc.getBuiltinModule === "function" && typeof proc.cwd === "function") {
+      const fsMod = proc.getBuiltinModule("node:fs") as {
+        existsSync?: (p: string) => boolean;
+        readFileSync?: (p: string, enc: string) => string;
+      } | undefined;
+      const pathMod = proc.getBuiltinModule("node:path") as {
+        resolve?: (...parts: string[]) => string;
+      } | undefined;
+      if (fsMod?.existsSync && fsMod.readFileSync && pathMod?.resolve) {
+        const candidates = [
+          pathMod.resolve(proc.cwd(), "app.json"),
+          pathMod.resolve(proc.cwd(), "mobile", "app.json"),
+        ];
+        for (const p of candidates) {
+          if (fsMod.existsSync(p)) {
+            const parsed = JSON.parse(fsMod.readFileSync(p, "utf8")) as {
+              expo?: { extra?: { supabaseAnonKey?: unknown } };
+            };
+            if (typeof parsed?.expo?.extra?.supabaseAnonKey === "string") {
+              return parsed.expo.extra.supabaseAnonKey.trim();
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore non-Node environments
+  }
+  return "";
+}
+
 export const API_BASE = /^https?:\/\//i.test(RAW_ENV_API_BASE)
   ? RAW_ENV_API_BASE
   : "https://just-save-it-api.onrender.com";
 export const SUPABASE_URL = /^https?:\/\//i.test(RAW_ENV_SUPABASE_URL)
   ? RAW_ENV_SUPABASE_URL
   : "https://pnqjamwhgzqzvpiytcln.supabase.co";
-export const SUPABASE_ANON_KEY =
-  RAW_ENV_SUPABASE_ANON_KEY ||
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBucWphbXdoZ3pxenZwaXl0Y2xuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ2NjAzMjIsImV4cCI6MjExMDIzNjMyMn0.4RfZtHD9-23dSQw2P6tWRz45mty5BumKWAKKBifbebw";
+export const SUPABASE_ANON_KEY = RAW_ENV_SUPABASE_ANON_KEY || readExtraSupabaseAnonKey();
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -78,6 +126,7 @@ export interface McpTokenRecord {
   token?: string;
   created_at?: string;
   last_used_at?: string | null;
+  revoked_at?: string | null;
 }
 
 type WorkspacePayload = {
@@ -1259,6 +1308,73 @@ export async function sendPasswordResetEmail(email: string): Promise<ApiResult<J
   }
 }
 
+export async function updateAccountEmail(newEmail: string): Promise<ApiResult<JsonRecord>> {
+  const cleanEmail = String(newEmail || "").trim();
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    return { ok: false, status: 400, data: null, error: "กรุณาระบุอีเมลที่ถูกต้อง" };
+  }
+  const startGen = getAuthGeneration();
+  const startEpoch = getClearEpoch();
+  const isStaleAuth = () =>
+    getAuthGeneration() !== startGen || isAuthEpochStale({ expectedClearEpoch: startEpoch });
+  await ensureFreshSession(60);
+  if (isStaleAuth()) {
+    return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+  }
+  let sess = await loadSession().catch(() => null);
+  if (isStaleAuth() || !sess?.access_token) {
+    return { ok: false, status: 401, data: null, error: "กรุณาเข้าสู่ระบบใหม่อีกครั้ง" };
+  }
+  try {
+    const sendPut = (token: string) =>
+      fetch(`${SUPABASE_URL}/auth/v1/user`, {
+        method: "PUT",
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+
+    let resp = await sendPut(sess.access_token);
+    if (isStaleAuth()) {
+      return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+    }
+    if (resp.status === 401) {
+      const outcome = await refreshSessionDetailed();
+      if (isStaleAuth()) {
+        return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+      }
+      if (outcome === "ok") {
+        sess = await loadSession().catch(() => null);
+        if (isStaleAuth() || !sess?.access_token) {
+          return { ok: false, status: 401, data: null, error: "กรุณาเข้าสู่ระบบใหม่อีกครั้ง" };
+        }
+        resp = await sendPut(sess.access_token);
+        if (isStaleAuth()) {
+          return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+        }
+      }
+    }
+    const data = await parseJsonSafe(resp);
+    if (isStaleAuth()) {
+      return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+    }
+    if (!resp.ok) {
+      const errDesc =
+        (typeof data?.error_description === "string" && data.error_description) ||
+        (typeof data?.msg === "string" && data.msg) ||
+        (typeof data?.message === "string" && data.message) ||
+        "ไม่สามารถอัปเดตอีเมลได้";
+      return { ok: false, status: resp.status, data: null, error: errDesc };
+    }
+    return { ok: true, status: resp.status, data: data ?? { email: cleanEmail } };
+  } catch (err: unknown) {
+    return { ok: false, status: 0, data: null, error: getErrorMessage(err, "เชื่อมต่อไม่ได้") };
+  }
+}
+
 const WEB_APP_ORIGIN = "https://just-save-it-web.onrender.com";
 
 export function resolveFolderCoverUrl(raw: unknown): string {
@@ -1698,8 +1814,12 @@ export async function deactivatePushDevice(payload: {
   });
 }
 
+export function buildMcpClientConfigJson(rawToken: string, apiOrigin = API_BASE): string {
+  return _buildMcpClientConfigJson(rawToken, apiOrigin);
+}
+
 export async function listMcpTokens(): Promise<ApiResult<{ tokens?: McpTokenRecord[] }>> {
-  return apiFetch<{ tokens?: McpTokenRecord[] }>("/api/auth/tokens");
+  return apiFetch<{ tokens?: McpTokenRecord[] }>("/api/auth/tokens?active_only=true");
 }
 
 export async function createMcpToken(name: string): Promise<ApiResult<McpTokenRecord>> {

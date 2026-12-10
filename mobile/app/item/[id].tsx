@@ -58,6 +58,7 @@ import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import { getAvatarInitial } from "../../src/i18n";
 import { useI18n } from "../../src/useI18n";
+import { getDetailNavContext, resolveScopedDetailNav } from "../../src/detailNavContext";
 import {
   buildCustomReminderDate,
   buildMobileMonthCalendar,
@@ -79,7 +80,6 @@ import {
   resolveMobileThumbUrl,
   resolveOriginalDescription,
   shiftYearMonth,
-  sortFolderItemsPinnedFirst,
   type InlinePlayerSource,
 } from "../../src/itemHelpers";
 import {
@@ -415,7 +415,7 @@ export default function ItemDetailScreen() {
         toValue: 0,
         duration: 240,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== "web",
       }).start(() => {
         if (mountedRef.current) navLockRef.current = false;
       });
@@ -1651,15 +1651,19 @@ export default function ItemDetailScreen() {
   const resolvedFolderId = folderId || item.folder_id || "";
   const matchedFolderName =
     resolvedFolderId === "virtual-inbox"
-      ? "รวมไว้ดูทีหลัง"
+      ? t("watchLater")
       : allFolders.find((f) => f.id === resolvedFolderId)?.name || "";
 
-  const scopedItems = folderId
-    ? folderId === "virtual-inbox"
-      ? allCachedItems.filter((it) => !it.folder_id)
-      : sortFolderItemsPinnedFirst(allCachedItems.filter((it) => it.folder_id === folderId))
-    : allCachedItems;
-  const navIds = scopedItems.map((it) => it.id).filter(Boolean);
+  const { navIds, contextLabel } = resolveScopedDetailNav({
+    targetId: id,
+    folderId,
+    allCachedItems,
+    allFolders,
+    context: getDetailNavContext(),
+    currentAuthGeneration: getAuthGeneration(),
+    defaultLabel: tr("บันทึกล่าสุด", "Recently saved"),
+    watchLaterLabel: tr("รวมไว้ดูทีหลัง", "Watch Later"),
+  });
   const navIdx = id ? navIds.indexOf(id) : -1;
   const prevNavId = navIdx > 0 ? navIds[navIdx - 1] : null;
   const nextNavId = navIdx >= 0 && navIdx < navIds.length - 1 ? navIds[navIdx + 1] : null;
@@ -1674,7 +1678,7 @@ export default function ItemDetailScreen() {
       toValue: exitToY,
       duration: 150,
       easing: Easing.in(Easing.cubic),
-      useNativeDriver: true,
+      useNativeDriver: Platform.OS !== "web",
     }).start(() => {
       if (!mountedRef.current) return;
       pageSlideY.setValue(direction === "next" ? slideDist : -slideDist);
@@ -1800,22 +1804,22 @@ export default function ItemDetailScreen() {
     const label = isReady
       ? targetId
         ? isPrev
-          ? "ปล่อยเพื่อดูโพสต์ก่อนหน้า"
-          : "ปล่อยเพื่อดูโพสต์ถัดไป"
+          ? t("releaseForPrev")
+          : t("releaseForNext")
         : isPrev
-          ? "อยู่โพสต์แรกแล้ว"
-          : "อยู่โพสต์ล่าสุดแล้ว"
+          ? t("atFirstPost")
+          : t("atLatestPost")
       : isPulling
         ? targetId
           ? isPrev
-            ? "ดึงลงอีกนิดเพื่อดูโพสต์ก่อนหน้า"
-            : "ดึงขึ้นอีกนิดเพื่อดูโพสต์ถัดไป"
+            ? t("pullMorePrev")
+            : t("pullMoreNext")
           : isPrev
-            ? "อยู่โพสต์แรกแล้ว"
-            : "อยู่โพสต์ล่าสุดแล้ว"
+            ? t("atFirstPost")
+            : t("atLatestPost")
         : isPrev
-          ? "โพสต์ก่อนหน้า"
-          : "โพสต์ถัดไป";
+          ? t("prevPost")
+          : t("nextPost");
     const iconName = isReady && targetId
       ? isPrev
         ? "arrow-up"
@@ -1917,7 +1921,7 @@ export default function ItemDetailScreen() {
           <Text style={styles.topHeading}>{t("details")}</Text>
           <Text style={styles.topSub} numberOfLines={1}>
             {navIds.length > 0 && navIdx >= 0 ? `${navIdx + 1}/${navIds.length} · ` : ""}
-            {matchedFolderName || tr("บันทึกล่าสุด", "Recently saved")}
+            {contextLabel || matchedFolderName || tr("บันทึกล่าสุด", "Recently saved")}
           </Text>
         </View>
         <View style={styles.topRightActions}>
@@ -1952,7 +1956,7 @@ export default function ItemDetailScreen() {
             </Pressable>
           ) : (
             <View style={styles.viewerBadgePill}>
-              <Text style={styles.viewerBadgeText}>ดูอย่างเดียว</Text>
+              <Text style={styles.viewerBadgeText}>{t("viewOnly")}</Text>
             </View>
           )}
           {canDeleteCurrentItem ? (

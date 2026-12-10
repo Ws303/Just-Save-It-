@@ -5,13 +5,26 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { planIosLocalNotifications } from "../notifications.ts";
-import {
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith(".") && !/\.[a-z0-9]+$/i.test(specifier)) {
+      try {
+        return nextResolve(`${specifier}.ts`, context);
+      } catch {
+        // fallback to default resolution
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const { planIosLocalNotifications } = await import("../notifications.ts");
+const {
   QUICK_REACTION_EMOJIS,
   EMOJI_PICKER_CATEGORIES,
   extractFirstStandardEmoji,
-} from "../emojiCatalog.ts";
-import {
+} = await import("../emojiCatalog.ts");
+const {
   buildBoundedCsvExport,
   buildBoundedExportPayloadJson,
   classifyQueueFlushStatus,
@@ -37,26 +50,30 @@ import {
   setOfflineQueue,
   subscribeThemeMode,
   __setStorageBackendsForTests,
-} from "../storage.ts";
-
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith(".") && !/\.[a-z0-9]+$/i.test(specifier)) {
-      try {
-        return nextResolve(`${specifier}.ts`, context);
-      } catch {
-        // fallback to default resolution
-      }
-    }
-    return nextResolve(specifier, context);
-  },
-});
+} = await import("../storage.ts");
 
 const {
   extractInviteTokenFromUrl,
   extractSharedUrlFromIntent,
   parseOAuthCallbackUrl,
 } = await import("../shareIntent.ts");
+
+const {
+  clearDetailNavContext,
+  getDetailNavContext,
+  resolveScopedDetailNav,
+  setDetailNavContext,
+} = await import("../detailNavContext.ts");
+
+const {
+  MOBILE_CONTENT_TYPE_FILTERS,
+  MOBILE_PLATFORM_FILTERS,
+  buildMcpClientConfigJson,
+  filterMobileLinkItems,
+  isOwnedWatchLaterFolder,
+  matchesContentTypeFilter,
+  matchesPlatformFilter,
+} = await import("../itemHelpers.ts");
 
 const {
   apiFetch,
@@ -1339,7 +1356,7 @@ test("Cycle 9 [HIGH-1, MED-1, MED-2, MED-3, MED-4]: partial 401 fallback, cursor
       ["(tabs)/folders.tsx", /async function handleSaveFolder[\s\S]{0,450}runGuardedBusyAction/],
       ["folder/[id].tsx", /async function handleCreateInvite[\s\S]{0,650}runGuardedBusyAction/],
       ["(tabs)/index.tsx", /async function handleQuickSave[\s\S]{0,300}runGuardedBusyAction/],
-      ["(tabs)/index.tsx", /async function toggleFavorite[\s\S]{0,400}getAuthGeneration\(\) !== startGen/],
+      ["(tabs)/index.tsx", /async function toggleFavorite[\s\S]{0,500}getAuthGeneration\(\) !== startGen/],
       ["(tabs)/favorites.tsx", /async function removeFavorite[\s\S]{0,400}getAuthGeneration\(\) !== startGen[\s\S]{0,200}if \(!res\.ok\)/],
     ];
     for (const [rel, pattern] of actionChecks) {
@@ -2006,7 +2023,7 @@ test("20. Set A fixes: thumb fallback, social/image/x filters, dynamic reminder 
   const homeSrc = fs.readFileSync(path.join(mobileRoot, "app/(tabs)/index.tsx"), "utf8");
   assert.match(homeSrc, /resolveMobileThumbUrl\(item\)/);
   assert.match(homeSrc, /โฟลเดอร์ของฉัน/);
-  assert.match(homeSrc, /ยังไม่ได้ดู/);
+  assert.match(homeSrc, /(?:ยังไม่ได้ดู|t\("filterUnviewed"\))/);
   assert.match(homeSrc, /KeyboardAvoidingView/);
 
   const tabsLayoutSrc = fs.readFileSync(path.join(mobileRoot, "app/(tabs)/_layout.tsx"), "utf8");
@@ -3463,7 +3480,8 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post wa
   assert.match(folderSrc, /pinnedPill/);
   assert.match(folderSrc, /ย้ายไปโฟลเดอร์อื่น/);
   assert.match(folderSrc, /ลบโพสต์/);
-  assert.match(folderSrc, /\{!isVirtualInbox \? \(\s*<View style=\{styles\.sharedBar\}>/);
+  assert.match(folderSrc, /const isWatchLater =\s*isVirtualInbox/);
+  assert.match(folderSrc, /\{!isWatchLater \? \(\s*<View style=\{styles\.sharedBar\}>/);
 
   const homeSrc = readFileSync(resolve(testDir, "../../app/(tabs)/index.tsx"), "utf8");
   assert.match(homeSrc, /findDuplicateLinkItem/);
@@ -3760,5 +3778,291 @@ test("Wave 2 & Wave 3 Mobile: workspace realtime, token refresh reconnect, Expor
     unsubEng();
     globalThis.WebSocket = origWs;
   }
+});
+
+test("S1-S6 Mobile & Web Parity: detailNavContext scoping, F7 filters, virtual-inbox/viewer guards, Watch Later dedup, MCP UI, Favorites realtime & i18n", async () => {
+  // 1. detailNavContext.ts direct unit tests
+  clearDetailNavContext();
+  assert.equal(getDetailNavContext(), null);
+
+  const sampleItems = [
+    { id: "i1", url: "https://youtube.com/watch?v=1", platform: "youtube", content_type: "video", status: "inbox", is_favorite: true, folder_id: "f1", is_pinned: false },
+    { id: "i2", url: "https://tiktok.com/@a/video/2", platform: "tiktok", content_type: "video", status: "done", is_favorite: false, folder_id: "f1", is_pinned: true, pinned_at: "2026-12-10T00:00:00Z" },
+    { id: "i3", url: "https://x.com/user/status/3", platform: "twitter", content_type: "social", status: "inbox", is_favorite: true, folder_id: null },
+    { id: "i4", url: "https://lemon8-app.com/p/4", platform: "lemon8", content_type: "image", status: "inbox", is_favorite: false, folder_id: null },
+    { id: "i5", url: "https://example.com/blog", platform: "example.com", content_type: "article", status: "done", is_favorite: false, folder_id: "f2" },
+  ];
+  const sampleFolders = [
+    { id: "f1", name: "Videos" },
+    { id: "f2", name: "Reading" },
+  ];
+
+  // Home filtered context (dedupes IDs, drops deleted items, keeps targetId)
+  setDetailNavContext({
+    ids: ["i1", "i3", "i1", "deleted-id"],
+    label: "Filtered",
+    authGeneration: 7,
+  });
+  const homeScoped = resolveScopedDetailNav({
+    targetId: "i1",
+    allCachedItems: sampleItems,
+    allFolders: sampleFolders,
+    context: getDetailNavContext(),
+    currentAuthGeneration: 7,
+    defaultLabel: "Recently saved",
+    watchLaterLabel: "Watch Later",
+  });
+  assert.deepEqual(homeScoped.navIds, ["i1", "i3"]);
+  assert.equal(homeScoped.contextLabel, "Filtered");
+
+  // Deleted targetId is preserved if currently open
+  setDetailNavContext({
+    ids: ["deleted-target", "i3"],
+    label: "Favorites",
+    authGeneration: 7,
+  });
+  const deletedTargetScoped = resolveScopedDetailNav({
+    targetId: "deleted-target",
+    allCachedItems: sampleItems,
+    allFolders: sampleFolders,
+    context: getDetailNavContext(),
+    currentAuthGeneration: 7,
+    defaultLabel: "Recently saved",
+    watchLaterLabel: "Watch Later",
+  });
+  assert.deepEqual(deletedTargetScoped.navIds, ["deleted-target", "i3"]);
+
+  // Auth generation mismatch invalidates previous user's context and falls back cleanly
+  const authMismatchScoped = resolveScopedDetailNav({
+    targetId: "i1",
+    folderId: "f1",
+    allCachedItems: sampleItems,
+    allFolders: sampleFolders,
+    context: getDetailNavContext(),
+    currentAuthGeneration: 8,
+    defaultLabel: "Recently saved",
+    watchLaterLabel: "Watch Later",
+  });
+  assert.deepEqual(authMismatchScoped.navIds, ["i2", "i1"], "Cold-start folder fallback must sort pinned first");
+  assert.equal(authMismatchScoped.contextLabel, "Videos");
+
+  // Cold-start virtual-inbox fallback
+  const inboxColdScoped = resolveScopedDetailNav({
+    targetId: "i3",
+    folderId: "virtual-inbox",
+    allCachedItems: sampleItems,
+    allFolders: sampleFolders,
+    context: null,
+    currentAuthGeneration: 8,
+    defaultLabel: "Recently saved",
+    watchLaterLabel: "Watch Later",
+  });
+  assert.deepEqual(inboxColdScoped.navIds, ["i3", "i4"]);
+  assert.equal(inboxColdScoped.contextLabel, "Watch Later");
+
+  // Cold-start real owned Watch Later ("ยังไม่จัดหมวด") merges unfoldered + folder items
+  const legacyWatchLaterFolders = [
+    ...sampleFolders,
+    { id: "f-uncat", name: "ยังไม่จัดหมวด", role: "owner", is_shared: false },
+  ];
+  const legacyWatchLaterItems = [
+    ...sampleItems,
+    { id: "i6", url: "https://example.com/uncat", title: "Uncat Row", status: "inbox", folder_id: "f-uncat" },
+  ];
+  const legacyColdScoped = resolveScopedDetailNav({
+    targetId: "i6",
+    folderId: "f-uncat",
+    allCachedItems: legacyWatchLaterItems,
+    allFolders: legacyWatchLaterFolders,
+    context: null,
+    currentAuthGeneration: 8,
+    defaultLabel: "Recently saved",
+    watchLaterLabel: "Watch Later",
+  });
+  assert.deepEqual(legacyColdScoped.navIds, ["i3", "i4", "i6"]);
+  assert.equal(legacyColdScoped.contextLabel, "Watch Later");
+
+  // clearDetailNavContext and runtime clearSession() wipe memory state on logout
+  clearDetailNavContext();
+  assert.equal(getDetailNavContext(), null);
+  setDetailNavContext({
+    ids: ["i1", "i2"],
+    label: "Videos",
+    authGeneration: 99,
+    folderId: "f1",
+  });
+  assert.ok(getDetailNavContext());
+  await clearSession();
+  assert.equal(getDetailNavContext(), null, "clearSession() must wipe detailNavContext at runtime");
+
+  // 2. F7 Filter Engine direct unit tests
+  assert.deepEqual([...MOBILE_PLATFORM_FILTERS], ["all", "youtube", "tiktok", "instagram", "facebook", "x", "lemon8", "website"]);
+  assert.deepEqual([...MOBILE_CONTENT_TYPE_FILTERS], ["all", "video", "image", "social", "article"]);
+
+  assert.equal(matchesPlatformFilter(sampleItems[2], "x"), true);
+  assert.equal(matchesPlatformFilter(sampleItems[3], "lemon8"), true);
+  assert.equal(matchesPlatformFilter(sampleItems[3], "website"), false, "lemon8 must be excluded from website");
+  assert.equal(matchesPlatformFilter(sampleItems[4], "website"), true);
+  assert.equal(matchesContentTypeFilter(sampleItems[0], "video"), true);
+  assert.equal(matchesContentTypeFilter(sampleItems[3], "image"), true);
+  assert.equal(matchesContentTypeFilter(sampleItems[2], "social"), true);
+  assert.equal(matchesContentTypeFilter(sampleItems[4], "article"), true);
+  // Real Postgres DB shapes: 'post' and null content_type must classify accurately via inferMobileContentType
+  assert.equal(
+    matchesContentTypeFilter({ url: "https://www.instagram.com/p/C123/", platform: "instagram", content_type: "post" }, "social"),
+    true,
+  );
+  assert.equal(
+    matchesContentTypeFilter({ url: "https://www.facebook.com/share/p/123", platform: "facebook", content_type: null }, "social"),
+    true,
+  );
+  assert.equal(
+    matchesContentTypeFilter({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", platform: "youtube", content_type: null }, "video"),
+    true,
+  );
+  assert.equal(
+    matchesContentTypeFilter({ url: "https://cdn.example.com/photo.jpg", platform: "web", content_type: null }, "image"),
+    true,
+  );
+
+  // Owned vs shared Watch Later classification (viewer on shared folder named "รวมไว้ดูทีหลัง" must NOT bypass viewer guard)
+  assert.equal(isOwnedWatchLaterFolder({ name: "ยังไม่จัดหมวด", role: "owner", is_shared: false }), true);
+  assert.equal(isOwnedWatchLaterFolder({ name: "รวมไว้ดูทีหลัง", role: "viewer", is_shared: true }), false);
+  assert.equal(isOwnedWatchLaterFolder({ name: "ยังไม่จัดหมวด", role: "editor", is_shared: true }), false);
+  assert.equal(isOwnedWatchLaterFolder({ name: "รวมไว้ดูทีหลัง", role: "owner", is_shared: true }), false);
+
+  const filtered = filterMobileLinkItems(sampleItems, {
+    statusFilter: "unread",
+    searchText: "",
+    platformFilter: "x",
+    contentTypeFilter: "social",
+  });
+  assert.deepEqual(filtered.map((it) => it.id), ["i3"]);
+
+  const mcpCfg = JSON.parse(buildMcpClientConfigJson("jsi_live_abc", "https://api.example.com/"));
+  assert.equal(mcpCfg.mcpServers.sherlink.url, "https://api.example.com/mcp");
+  assert.equal(mcpCfg.mcpServers.sherlink.headers.Authorization, "Bearer jsi_live_abc");
+
+  // 3. Source-level assertions across Mobile screens
+  const folderSrc = readFileSync(new URL("../../app/folder/[id].tsx", import.meta.url), "utf8");
+  const indexSrc = readFileSync(new URL("../../app/(tabs)/index.tsx", import.meta.url), "utf8");
+  const foldersSrc = readFileSync(new URL("../../app/(tabs)/folders.tsx", import.meta.url), "utf8");
+  const profileSrc = readFileSync(new URL("../../app/(tabs)/profile.tsx", import.meta.url), "utf8");
+  const aiSrc = readFileSync(new URL("../../app/(tabs)/ai.tsx", import.meta.url), "utf8");
+  const favSrc = readFileSync(new URL("../../app/(tabs)/favorites.tsx", import.meta.url), "utf8");
+  const storageSrc = readFileSync(new URL("../storage.ts", import.meta.url), "utf8");
+
+  // S1 storage clearSession clears detail nav context
+  assert.match(storageSrc, /clearDetailNavContext\(\)/);
+
+  // S2 virtual-inbox & viewer guards & Watch Later dedup
+  assert.match(folderSrc, /canPinFolderItems\s*=\s*!isWatchLater/);
+  assert.match(folderSrc, /if \(isVirtualInbox\)\s*\{\s*router\.push\("\/\(tabs\)\?openQuickSave=1"/);
+  assert.doesNotMatch(folderSrc, /addToFolderId=virtual-inbox/);
+  assert.match(indexSrc, /!canEditMobileItemContent\(item,\s*folders,\s*selfUserId\)\)\s*return;/);
+  assert.match(indexSrc, /\{canEditItem \?/);
+  assert.match(indexSrc, /!canEditItem && \{ opacity: 0\.35 \}/);
+  assert.match(indexSrc, /!canDeleteMobileItem\(menuItem,\s*folders,\s*selfUserId\) && \{ opacity: 0\.45 \}/);
+  assert.match(foldersSrc, /const uncatFolder = folders\.find/);
+  assert.match(foldersSrc, /const regularFolders = folders\.filter/);
+
+  // S4 MCP Tokens UI & Email update + auth-gen isolation & isolated seq refs
+  assert.match(profileSrc, /listMcpTokens/);
+  assert.match(profileSrc, /createMcpToken/);
+  assert.match(profileSrc, /revokeMcpToken/);
+  assert.match(profileSrc, /updateAccountEmail/);
+  assert.match(profileSrc, /resetSecurityStateForAuthChange/);
+  assert.match(profileSrc, /mcpCreateSeqRef/);
+  assert.match(profileSrc, /emailSeqRef/);
+  assert.match(aiSrc, /\/\(tabs\)\/profile\?openSecurity=1/);
+
+  const apiSrc = readFileSync(new URL("../api.ts", import.meta.url), "utf8");
+  assert.match(apiSrc, /updateAccountEmail[\s\S]*?ensureFreshSession\(60\)[\s\S]*?refreshSessionDetailed\(\)/);
+
+  // 4. Runtime updateAccountEmail test: validation, 401->refresh->retry, and mid-flight auth clear abort
+  const { updateAccountEmail } = await import("../api.ts");
+  const mem = new Map();
+  const memBackend = {
+    getItem: async (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: async (k, v) => { mem.set(k, String(v)); },
+    removeItem: async (k) => { mem.delete(k); },
+  };
+  __setStorageBackendsForTests({ standard: memBackend, secure: memBackend });
+  const origFetch = globalThis.fetch;
+  const makeFreshJwt = (sub, tag = "1") => {
+    const body = btoa(JSON.stringify({ sub, exp: Math.floor(Date.now() / 1000) + 3600, tag }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    return `eyJhbGciOiJIUzI1NiJ9.${body}.sig${tag}`;
+  };
+  try {
+    const invalidRes = await updateAccountEmail("not-an-email");
+    assert.equal(invalidRes.ok, false);
+    assert.equal(invalidRes.status, 400);
+
+    await clearSession();
+    const tok1 = makeFreshJwt("u-email-1", "1");
+    const tok2 = makeFreshJwt("u-email-1", "2");
+    await saveSession({
+      access_token: tok1,
+      refresh_token: "rt-1",
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      user: { id: "u-email-1", email: "old@test.local" },
+    });
+
+    const authHeadersSeen = [];
+    let putCount = 0;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.endsWith("/auth/v1/user") && init?.method === "PUT") {
+        putCount += 1;
+        const headers = init.headers || {};
+        authHeadersSeen.push(headers.Authorization);
+        assert.ok(headers.apikey, "apikey header must be set from SUPABASE_ANON_KEY");
+        if (putCount === 1) {
+          return { ok: false, status: 401, text: async () => JSON.stringify({ msg: "expired" }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ email: "new@test.local" }) };
+      }
+      if (u.includes("/auth/v1/token?grant_type=refresh_token")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              access_token: tok2,
+              refresh_token: "rt-2",
+              expires_at: Math.floor(Date.now() / 1000) + 3600,
+              user: { id: "u-email-1", email: "old@test.local" },
+            }),
+        };
+      }
+      return { ok: false, status: 500, text: async () => "{}" };
+    };
+
+    const retryOk = await updateAccountEmail("new@test.local");
+    assert.equal(retryOk.ok, true);
+    assert.deepEqual(authHeadersSeen, [`Bearer ${tok1}`, `Bearer ${tok2}`]);
+
+    // Mid-flight clearSession aborts updateAccountEmail with 401
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith("/auth/v1/user") && init?.method === "PUT") {
+        await clearSession();
+        return { ok: true, status: 200, text: async () => JSON.stringify({ email: "race@test.local" }) };
+      }
+      return { ok: false, status: 500, text: async () => "{}" };
+    };
+    const abortedRes = await updateAccountEmail("race@test.local");
+    assert.equal(abortedRes.ok, false);
+    assert.equal(abortedRes.status, 401);
+  } finally {
+    globalThis.fetch = origFetch;
+    await clearSession();
+    __setStorageBackendsForTests(null);
+  }
+
+  // S5 Favorites Realtime
+  assert.match(favSrc, /subscribeWorkspaceRealtime/);
 });
 

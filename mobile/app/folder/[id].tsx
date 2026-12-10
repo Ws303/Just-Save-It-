@@ -19,6 +19,7 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { subscribeWorkspaceRealtime } from "../../src/realtimeWorkspace";
+import { setDetailNavContext } from "../../src/detailNavContext";
 import { runGuardedBusyAction } from "../../src/actionGuards";
 import {
   computeFolderShareState,
@@ -37,11 +38,14 @@ import { useAppColors } from "../../src/useAppColors";
 import { getAvatarInitial } from "../../src/i18n";
 import { useI18n } from "../../src/useI18n";
 import {
+  MOBILE_CONTENT_TYPE_FILTERS,
+  MOBILE_PLATFORM_FILTERS,
+  filterMobileLinkItems,
   formatCardDisplayTitle,
   formatMobilePlatformLabel,
   inferMobileDomain,
   inferMobilePlatform,
-  matchesItemSearch,
+  isOwnedWatchLaterFolder,
   resolveMobileThumbUrl,
   sortFolderItemsPinnedFirst,
   canDeleteMobileItem,
@@ -147,6 +151,9 @@ export default function FolderDetailScreen() {
   const [selfUserId, setSelfUserId] = useState("");
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "unread" | "read" | "favorite">("all");
+  const [platformFilter, setPlatformFilter] = useState<string>("all");
+  const [contentTypeFilter, setContentTypeFilter] = useState<string>("all");
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
   const [loading, setLoading] = useState<boolean>(() => !initialCache);
   const [inviting, setInviting] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
@@ -176,6 +183,9 @@ export default function FolderDetailScreen() {
     setMemberBusyId(null);
     setMenuItem(null);
     setMoveFolderItem(null);
+    setPlatformFilter("all");
+    setContentTypeFilter("all");
+    setFilterDrawerOpen(false);
   }, [id]);
 
   // theme managed via useAppColors
@@ -239,7 +249,14 @@ export default function FolderDetailScreen() {
       } else {
         const found = cached.folders.find((f) => f.id === targetFolderId);
         if (found) setFolder(found);
-        setItems(cached.items.filter((it) => it.folder_id === targetFolderId));
+        const isFoundWatchLater = isOwnedWatchLaterFolder(found);
+        setItems(
+          cached.items.filter((it) =>
+            isFoundWatchLater
+              ? !it.folder_id || it.folder_id === targetFolderId
+              : it.folder_id === targetFolderId,
+          ),
+        );
       }
       setLoading(false);
     }
@@ -256,7 +273,14 @@ export default function FolderDetailScreen() {
     } else {
       const found = ws.folders.find((f) => f.id === targetFolderId) || { id: String(targetFolderId), name: "โฟลเดอร์" };
       setFolder(found);
-      setItems(ws.items.filter((it) => it.folder_id === targetFolderId));
+      const isFoundWatchLater = isOwnedWatchLaterFolder(found);
+      setItems(
+        ws.items.filter((it) =>
+          isFoundWatchLater
+            ? !it.folder_id || it.folder_id === targetFolderId
+            : it.folder_id === targetFolderId,
+        ),
+      );
     }
     setLoading(false);
     if (!isVirtualInbox) {
@@ -314,16 +338,32 @@ export default function FolderDetailScreen() {
     }, [loadFolder]),
   );
 
+  const hasActiveFilters =
+    statusFilter !== "all" ||
+    Boolean(query.trim()) ||
+    platformFilter !== "all" ||
+    contentTypeFilter !== "all";
+  const advancedFilterCount =
+    (platformFilter !== "all" ? 1 : 0) + (contentTypeFilter !== "all" ? 1 : 0);
+
   const visibleItems = useMemo(() => {
-    const filtered = items.filter((it) => {
-      const seen = isReadStatus(it.status);
-      if (statusFilter === "unread" && seen) return false;
-      if (statusFilter === "read" && !seen) return false;
-      if (statusFilter === "favorite" && !it.is_favorite) return false;
-      return matchesItemSearch(it, query, folder?.name || "");
+    const filtered = filterMobileLinkItems(items, {
+      statusFilter,
+      searchText: query,
+      platformFilter,
+      contentTypeFilter,
+      getFolderName: () => folder?.name || "",
     });
     return sortFolderItemsPinnedFirst(filtered);
-  }, [items, query, folder?.name, statusFilter]);
+  }, [items, query, folder?.name, statusFilter, platformFilter, contentTypeFilter]);
+
+  function resetFolderFilters() {
+    setQuery("");
+    setStatusFilter("all");
+    setPlatformFilter("all");
+    setContentTypeFilter("all");
+    setFilterDrawerOpen(false);
+  }
 
   function openInviteModal() {
     if (!id || isVirtualInbox) return;
@@ -333,8 +373,11 @@ export default function FolderDetailScreen() {
   }
 
   async function togglePin(item: MobileLinkItem) {
-    if (isVirtualInbox || !item.folder_id || !canEditFolderItems) {
-      Alert.alert("ไม่สามารถปักหมุดได้", "ปักหมุดได้เฉพาะโพสต์ในโฟลเดอร์ที่มีสิทธิ์แก้ไข");
+    if (!canPinFolderItems || !item.folder_id) {
+      Alert.alert(
+        tr("ไม่สามารถปักหมุดได้", "Cannot pin"),
+        tr("ปักหมุดได้เฉพาะโพสต์ในโฟลเดอร์ที่มีสิทธิ์แก้ไข", "Only editable folder posts can be pinned."),
+      );
       return;
     }
     const startGen = getAuthGeneration();
@@ -573,7 +616,10 @@ export default function FolderDetailScreen() {
     setMoveFolderItem(null);
     const prevFolderId = item.folder_id ?? null;
     if (prevFolderId === nextFolderId) return;
-    const staysInCurrentView = isVirtualInbox ? nextFolderId === null : nextFolderId === id;
+    const isWatchLaterView = isVirtualInbox || isOwnedWatchLaterFolder(folder);
+    const staysInCurrentView = isWatchLaterView
+      ? nextFolderId === null || nextFolderId === id
+      : nextFolderId === id;
     const prevItems = items;
     if (!staysInCurrentView) {
       setItems((prev) => prev.filter((it) => it.id !== item.id));
@@ -635,9 +681,13 @@ export default function FolderDetailScreen() {
       }),
     [isVirtualInbox, folder, members, folderOwnerId, callerRole, selfUserId],
   );
+  const isWatchLater = isVirtualInbox || isOwnedWatchLaterFolder(folder);
   const effectiveOwnerId = String(folderOwnerId || folder?.owner_id || "").trim();
   const effectiveRole = String(callerRole || folder?.role || "").trim().toLowerCase();
-  const canEditFolderItems = !isVirtualInbox && Boolean(folder && (isOwner || effectiveRole === "editor"));
+  const canEditFolderItems =
+    isWatchLater || Boolean(folder && (isOwner || effectiveRole === "editor"));
+  const canPinFolderItems =
+    !isWatchLater && Boolean(folder && (isOwner || effectiveRole === "editor"));
 
   return (
     <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
@@ -654,22 +704,22 @@ export default function FolderDetailScreen() {
             <Ionicons name="chevron-back" size={23} color={ink.inkPrimary} />
           </Pressable>
           <Text style={styles.title} numberOfLines={1}>
-            {folder?.name || "โฟลเดอร์"}
+            {isWatchLater ? tr("รวมไว้ดูทีหลัง", "Watch Later") : folder?.name || tr("โฟลเดอร์", "Folder")}
           </Text>
         </View>
-        {!isVirtualInbox && isOwner ? (
+        {!isWatchLater && isOwner ? (
           <Pressable
             style={[styles.inviteBtn, inviting && { opacity: 0.7 }]}
             disabled={inviting}
             onPress={openInviteModal}
           >
             <Ionicons name="people-outline" size={14} color={ink.inkStrong} />
-            <Text style={styles.inviteBtnText}>เชิญเพื่อน</Text>
+            <Text style={styles.inviteBtnText}>{tr("เชิญเพื่อน", "Invite")}</Text>
           </Pressable>
         ) : null}
       </View>
 
-      {!isVirtualInbox ? (
+      {!isWatchLater ? (
         <View style={styles.sharedBar}>
           <View style={styles.avatarStack}>
             {avatarInitials.map((ch, idx) => (
@@ -748,16 +798,148 @@ export default function FolderDetailScreen() {
               </Pressable>
             );
           })}
+          <Pressable
+            style={[
+              styles.filterPill,
+              styles.filterTogglePill,
+              (filterDrawerOpen || advancedFilterCount > 0) && {
+                backgroundColor: theme.soft,
+                borderWidth: 1,
+                borderColor: theme.softBorder,
+              },
+            ]}
+            hitSlop={6}
+            onPress={() => setFilterDrawerOpen((v) => !v)}
+          >
+            <Ionicons
+              name="options-outline"
+              size={14}
+              color={filterDrawerOpen || advancedFilterCount > 0 ? theme.accentText : ink.inkNav}
+            />
+            <Text
+              style={[
+                styles.filterPillText,
+                (filterDrawerOpen || advancedFilterCount > 0) && {
+                  color: theme.accentText,
+                  fontWeight: "700",
+                },
+              ]}
+            >
+              {t("filters")}
+              {advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ""}
+            </Text>
+          </Pressable>
         </ScrollView>
+
+        {filterDrawerOpen ? (
+          <View style={styles.advancedFilterDrawer}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterRow}
+            >
+              {MOBILE_PLATFORM_FILTERS.map((platId) => {
+                const active = platformFilter === platId;
+                const label =
+                  platId === "all"
+                    ? t("allPlatforms")
+                    : platId === "youtube"
+                      ? "YouTube"
+                      : platId === "tiktok"
+                        ? "TikTok"
+                        : platId === "instagram"
+                          ? "IG"
+                          : platId === "facebook"
+                            ? "Facebook"
+                            : platId === "x"
+                              ? "X"
+                              : platId === "lemon8"
+                                ? "Lemon8"
+                                : t("website");
+                return (
+                  <Pressable
+                    key={platId}
+                    style={[
+                      styles.filterPill,
+                      active && {
+                        backgroundColor: theme.soft,
+                        borderWidth: 1,
+                        borderColor: theme.softBorder,
+                      },
+                    ]}
+                    hitSlop={6}
+                    onPress={() => setPlatformFilter(platId)}
+                  >
+                    <Text
+                      style={[
+                        styles.filterPillText,
+                        active && { color: theme.accentText, fontWeight: "700" },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterRow}
+            >
+              {MOBILE_CONTENT_TYPE_FILTERS.map((typeId) => {
+                const active = contentTypeFilter === typeId;
+                const label =
+                  typeId === "all"
+                    ? t("allTypes")
+                    : typeId === "video"
+                      ? t("typeVideo")
+                      : typeId === "image"
+                        ? t("typeImage")
+                        : typeId === "social"
+                          ? t("typeSocial")
+                          : t("typeArticle");
+                return (
+                  <Pressable
+                    key={typeId}
+                    style={[
+                      styles.filterPill,
+                      active && {
+                        backgroundColor: theme.soft,
+                        borderWidth: 1,
+                        borderColor: theme.softBorder,
+                      },
+                    ]}
+                    hitSlop={6}
+                    onPress={() => setContentTypeFilter(typeId)}
+                  >
+                    <Text
+                      style={[
+                        styles.filterPillText,
+                        active && { color: theme.accentText, fontWeight: "700" },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
 
         <View style={styles.sectionHeadRow}>
           <Text style={styles.sectionHeading}>{tr("ลิงก์ในโฟลเดอร์", "Links in folder")} ({visibleItems.length})</Text>
           {canEditFolderItems ? (
             <Pressable
               style={[styles.addLinkSmallBtn, { backgroundColor: theme.accent }]}
-              onPress={() =>
-                router.push(`/(tabs)?addToFolderId=${encodeURIComponent(String(id || ""))}` as never)
-              }
+              onPress={() => {
+                if (isVirtualInbox) {
+                  router.push("/(tabs)?openQuickSave=1" as never);
+                } else {
+                  router.push(`/(tabs)?addToFolderId=${encodeURIComponent(String(id || ""))}` as never);
+                }
+              }}
             >
               <Ionicons name="add" size={14} color="#FFFFFF" />
               <Text style={styles.addLinkSmallBtnText}>{tr("เพิ่มลิงก์", "Add link")}</Text>
@@ -780,7 +962,19 @@ export default function FolderDetailScreen() {
           ]}
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Text style={styles.emptyText}>ยังไม่มีลิงก์ที่ตรงกับตัวกรองในโฟลเดอร์นี้</Text>
+              <Text style={styles.emptyText}>
+                {hasActiveFilters
+                  ? t("noMatchingFolderLinks")
+                  : tr("ยังไม่มีลิงก์ในโฟลเดอร์นี้", "No links in this folder yet")}
+              </Text>
+              {hasActiveFilters ? (
+                <Pressable
+                  style={[styles.resetFilterBtn, { backgroundColor: theme.accent }]}
+                  onPress={resetFolderFilters}
+                >
+                  <Text style={styles.resetFilterBtnText}>{t("resetFilters")}</Text>
+                </Pressable>
+              ) : null}
             </View>
           }
           renderItem={({ item }) => {
@@ -792,11 +986,17 @@ export default function FolderDetailScreen() {
             return (
               <Pressable
                 style={styles.figmaLinkCard}
-                onPress={() =>
+                onPress={() => {
+                  setDetailNavContext({
+                    ids: visibleItems.map((it) => it.id),
+                    label: isWatchLater ? tr("รวมไว้ดูทีหลัง", "Watch Later") : folder?.name || "",
+                    folderId: String(id || ""),
+                    authGeneration: getAuthGeneration(),
+                  });
                   router.push(
                     `/item/${encodeURIComponent(item.id)}?folderId=${encodeURIComponent(String(id || ""))}` as never,
-                  )
-                }
+                  );
+                }}
               >
                 <View style={styles.figmaLinkThumb}>
                   {thumbUri ? (
@@ -849,7 +1049,7 @@ export default function FolderDetailScreen() {
                 </View>
 
                 <View style={styles.cardActionsRow}>
-                  {canEditFolderItems && !isVirtualInbox && Boolean(item.folder_id) ? (
+                  {canPinFolderItems && Boolean(item.folder_id) ? (
                     <Pressable
                       style={[
                         styles.cardActionIconBtn,
@@ -1196,7 +1396,7 @@ export default function FolderDetailScreen() {
           >
             <View style={styles.sheetDragBar} />
             <Text style={styles.actionSheetTitle} numberOfLines={1}>
-              ย้ายไปโฟลเดอร์อื่น
+              {tr("ย้ายไปโฟลเดอร์อื่น", "Move to another folder")}
             </Text>
             {moveFolderItem ? (
               <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={styles.actionSheetList}>
@@ -1218,12 +1418,15 @@ export default function FolderDetailScreen() {
                       !moveFolderItem.folder_id && { color: theme.accentText },
                     ]}
                   >
-                    ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)
+                    {tr("ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)", "No folder (Watch Later)")}
                   </Text>
                 </Pressable>
-                {allFolders.map((f) => {
+                {(() => {
+                  const primaryWatchLater = allFolders.find((f) => isOwnedWatchLaterFolder(f));
+                  return allFolders.filter((f) => !primaryWatchLater || f.id !== primaryWatchLater.id);
+                })().map((f) => {
                   const selected = moveFolderItem.folder_id === f.id;
-                  const label = f.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : f.name;
+                  const label = f.name;
                   return (
                     <Pressable
                       key={f.id}
@@ -1382,6 +1585,26 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
       fontSize: 12.5,
       fontWeight: "500",
       color: ink.inkNav,
+    },
+    filterTogglePill: {
+      minHeight: 36,
+    },
+    advancedFilterDrawer: {
+      gap: 6,
+      paddingTop: 2,
+    },
+    resetFilterBtn: {
+      marginTop: 12,
+      minHeight: 44,
+      paddingHorizontal: 18,
+      borderRadius: 22,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    resetFilterBtnText: {
+      color: "#FFFFFF",
+      fontSize: 13.5,
+      fontWeight: "700",
     },
     sectionHeadRow: {
       flexDirection: "row",

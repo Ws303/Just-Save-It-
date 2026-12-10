@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Pressable,
   RefreshControl,
@@ -10,6 +11,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
+import { subscribeWorkspaceRealtime } from "../../src/realtimeWorkspace";
 import {
   fetchLocalSyncReminders,
   fetchWorkspace,
@@ -17,6 +19,7 @@ import {
   type LocalSyncOccurrence,
 } from "../../src/api";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
+import { setDetailNavContext } from "../../src/detailNavContext";
 import { formatCardDisplayTitle, formatMobilePlatformLabel } from "../../src/itemHelpers";
 import { useAppColors } from "../../src/useAppColors";
 import { useI18n } from "../../src/useI18n";
@@ -89,7 +92,54 @@ export default function FavoritesScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      let active = true;
+      let cleanupSocket: (() => void) | null = null;
+      const startGen = getAuthGeneration();
       void loadData();
+
+      const connectRealtime = () => {
+        void loadSession()
+          .then((sess) => {
+            if (!active || getAuthGeneration() !== startGen) return;
+            if (cleanupSocket) {
+              cleanupSocket();
+              cleanupSocket = null;
+            }
+            const token = String(sess?.access_token || "").trim();
+            if (!token) return;
+            cleanupSocket = subscribeWorkspaceRealtime({
+              accessToken: token,
+              getAccessToken: async () =>
+                String((await loadSession().catch(() => null))?.access_token || "").trim() || null,
+              onEvent: () => {
+                if (active && getAuthGeneration() === startGen) {
+                  void loadData();
+                }
+              },
+            });
+          })
+          .catch(() => {});
+      };
+
+      connectRealtime();
+      let prevState = AppState.currentState;
+      const appSub = AppState.addEventListener("change", (nextState) => {
+        const wasBg = prevState === "background" || prevState === "inactive";
+        prevState = nextState;
+        if (wasBg && nextState === "active" && active) {
+          connectRealtime();
+          void loadData();
+        }
+      });
+
+      return () => {
+        active = false;
+        appSub.remove();
+        if (cleanupSocket) {
+          cleanupSocket();
+          cleanupSocket = null;
+        }
+      };
     }, [loadData]),
   );
 
@@ -172,11 +222,18 @@ export default function FavoritesScreen() {
           renderItem={({ item }) => (
             <Pressable
               style={styles.card}
-              onPress={() => router.push(`/item/${encodeURIComponent(item.id)}`)}
+              onPress={() => {
+                setDetailNavContext({
+                  ids: favorites.map((it) => it.id),
+                  label: tr("ชื่นชอบ", "Favorites"),
+                  authGeneration: getAuthGeneration(),
+                });
+                router.push(`/item/${encodeURIComponent(item.id)}`);
+              }}
             >
               <View style={styles.cardTop}>
                 <Text style={styles.platform}>{formatMobilePlatformLabel(item)}</Text>
-                <Pressable onPress={() => void removeFavorite(item)}>
+                <Pressable hitSlop={12} onPress={() => void removeFavorite(item)}>
                   <Ionicons name="heart" size={18} color={theme.accent} />
                 </Pressable>
               </View>
@@ -214,7 +271,19 @@ export default function FavoritesScreen() {
             <Pressable
               style={styles.card}
               onPress={() => {
-                if (item.itemId) router.push(`/item/${encodeURIComponent(item.itemId)}`);
+                if (item.itemId) {
+                  const remItemIds = Array.from(
+                    new Set(
+                      plannedNotifications.map((r) => String(r.itemId || "").trim()).filter(Boolean),
+                    ),
+                  );
+                  setDetailNavContext({
+                    ids: remItemIds,
+                    label: tr("เตือนความจำ", "Reminders"),
+                    authGeneration: getAuthGeneration(),
+                  });
+                  router.push(`/item/${encodeURIComponent(item.itemId)}`);
+                }
               }}
             >
               <View style={[styles.inlineRow, { marginBottom: 4 }]}>

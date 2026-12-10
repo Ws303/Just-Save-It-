@@ -1,3 +1,5 @@
+import { clearDetailNavContext } from "./detailNavContext";
+
 export type AppThemeMode = "system" | "light" | "dark" | "cream" | "white";
 export type FigmaAccentThemeId = "sharely";
 export type VideoPreviewMode = "inline" | "sheet";
@@ -423,6 +425,7 @@ async function _clearUserScopedStorageUnlocked(
   secureBackend: StorageBackend,
   fallbackBackend: StorageBackend,
 ): Promise<void> {
+  clearDetailNavContext();
   _memWorkspaceCache = null;
   await fallbackBackend.removeItem(KEYS.cache);
   await fallbackBackend.removeItem(KEYS.offlineQueue);
@@ -710,6 +713,7 @@ export async function saveSession(
 }
 
 export async function clearSession(): Promise<void> {
+  clearDetailNavContext();
   _clearEpoch += 1;
   _authGeneration += 1;
   _activeUserId = "";

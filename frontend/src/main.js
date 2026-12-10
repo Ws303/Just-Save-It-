@@ -583,6 +583,10 @@ function buildDetailNavContext(targetId) {
   } else if (inFavView) {
     list = filterLinks(list.filter((l) => Boolean(l.favorite)), ui.homeSearch, "all");
     detailContextLabel = "ชื่นชอบ";
+  } else if (ui.screen === "savedPreview") {
+    const unread = list.filter((l) => l.status === "unread");
+    list = unread.length ? unread : list;
+    detailContextLabel = pickLang("ยังไม่ได้ดู", "Unviewed");
   } else {
     list = filterLinks(list, ui.homeSearch, ui.homeFilter, {
       platform: ui.homePlatformFilter || "all",
@@ -1183,7 +1187,10 @@ appEl.addEventListener("click", async (e) => {
       ui.notificationScreenOpen = false;
       ui.showNotifications = false;
       if (n?.linkId) {
-        navigateToLinkDetail(n.linkId);
+        navigateToLinkDetail(n.linkId, {
+          detailNavIds: [n.linkId],
+          detailContextLabel: pickLang("การแจ้งเตือน", "Notifications"),
+        });
       } else if (n?.folderId) {
         store.navigate("folderDetail", {
           activeFolderId: n.folderId,

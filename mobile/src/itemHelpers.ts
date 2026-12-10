@@ -1,3 +1,5 @@
+import type { MobileLinkItem } from "./storage";
+
 export interface ThumbSourceLike {
   url?: string | null;
   canonical_url?: string | null;
@@ -1248,7 +1250,35 @@ export function inferMobileContentType(item: ThumbSourceLike): "video" | "image"
   return "article";
 }
 
-const MAJOR_PLATFORMS = new Set(["youtube", "tiktok", "instagram", "facebook", "x", "twitter", "reddit"]);
+export const MOBILE_PLATFORM_FILTERS = [
+  "all",
+  "youtube",
+  "tiktok",
+  "instagram",
+  "facebook",
+  "x",
+  "lemon8",
+  "website",
+] as const;
+
+export const MOBILE_CONTENT_TYPE_FILTERS = [
+  "all",
+  "video",
+  "image",
+  "social",
+  "article",
+] as const;
+
+const MAJOR_PLATFORMS = new Set([
+  "youtube",
+  "tiktok",
+  "instagram",
+  "facebook",
+  "x",
+  "twitter",
+  "reddit",
+  "lemon8",
+]);
 
 export function matchesPlatformFilter(
   item: Pick<ThumbSourceLike, "platform" | "url">,
@@ -1267,6 +1297,56 @@ export function matchesPlatformFilter(
     return itemPlat === "x" || itemPlat === "twitter";
   }
   return itemPlat === target;
+}
+
+export function isOwnedWatchLaterFolder(
+  folder: { name?: string | null; role?: string | null; is_shared?: boolean | null } | null | undefined,
+): boolean {
+  if (!folder) return false;
+  const name = String(folder.name || "").trim();
+  if (name !== "ยังไม่จัดหมวด" && name !== "รวมไว้ดูทีหลัง") return false;
+  const role = folder.role ? String(folder.role).trim().toLowerCase() : "";
+  if (role && role !== "owner") return false;
+  if (folder.is_shared) return false;
+  return true;
+}
+
+export function matchesContentTypeFilter(
+  item: ThumbSourceLike,
+  contentTypeFilter: string,
+): boolean {
+  const target = String(contentTypeFilter || "all").trim().toLowerCase();
+  if (!target || target === "all") return true;
+  return inferMobileContentType(item) === target;
+}
+
+export function filterMobileLinkItems(
+  items: ReadonlyArray<MobileLinkItem>,
+  opts: {
+    statusFilter: "all" | "unread" | "read" | "favorite";
+    searchText: string;
+    platformFilter?: string;
+    contentTypeFilter?: string;
+    getFolderName?: (item: MobileLinkItem) => string;
+  },
+): MobileLinkItem[] {
+  const statusFilter = opts.statusFilter || "all";
+  const searchText = opts.searchText || "";
+  const platformFilter = opts.platformFilter || "all";
+  const contentTypeFilter = opts.contentTypeFilter || "all";
+
+  return (items || []).filter((item) => {
+    if (!item) return false;
+    const rawStatus = String(item.status || "inbox").toLowerCase();
+    const seen = rawStatus === "done" || rawStatus === "read" || rawStatus === "archived";
+    if (statusFilter === "unread" && seen) return false;
+    if (statusFilter === "read" && !seen) return false;
+    if (statusFilter === "favorite" && !item.is_favorite) return false;
+    if (!matchesPlatformFilter(item, platformFilter)) return false;
+    if (!matchesContentTypeFilter(item, contentTypeFilter)) return false;
+    const folderName = opts.getFolderName ? opts.getFolderName(item) : "";
+    return matchesItemSearch(item, searchText, folderName);
+  });
 }
 
 export function matchesItemSearch(
@@ -1609,6 +1689,30 @@ export function canEditMobileItemTitle(
     return false;
   }
   return true;
+}
+
+export function buildMcpClientConfigJson(
+  rawToken: string,
+  apiOrigin = "https://just-save-it-api.onrender.com",
+): string {
+  const cleanToken = String(rawToken || "").trim();
+  const base = String(apiOrigin || "https://just-save-it-api.onrender.com")
+    .trim()
+    .replace(/\/+$/, "");
+  return JSON.stringify(
+    {
+      mcpServers: {
+        sherlink: {
+          url: `${base}/mcp`,
+          headers: {
+            Authorization: `Bearer ${cleanToken}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
 }
 
 export function sortFolderItemsPinnedFirst<

@@ -14,7 +14,7 @@ import {
 } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { runGuardedBusyAction } from "../../src/actionGuards";
 import { apiFetch, testAiConnection } from "../../src/api";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
@@ -87,6 +87,7 @@ const VENDOR_PRESETS: VendorPreset[] = [
 
 export default function AiSettingsScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { ink, theme, isDark } = useAppColors();
   const { t, tr } = useI18n();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
@@ -395,6 +396,24 @@ export default function AiSettingsScreen() {
             </Text>
           </View>
         ) : null}
+
+        <Pressable
+          style={styles.mcpShortcutCard}
+          onPress={() => router.push("/(tabs)/profile?openSecurity=1" as never)}
+        >
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={styles.mcpShortcutTitle}>
+              {tr("เชื่อมต่อ AI ภายนอก (MCP Tokens)", "External AI Integrations (MCP Tokens)")}
+            </Text>
+            <Text style={styles.tinyHint}>
+              {tr(
+                "สร้างหรือจัดการ Token สำหรับ Claude Desktop / Cursor",
+                "Create or manage access tokens for Claude Desktop / Cursor",
+              )}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
+        </Pressable>
       </ScrollView>
 
       {/* Dropdown Picker Modal */}
@@ -664,5 +683,23 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
     pickerOptionSub: {
       fontSize: 12,
       color: ink.inkSecondary,
+    },
+    mcpShortcutCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 12,
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      minHeight: 56,
+    },
+    mcpShortcutTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkPrimary,
     },
   });

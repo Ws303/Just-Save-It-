@@ -1423,3 +1423,37 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
   }
 });
 
+test("S1 Web edge cases: savedPreview uses unread scope and open-notification-item resets stale detailNavIds", async () => {
+  const mainSrc = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(
+    mainSrc,
+    /else if \(ui\.screen === "savedPreview"\)[\s\S]*?l\.status === "unread"[\s\S]*?pickLang\("ยังไม่ได้ดู", "Unviewed"\)/,
+  );
+  assert.match(
+    mainSrc,
+    /if \(act === "open-notification-item"\)[\s\S]*?navigateToLinkDetail\(n\.linkId,\s*\{\s*detailNavIds:\s*\[n\.linkId\],\s*detailContextLabel:\s*pickLang\("การแจ้งเตือน", "Notifications"\)/,
+  );
+
+  const prevMode = store.state.api.mode;
+  const prevAuthProvider = store.state.api.authProvider;
+  try {
+    store.resetSeed();
+    store.state.api.mode = "mock";
+    store.state.api.authProvider = "mock";
+    store.applyAuthenticatedSession({ user: { id: "u-s1", email: "s1@test.local" }, isMock: true });
+    store.state.ui.detailNavIds = ["stale-1", "stale-2"];
+    store.state.ui.detailContextLabel = "Old Folder";
+    const ok = store.navigate("linkDetail", {
+      activeLinkId: "notif-link-99",
+      detailNavIds: ["notif-link-99"],
+      detailContextLabel: "การแจ้งเตือน",
+    });
+    assert.equal(ok, true);
+    assert.deepEqual(store.state.ui.detailNavIds, ["notif-link-99"]);
+    assert.equal(store.state.ui.detailContextLabel, "การแจ้งเตือน");
+  } finally {
+    store.state.api.mode = prevMode;
+    store.state.api.authProvider = prevAuthProvider;
+  }
+});
+

@@ -33,7 +33,7 @@ import {
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import { useI18n } from "../../src/useI18n";
-import { resolveMobileThumbUrl } from "../../src/itemHelpers";
+import { isOwnedWatchLaterFolder, resolveMobileThumbUrl } from "../../src/itemHelpers";
 import {
   getAuthGeneration,
   getMemoryCachedWorkspace,
@@ -308,24 +308,29 @@ export default function FoldersScreen() {
 
   const cards = useMemo<FolderCardRow[]>(() => {
     const q = searchQuery.trim().toLowerCase();
-    const unfolderedItems = items.filter((it) => !it.folder_id);
+    const uncatFolder = folders.find((f) => isOwnedWatchLaterFolder(f));
+    const regularFolders = folders.filter((f) => !uncatFolder || f.id !== uncatFolder.id);
+    const unfolderedItems = items.filter((it) =>
+      uncatFolder ? !it.folder_id || it.folder_id === uncatFolder.id : !it.folder_id,
+    );
     const unfolderedThumbs = unfolderedItems
       .map((it) => resolveMobileThumbUrl(it))
       .filter(Boolean)
       .slice(0, 4);
+    const watchLaterCover = uncatFolder ? resolveFolderCoverUrl(uncatFolder.cover_url) : "";
 
     const allCards: FolderCardRow[] = [
       {
-        id: "virtual-inbox",
-        name: "รวมไว้ดูทีหลัง",
+        id: uncatFolder ? uncatFolder.id : "virtual-inbox",
+        name: tr("รวมไว้ดูทีหลัง", "Watch Later"),
         count: unfolderedItems.length,
-        cover: unfolderedThumbs[0] || "",
-        collageThumbs: unfolderedThumbs,
-        customCoverUrl: null,
+        cover: watchLaterCover || unfolderedThumbs[0] || "",
+        collageThumbs: watchLaterCover ? [] : unfolderedThumbs,
+        customCoverUrl: uncatFolder?.cover_url ?? null,
         isVirtual: true,
         isShared: false,
       },
-      ...folders.map((f) => {
+      ...regularFolders.map((f) => {
         const folderItems = items.filter((it) => it.folder_id === f.id);
         const thumbs = folderItems.map((it) => resolveMobileThumbUrl(it)).filter(Boolean).slice(0, 4);
         const explicitCover = resolveFolderCoverUrl(f.cover_url);
@@ -344,7 +349,7 @@ export default function FoldersScreen() {
 
     if (!q) return allCards;
     return allCards.filter((c) => c.name.toLowerCase().includes(q));
-  }, [folders, items, searchQuery]);
+  }, [folders, items, searchQuery, tr]);
 
   const isEditing = Boolean(editingFolderId);
 
@@ -377,7 +382,7 @@ export default function FoldersScreen() {
             </Pressable>
           ) : null}
         </View>
-        <Text style={styles.sectionTitle}>โฟลเดอร์ทั้งหมด</Text>
+        <Text style={styles.sectionTitle}>{t("allFolders")}</Text>
       </View>
 
       {loading ? (
@@ -406,7 +411,7 @@ export default function FoldersScreen() {
           }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Text style={styles.emptyText}>ไม่พบโฟลเดอร์ที่ตรงกับคำค้นหา</Text>
+              <Text style={styles.emptyText}>{t("noMatchingFolders")}</Text>
             </View>
           }
           renderItem={({ item }) => {
@@ -414,8 +419,8 @@ export default function FoldersScreen() {
               !resolveFolderCoverUrl(item.customCoverUrl) &&
               (item.isVirtual || item.collageThumbs.length >= 2);
             const subtitle = item.isVirtual
-              ? `${item.count} ลิงก์ · ยังไม่จัดหมวด`
-              : `${item.count} ลิงก์ · ${item.isShared ? "โฟลเดอร์ที่แชร์" : "ส่วนตัว"}`;
+              ? `${t("linksCount", { n: item.count })} · ${t("uncategorized")}`
+              : `${t("linksCount", { n: item.count })} · ${item.isShared ? t("sharedFolderLabel") : t("privateLabel")}`;
 
             return (
               <Pressable
