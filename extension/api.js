@@ -330,7 +330,7 @@
   }
 
   async function tryRefreshAccessToken(backendUrl, refreshToken) {
-    if (!refreshToken) return null;
+    if (!refreshToken) return { status: "invalid", accessToken: "" };
     if (_refreshInFlightPromise && _refreshInFlightToken === refreshToken) {
       return _refreshInFlightPromise;
     }
@@ -343,16 +343,23 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ refresh_token: refreshToken }),
         });
-        if (!resp.ok) return null;
+        if (!resp.ok) {
+          if (resp.status >= 500 || resp.status === 429) {
+            return { status: "transient", accessToken: "" };
+          }
+          return { status: "invalid", accessToken: "" };
+        }
         const data = await parseJsonSafe(resp);
-        if (!data || !data.access_token) return null;
+        if (!data || !data.access_token) {
+          return { status: "invalid", accessToken: "" };
+        }
         const current = await getSessionState();
         if (
           _sessionGeneration !== startGen ||
           _clearEpoch !== startClearEpoch ||
           current.refreshToken !== refreshToken
         ) {
-          return null;
+          return { status: "stale", accessToken: "" };
         }
         const curUid = String(
           (current.user && current.user.id) || parseJwtSub(current.accessToken) || ""
@@ -361,7 +368,7 @@
           (data.user && data.user.id) || parseJwtSub(data.access_token) || ""
         ).trim();
         if (curUid && nextUid && curUid !== nextUid) {
-          return null;
+          return { status: "stale", accessToken: "" };
         }
         const saved = await saveAuthSession(
           {
@@ -374,9 +381,9 @@
             expectedClearEpoch: startClearEpoch,
           },
         );
-        return saved ? data.access_token : null;
+        return saved ? { status: "ok", accessToken: data.access_token } : { status: "stale", accessToken: "" };
       } catch (_err) {
-        return null;
+        return { status: "transient", accessToken: "" };
       }
     })();
     _refreshInFlightPromise = pending;
@@ -452,6 +459,7 @@
       throw networkErr;
     }
 
+    let refreshTransientError = false;
     if (
       response.status === 401 &&
       requireAuth &&
@@ -464,7 +472,14 @@
         !hasCrossContextSessionChange(startGen, startUid, startHadAuth, currentBeforeRefresh) &&
         currentBeforeRefresh.refreshToken === session.refreshToken
       ) {
-        const nextToken = await tryRefreshAccessToken(backendUrl, session.refreshToken);
+        const refreshRes = await tryRefreshAccessToken(backendUrl, session.refreshToken);
+        if (refreshRes && refreshRes.status === "stale") {
+          throw createStaleSessionError();
+        }
+        const nextToken = refreshRes && refreshRes.status === "ok" ? refreshRes.accessToken : "";
+        if (refreshRes && refreshRes.status === "transient") {
+          refreshTransientError = true;
+        }
         if (nextToken && _sessionGeneration === startGen) {
           const currentAfterRefresh = await getSessionState();
           if (
@@ -500,6 +515,7 @@
     if (!response.ok) {
       if (
         response.status === 401 &&
+        !refreshTransientError &&
         requireAuth &&
         !options.skipClearOn401 &&
         _sessionGeneration === startGen

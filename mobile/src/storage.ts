@@ -1,6 +1,7 @@
 export type AppThemeMode = "system" | "light" | "dark" | "cream" | "white";
 export type FigmaAccentThemeId = "sharely";
 export type VideoPreviewMode = "inline" | "sheet";
+export type AppLanguage = "th" | "en";
 export type WorkflowStatus = "inbox" | "todo" | "done" | "archived";
 
 export interface StoredUser {
@@ -176,6 +177,7 @@ const KEYS = {
   aiApiKey: "sherlink_mobile_ai_api_key",
   figmaTheme: "sherlink_mobile_figma_theme",
   videoPreviewMode: "jsi_mobile_video_preview_mode",
+  language: "sherlink_ui_lang",
 };
 
 const memoryStore = new Map<string, string>();
@@ -1290,6 +1292,39 @@ export async function saveThemeMode(mode: AppThemeMode): Promise<void> {
   await backend.setItem(KEYS.theme, mode);
   for (const listener of _themeListeners) {
     listener(mode);
+  }
+}
+
+type LanguageListener = (lang: AppLanguage) => void;
+let _cachedLanguage: AppLanguage = "th";
+const _languageListeners = new Set<LanguageListener>();
+
+export function getCachedLanguage(): AppLanguage {
+  return _cachedLanguage;
+}
+
+export function subscribeLanguage(listener: LanguageListener): () => void {
+  _languageListeners.add(listener);
+  return () => {
+    _languageListeners.delete(listener);
+  };
+}
+
+export async function loadLanguage(): Promise<AppLanguage> {
+  const backend = await getStorageBackend();
+  const raw = await backend.getItem(KEYS.language);
+  const next: AppLanguage = String(raw || "").trim().toLowerCase() === "en" ? "en" : "th";
+  _cachedLanguage = next;
+  return next;
+}
+
+export async function saveLanguage(lang: AppLanguage): Promise<void> {
+  const next: AppLanguage = lang === "en" ? "en" : "th";
+  _cachedLanguage = next;
+  const backend = await getStorageBackend();
+  await backend.setItem(KEYS.language, next);
+  for (const listener of _languageListeners) {
+    listener(next);
   }
 }
 

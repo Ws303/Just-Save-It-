@@ -19,6 +19,7 @@ import { runGuardedBusyAction } from "../../src/actionGuards";
 import { apiFetch, testAiConnection } from "../../src/api";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
+import { useI18n } from "../../src/useI18n";
 import {
   getAuthGeneration,
   loadAiConfig,
@@ -30,6 +31,7 @@ interface VendorPreset {
   id: string;
   label: string;
   description: string;
+  descriptionEn: string;
   provider: "built-in" | "byok" | "custom";
   defaultBaseUrl: string;
   models: string[];
@@ -39,7 +41,8 @@ const VENDOR_PRESETS: VendorPreset[] = [
   {
     id: "built-in",
     label: "Built-in Free (Server)",
-    description: "Tier 1 · Built-in Free Key จากเซิร์ฟเวอร์ (Gemini Flash)",
+    description: "บริการ AI ฟรีในตัวจาก Sherlink (Gemini Flash)",
+    descriptionEn: "Built-in free Sherlink AI service (Gemini Flash)",
     provider: "built-in",
     defaultBaseUrl: "",
     models: ["gemini-3.1-flash-lite"],
@@ -47,7 +50,8 @@ const VENDOR_PRESETS: VendorPreset[] = [
   {
     id: "openai",
     label: "OpenAI",
-    description: "BYOK · OpenAI API (X-AI-Provider: byok)",
+    description: "ใช้ API Key ส่วนตัวของ OpenAI",
+    descriptionEn: "Use your personal OpenAI API key",
     provider: "byok",
     defaultBaseUrl: "https://api.openai.com/v1",
     models: ["gpt-4.1-mini", "gpt-4o-mini"],
@@ -55,7 +59,8 @@ const VENDOR_PRESETS: VendorPreset[] = [
   {
     id: "anthropic",
     label: "Anthropic",
-    description: "BYOK · Anthropic Claude (X-AI-Provider: byok)",
+    description: "ใช้ API Key ส่วนตัวของ Anthropic Claude",
+    descriptionEn: "Use your personal Anthropic Claude API key",
     provider: "byok",
     defaultBaseUrl: "",
     models: ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"],
@@ -63,7 +68,8 @@ const VENDOR_PRESETS: VendorPreset[] = [
   {
     id: "gemini",
     label: "Google Gemini",
-    description: "BYOK · Google Gemini (X-AI-Provider: byok)",
+    description: "ใช้ API Key ส่วนตัวของ Google Gemini",
+    descriptionEn: "Use your personal Google Gemini API key",
     provider: "byok",
     defaultBaseUrl: "",
     models: ["gemini-2.5-flash", "gemini-2.5-pro"],
@@ -71,7 +77,8 @@ const VENDOR_PRESETS: VendorPreset[] = [
   {
     id: "custom",
     label: "Custom Endpoint",
-    description: "Tier 3 · OpenAI-compatible Endpoint / Ollama / vLLM",
+    description: "เชื่อมต่อ OpenAI-compatible Endpoint / Ollama / vLLM",
+    descriptionEn: "Connect OpenAI-compatible Endpoint / Ollama / vLLM",
     provider: "custom",
     defaultBaseUrl: "",
     models: ["llama3.2", "custom-model"],
@@ -81,6 +88,7 @@ const VENDOR_PRESETS: VendorPreset[] = [
 export default function AiSettingsScreen() {
   const insets = useSafeAreaInsets();
   const { ink, theme, isDark } = useAppColors();
+  const { t, tr } = useI18n();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
 
   const [provider, setProvider] = useState<"built-in" | "byok" | "custom">("built-in");
@@ -229,15 +237,15 @@ export default function AiSettingsScreen() {
           <View style={[styles.aiIconTile, { backgroundColor: theme.soft }]}>
             <MaterialCommunityIcons name="robot-outline" size={23} color={theme.accentText} />
           </View>
-          <Text style={styles.pageHeading}>เชื่อมต่อ AI</Text>
+          <Text style={styles.pageHeading}>{t("connectAi")}</Text>
         </View>
         <Text style={styles.pageSub}>
-          เชื่อมต่อ Sherlink กับ Endpoint ของคุณ ({activePreset.description})
+          {tr("เชื่อมต่อ Sherlink กับบริการ AI ที่คุณต้องการ", "Connect Sherlink to your preferred AI provider")} ({tr(activePreset.description, activePreset.descriptionEn)})
         </Text>
 
         {/* Provider Dropdown */}
         <View style={styles.fieldGroup}>
-          <Text style={styles.fieldLabel}>ผู้ให้บริการ AI</Text>
+          <Text style={styles.fieldLabel}>{tr("ผู้ให้บริการ AI", "AI provider")}</Text>
           <Pressable style={styles.selectTrigger} onPress={() => setPickerOpen("provider")}>
             <Text style={styles.selectTriggerText}>{activePreset.label}</Text>
             <Ionicons name="chevron-down" size={18} color={ink.inkPrimary} />
@@ -246,7 +254,7 @@ export default function AiSettingsScreen() {
 
         {/* Model Dropdown */}
         <View style={styles.fieldGroup}>
-          <Text style={styles.fieldLabel}>โมเดล</Text>
+          <Text style={styles.fieldLabel}>{tr("โมเดล", "Model")}</Text>
           <Pressable style={styles.selectTrigger} onPress={() => setPickerOpen("model")}>
             <Text
               style={[
@@ -323,7 +331,7 @@ export default function AiSettingsScreen() {
             <View style={styles.tierHeadRow}>
               <Text style={styles.tierTitle}>Built-in Free Tier</Text>
               <Text style={[styles.tierQuota, { color: theme.accentText }]}>
-                เหลือ {quotaRemaining}/{quotaTotal} ครั้ง
+                {tr(`เหลือ ${quotaRemaining}/${quotaTotal} ครั้ง`, `${quotaRemaining} of ${quotaTotal} uses left`)}
               </Text>
             </View>
             <View style={[styles.quotaTrack, { backgroundColor: theme.soft }]}>
@@ -335,7 +343,10 @@ export default function AiSettingsScreen() {
               />
             </View>
             <Text style={styles.tinyHint}>
-              ใช้งานโมเดลฟรีจากเซิร์ฟเวอร์โดยไม่ต้องกรอก API Key ส่วนตัว (หรือเลือกผู้ให้บริการ BYOK ด้านบนเพื่อไม่จำกัดโควตา)
+              {tr(
+                "ใช้งานโมเดลฟรีจากเซิร์ฟเวอร์โดยไม่ต้องกรอก API Key ส่วนตัว (หรือเลือกผู้ให้บริการ BYOK ด้านบนเพื่อไม่จำกัดโควตา)",
+                "Use Sherlink's free built-in model without entering your own key (or pick a personal API provider above).",
+              )}
             </Text>
           </View>
         )}
@@ -348,7 +359,7 @@ export default function AiSettingsScreen() {
           {saving ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.connectBtnText}>เชื่อมต่อและทดสอบ AI</Text>
+            <Text style={styles.connectBtnText}>{tr("เชื่อมต่อและทดสอบ AI", "Connect and test")}</Text>
           )}
         </Pressable>
 

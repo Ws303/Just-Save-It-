@@ -84,12 +84,10 @@ def get_folder_role(db: Any, user_id: str, folder_id: str) -> Optional[str]:
 
 
 def can_access_item(db: Any, user_id: str, item: Dict[str, Any], require_editor: bool = False) -> bool:
-    """Check whether user owns item or holds sufficient shared-folder membership."""
-    if item.get("owner_id") == user_id:
-        return True
+    """Check whether user owns uncategorized item or holds sufficient folder membership."""
     folder_id = item.get("folder_id")
     if not folder_id:
-        return False
+        return item.get("owner_id") == user_id
     role = get_folder_role(db, user_id, folder_id)
     if role is None:
         return False
@@ -478,7 +476,7 @@ def create_or_bump_item(db: Any, user_id: str, req: ItemCreateRequest) -> Dict[s
             eff_folder_id = req.folder_id if req.folder_id is not None else existing_item.get("folder_id")
             if req.is_pinned and not eff_folder_id:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Cannot pin an uncategorized item.",
                 )
             bump_updates["is_pinned"] = bool(req.is_pinned)
@@ -595,7 +593,7 @@ def create_or_bump_item(db: Any, user_id: str, req: ItemCreateRequest) -> Dict[s
         if req.is_pinned is not None:
             if req.is_pinned and not req.folder_id:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Cannot pin an uncategorized item.",
                 )
             payload["is_pinned"] = bool(req.is_pinned)
@@ -765,6 +763,9 @@ def list_and_search_items(
     seen_ids = set()
     candidates: List[Dict[str, Any]] = []
     for row in owned_res.data or []:
+        row_folder_id = row.get("folder_id")
+        if row_folder_id is not None and row_folder_id not in accessible_folders:
+            continue
         if row.get("id") not in seen_ids:
             seen_ids.add(row.get("id"))
             candidates.append(dict(row))
@@ -900,18 +901,28 @@ def update_item_for_user(db: Any, user_id: str, item_id: str, req: ItemUpdateReq
     if "note" in fields_set:
         updates["note"] = clean_text_field(req.note, unescape_html=False)
     if "folder_id" in fields_set:
-        if req.folder_id != item.get("folder_id"):
-            if item.get("owner_id") != user_id:
+        old_folder_id = item.get("folder_id")
+        if req.folder_id != old_folder_id:
+            old_folder_role = get_folder_role(db, user_id, old_folder_id) if old_folder_id else None
+            if item.get("owner_id") != user_id and old_folder_role != "owner":
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Only the item owner can move an item across folders.",
+                    detail="Only the item owner or folder owner can move an item across folders.",
                 )
             if req.folder_id is not None:
                 role = get_folder_role(db, user_id, req.folder_id)
                 if role not in ("owner", "editor"):
                     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Target folder access denied.")
+            old_owner_id = str(item.get("owner_id") or "")
+            if old_owner_id and old_owner_id != user_id:
+                contributor_keeps_access = (
+                    req.folder_id is not None
+                    and get_folder_role(db, old_owner_id, req.folder_id) in ("owner", "editor")
+                )
+                if not contributor_keeps_access:
+                    updates["owner_id"] = user_id
         updates["folder_id"] = req.folder_id
-        if req.folder_id != item.get("folder_id") and ("is_pinned" not in fields_set or req.is_pinned is None):
+        if req.folder_id != old_folder_id and ("is_pinned" not in fields_set or req.is_pinned is None):
             updates["is_pinned"] = False
             updates["pinned_at"] = None
     if "platform" in fields_set:
@@ -933,7 +944,7 @@ def update_item_for_user(db: Any, user_id: str, item_id: str, req: ItemUpdateReq
         eff_folder_id = updates["folder_id"] if "folder_id" in updates else item.get("folder_id")
         if next_pinned and not eff_folder_id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Cannot pin an uncategorized item.",
             )
         updates["is_pinned"] = next_pinned
@@ -978,12 +989,22 @@ def update_item_for_user(db: Any, user_id: str, item_id: str, req: ItemUpdateReq
 
 
 def delete_item_for_user(db: Any, user_id: str, item_id: str) -> Dict[str, Any]:
-    res = db.table("items").select("id, owner_id").eq("id", item_id).execute()
+    res = db.table("items").select("id, owner_id, folder_id").eq("id", item_id).execute()
     if not res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found.")
-    if res.data[0].get("owner_id") != user_id:
+    row = res.data[0]
+    folder_id = row.get("folder_id")
+    item_owner_id = row.get("owner_id")
+    if not folder_id:
+        allowed = item_owner_id == user_id
+    else:
+        role = get_folder_role(db, user_id, folder_id)
+        allowed = role == "owner" or (item_owner_id == user_id and role == "editor")
+    if not allowed:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only owner can delete item.")
     if getattr(db, "is_local_dev", False):
+        db.table("item_tags").delete().eq("item_id", item_id).execute()
+        db.table("reminders").delete().eq("item_id", item_id).execute()
         db.table("item_comments").delete().eq("item_id", item_id).execute()
         db.table("item_reactions").delete().eq("item_id", item_id).execute()
     db.table("items").delete().eq("id", item_id).execute()
@@ -1112,6 +1133,12 @@ def delete_folder_for_user(db: Any, user_id: str, folder_id: str) -> Dict[str, A
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Folder not found.")
     if f_res.data[0].get("owner_id") != user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only folder owner can delete folder.")
+    # Detach items and clean up membership/invite rows cleanly in both LocalDev and Supabase.
+    db.table("items").update(
+        {"folder_id": None, "is_pinned": False, "pinned_at": None, "updated_at": _now_iso()}
+    ).eq("folder_id", folder_id).execute()
+    for rel_table in ("folder_members", "folder_invites"):
+        db.table(rel_table).delete().eq("folder_id", folder_id).execute()
     db.table("folders").delete().eq("id", folder_id).execute()
     return {"deleted": True, "folder_id": folder_id}
 
@@ -1452,7 +1479,7 @@ def register_device_for_user(db: Any, user_id: str, req: DeviceRegisterRequest) 
         target_endpoint = web_endpoint or (req.push_token or "").strip()
         if not target_endpoint and req.delivery_mode == "remote":
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="web_push_sub.endpoint is required for web remote push delivery.",
             )
         if target_endpoint:
@@ -1462,7 +1489,7 @@ def register_device_for_user(db: Any, user_id: str, req: DeviceRegisterRequest) 
                 safe_endpoint = validate_web_push_endpoint(target_endpoint)
             except ValueError as exc:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"Invalid web push endpoint: {exc}",
                 ) from exc
             if isinstance(req.web_push_sub, dict):
@@ -1766,6 +1793,30 @@ def remove_folder_member(db: Any, user_id: str, folder_id: str, member_user_id: 
     )
     if not mem_res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Folder member not found.")
+
+    # Transfer ownership of items contributed by the departing member to the folder owner
+    # so the shared collection stays intact and the removed user immediately loses all access.
+    contributed = (
+        db.table("items")
+        .select("id, url_hash")
+        .eq("folder_id", folder_id)
+        .eq("owner_id", member_user_id)
+        .execute()
+    )
+    contributed_rows = [dict(r) for r in (getattr(contributed, "data", None) or [])]
+    owner_hashes: set = set()
+    hashes = [r["url_hash"] for r in contributed_rows if r.get("url_hash")]
+    if hashes:
+        owned = db.table("items").select("url_hash").eq("owner_id", owner_id).in_("url_hash", hashes).execute()
+        owner_hashes = {r.get("url_hash") for r in (getattr(owned, "data", None) or [])}
+    for row in contributed_rows:
+        if row.get("url_hash") in owner_hashes:
+            # Owner already saved this URL: detach the contributor's copy instead of violating uniq_owner_url.
+            db.table("items").update(
+                {"folder_id": None, "is_pinned": False, "pinned_at": None, "updated_at": _now_iso()}
+            ).eq("id", row["id"]).execute()
+        else:
+            db.table("items").update({"owner_id": owner_id, "updated_at": _now_iso()}).eq("id", row["id"]).execute()
 
     db.table("folder_members").delete().eq("folder_id", folder_id).eq("user_id", member_user_id).execute()
     is_shared = _sync_folder_is_shared(db, folder_id, owner_id)

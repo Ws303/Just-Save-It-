@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -20,6 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useRouter } from "expo-router";
 import { runGuardedBusyAction } from "../../src/actionGuards";
+import { subscribeWorkspaceRealtime } from "../../src/realtimeWorkspace";
 import {
   createFolder,
   deleteFolder,
@@ -30,6 +32,7 @@ import {
 } from "../../src/api";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
+import { useI18n } from "../../src/useI18n";
 import { resolveMobileThumbUrl } from "../../src/itemHelpers";
 import {
   getAuthGeneration,
@@ -57,6 +60,7 @@ export default function FoldersScreen() {
   const initialCache = getMemoryCachedWorkspace();
 
   const { ink, theme, isDark } = useAppColors();
+  const { t, tr } = useI18n();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
 
   const [folders, setFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
@@ -115,7 +119,54 @@ export default function FoldersScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      let active = true;
+      let cleanupSocket: (() => void) | null = null;
+      const startGen = getAuthGeneration();
       void loadData();
+
+      const connectRealtime = () => {
+        void loadSession()
+          .then((sess) => {
+            if (!active || getAuthGeneration() !== startGen) return;
+            if (cleanupSocket) {
+              cleanupSocket();
+              cleanupSocket = null;
+            }
+            const token = String(sess?.access_token || "").trim();
+            if (!token) return;
+            cleanupSocket = subscribeWorkspaceRealtime({
+              accessToken: token,
+              getAccessToken: async () =>
+                String((await loadSession().catch(() => null))?.access_token || "").trim() || null,
+              onEvent: () => {
+                if (active && getAuthGeneration() === startGen) {
+                  void loadData();
+                }
+              },
+            });
+          })
+          .catch(() => {});
+      };
+
+      connectRealtime();
+      let prevState = AppState.currentState;
+      const appSub = AppState.addEventListener("change", (nextState) => {
+        const wasBg = prevState === "background" || prevState === "inactive";
+        prevState = nextState;
+        if (wasBg && nextState === "active" && active) {
+          connectRealtime();
+          void loadData();
+        }
+      });
+
+      return () => {
+        active = false;
+        appSub.remove();
+        if (cleanupSocket) {
+          cleanupSocket();
+          cleanupSocket = null;
+        }
+      };
     }, [loadData]),
   );
 
@@ -300,13 +351,13 @@ export default function FoldersScreen() {
   return (
     <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
       <View style={styles.topbar}>
-        <Text style={styles.brandHeading}>โฟลเดอร์</Text>
+        <Text style={styles.brandHeading}>{t("navFolders")}</Text>
         <Pressable
           style={[styles.createBtn, { backgroundColor: theme.accent }]}
           onPress={openCreateModal}
         >
           <Ionicons name="add" size={16} color="#FFFFFF" />
-          <Text style={styles.createBtnText}>สร้างโฟลเดอร์</Text>
+          <Text style={styles.createBtnText}>{tr("สร้างโฟลเดอร์", "New folder")}</Text>
         </Pressable>
       </View>
 
@@ -315,7 +366,7 @@ export default function FoldersScreen() {
           <Ionicons name="search-outline" size={18} color={ink.inkStrong} />
           <TextInput
             style={styles.searchInput}
-            placeholder="ค้นหาชื่อโฟลเดอร์"
+            placeholder={tr("ค้นหาชื่อโฟลเดอร์", "Search folders")}
             placeholderTextColor={ink.inkSecondary}
             value={searchQuery}
             onChangeText={setSearchQuery}

@@ -1154,9 +1154,11 @@ export async function deleteLinkItem(itemId: string): Promise<ApiResult<JsonReco
 
 export async function refreshLinkPreview(
   itemId: string,
+  options?: { preserveTitle?: boolean },
 ): Promise<ApiResult<RefreshPreviewResponsePayload & Partial<MobileLinkItem>>> {
+  const querySuffix = options?.preserveTitle ? "?preserve_title=true" : "";
   return apiFetch<RefreshPreviewResponsePayload & Partial<MobileLinkItem>>(
-    `/api/items/${encodeURIComponent(itemId)}/refresh-preview`,
+    `/api/items/${encodeURIComponent(itemId)}/refresh-preview${querySuffix}`,
     {
       method: "POST",
       body: {},

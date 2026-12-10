@@ -16,6 +16,8 @@ import {
   formatThaiMonthYear,
   getDaysInMonth,
   stepYearMonth,
+  canEditItemContent,
+  canDeleteItem,
 } from "./state/store.js";
 import { apiClient } from "./services/apiClient.js";
 import {
@@ -31,6 +33,11 @@ import { supabaseAuth } from "./services/supabaseAuth.js";
 import { enableWebPush, disableWebPush } from "./services/pushClient.js";
 import { startRealtimeSync, stopRealtimeSync, refreshRealtimeAccessToken } from "./services/realtimeClient.js";
 import { icons, escHtml } from "./components/icons.js";
+import { getLang, setLang, pickLang } from "./i18n/index.js";
+
+if (typeof document !== "undefined" && document.documentElement) {
+  document.documentElement.lang = getLang();
+}
 import { renderPostMenuAndDialog } from "./screens/common.js";
 import {
   renderLoginScreen,
@@ -188,7 +195,7 @@ function renderViewportContent(state) {
   if (state.ui.viewportMode === "web") {
     return `
       ${renderWebView(state)}
-      ${state.ui.activeSheet ? `<div class="pc-modal-portal">${[renderPostMenuAndDialog(state.ui, state.data.links, state.data.folders), renderFolderSheets(state), renderSaveAndReminderSheets(state), renderProfileSheets(state)].join("")}</div>` : ""}
+      ${state.ui.activeSheet ? `<div class="pc-modal-portal">${[renderPostMenuAndDialog(state.ui, state.data.links, state.data.folders, state.data.user?.id), renderFolderSheets(state), renderSaveAndReminderSheets(state), renderProfileSheets(state)].join("")}</div>` : ""}
       ${state.ui.toast ? `<div class="toast-banner pc-toast-banner">${escHtml(state.ui.toast)}</div>` : ""}
     `;
   }
@@ -197,7 +204,7 @@ function renderViewportContent(state) {
   }
 
   const sheetsHtml = [
-    renderPostMenuAndDialog(state.ui, state.data.links, state.data.folders),
+    renderPostMenuAndDialog(state.ui, state.data.links, state.data.folders, state.data.user?.id),
     renderFolderSheets(state),
     renderSaveAndReminderSheets(state),
     renderProfileSheets(state),
@@ -436,13 +443,26 @@ function openSaveSheet(prefill = {}) {
   });
 }
 
+function clampReminderMonthAndDay(rawYm, rawDay) {
+  const todayIso = getBangkokTodayIso();
+  const todayYm = todayIso.slice(0, 7);
+  const todayDay = Number(todayIso.slice(8, 10)) || 1;
+  const ym = rawYm && rawYm >= todayYm ? rawYm : todayYm;
+  const maxDay = getDaysInMonth(ym);
+  let day = Math.min(Math.max(1, Number(rawDay || todayDay)), maxDay);
+  if (ym === todayYm && day < todayDay) {
+    day = todayDay;
+  }
+  return { ym, day };
+}
+
 function openReminderSheet(linkId) {
   const item = getLinkById(linkId) || store.state.data.links[0];
   if (!item) return;
   const todayIso = getBangkokTodayIso();
-  const ym = item.reminderDate ? item.reminderDate.slice(0, 7) : todayIso.slice(0, 7);
-  const rawDay = Number(item.reminderDate?.slice(8, 10)) || Number(todayIso.slice(8, 10)) || 1;
-  const day = Math.min(rawDay, getDaysInMonth(ym));
+  const initialYm = item.reminderDate ? item.reminderDate.slice(0, 7) : todayIso.slice(0, 7);
+  const initialDay = Number(item.reminderDate?.slice(8, 10)) || Number(todayIso.slice(8, 10)) || 1;
+  const { ym, day } = clampReminderMonthAndDay(initialYm, initialDay);
   store.state.ui.reminderScheduleType = item.scheduleType || "once";
   store.state.ui.reminderRepeatDays = item.repeatEveryDays || 3;
   store.openSheet({
@@ -746,7 +766,13 @@ appEl.addEventListener("change", async (e) => {
     store.state.api.useDevBypass = el.checked;
     store.emit();
   } else if (el.dataset.toggleSeen) {
-    apiClient.patchLink(el.dataset.toggleSeen, { status: el.checked ? "read" : "unread" });
+    const item = getLinkById(el.dataset.toggleSeen);
+    if (item && canEditItemContent(item, store.state.data.folders, store.state.data.user?.id)) {
+      apiClient.patchLink(el.dataset.toggleSeen, { status: el.checked ? "read" : "unread" });
+    } else {
+      el.checked = !el.checked;
+      store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+    }
   } else if (el.dataset.csvFolder !== undefined) {
     ui.csvExportFolderId = el.value || "all";
     store.emit();
@@ -977,8 +1003,12 @@ appEl.addEventListener("click", async (e) => {
       return;
     }
     if (act === "refresh-mcp-tokens") {
-      await apiClient.listMcpTokens();
-      store.showToast("รีเฟรชรายการ MCP Token แล้ว");
+      const res = await apiClient.listMcpTokens();
+      if (res?.ok) {
+        store.showToast("รีเฟรชรายการ MCP Token แล้ว");
+      } else {
+        store.showToast(res?.error || "โหลดรายการ MCP Token ไม่สำเร็จ");
+      }
       return;
     }
     if (act === "copy-mcp-raw-token") {
@@ -989,6 +1019,42 @@ appEl.addEventListener("click", async (e) => {
       }
       const copied = await copyText(raw);
       store.showToast(copied ? "คัดลอก MCP Token แล้ว" : "คัดลอกอัตโนมัติไม่สำเร็จ");
+      return;
+    }
+    if (act === "copy-mcp-config") {
+      const raw = (ui.latestMcpRawToken || store.state.api.mcpApiToken || "").trim();
+      if (!raw) {
+        store.showToast("กรุณาสร้าง Token ก่อนคัดลอก Config");
+        return;
+      }
+      const base = (store.state.api.baseUrl || "https://just-save-it-api.onrender.com").replace(/\/+$/, "");
+      const cfgSnippet = JSON.stringify(
+        {
+          mcpServers: {
+            sherlink: {
+              url: `${base}/mcp`,
+              headers: {
+                Authorization: `Bearer ${raw}`,
+              },
+            },
+          },
+        },
+        null,
+        2
+      );
+      const copied = await copyText(cfgSnippet);
+      store.showToast(copied ? "คัดลอก MCP Config (JSON) แล้ว" : "คัดลอกอัตโนมัติไม่สำเร็จ");
+      return;
+    }
+    if (act === "revoke-mcp-token") {
+      const tokId = d.id || d.tokenId;
+      if (!tokId) return;
+      const res = await apiClient.revokeMcpToken(tokId);
+      if (res?.ok) {
+        store.showToast("เพิกถอน MCP Token แล้ว");
+      } else {
+        store.showToast(res?.error || "เพิกถอน MCP Token ไม่สำเร็จ");
+      }
       return;
     }
     if (act === "connect-extension") {
@@ -1099,6 +1165,21 @@ appEl.addEventListener("click", async (e) => {
       }
       return;
     }
+    if (act === "set-ui-lang") {
+      const next = setLang(d.lang);
+      store.emit();
+      store.showToast(next === "en" ? "Switched language to English" : "เปลี่ยนภาษาเป็นภาษาไทยแล้ว");
+      return;
+    }
+    if (act === "reset-home-filters") {
+      ui.homeSearch = "";
+      ui.homeFilter = "all";
+      ui.homePlatformFilter = "all";
+      ui.homeContentTypeFilter = "all";
+      ui.filterDrawerOpen = false;
+      store.emit();
+      return;
+    }
     if (act === "set-auth-mode") {
       ui.authMode = d.mode || "login";
       ui.authError = null;
@@ -1149,11 +1230,15 @@ appEl.addEventListener("click", async (e) => {
     if (act === "paste-clipboard-url" && ui.activeSheet?.type === "saveLink") {
       let clip = "";
       try {
-        clip = await navigator.clipboard.readText();
+        clip = (await navigator.clipboard.readText()) || "";
       } catch {}
-      const pastedUrl = clip && clip.startsWith("http") ? clip : "https://www.instagram.com/reel/CafeChiangMai2026";
-      ui.activeSheet.draft.url = pastedUrl;
-      const pv = await apiClient.previewUrl(pastedUrl);
+      const trimmedClip = clip.trim();
+      if (!/^https?:\/\//i.test(trimmedClip)) {
+        store.showToast("ไม่พบลิงก์ในคลิปบอร์ด กรุณาวางลิงก์เอง (Ctrl+V)");
+        return;
+      }
+      ui.activeSheet.draft.url = trimmedClip;
+      const pv = await apiClient.previewUrl(trimmedClip);
       if (pv.ok && pv.data) {
         ui.activeSheet.draft.title = pv.data.title || ui.activeSheet.draft.title;
         ui.activeSheet.draft.platform = pv.data.platform || ui.activeSheet.draft.platform;
@@ -1203,6 +1288,11 @@ appEl.addEventListener("click", async (e) => {
     return;
     }
     if (act === "open-ai-confirm") {
+      const item = getLinkById(d.id || ui.activeLinkId);
+      if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
       ui.aiConfirmModalOpen = true;
       ui.aiSummaryStatus = "confirm";
       store.emit();
@@ -1268,6 +1358,10 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "toggle-note-edit") {
       const item = getLinkById(d.id || ui.activeLinkId);
+      if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
       ui.noteEditing = !ui.noteEditing;
       ui.noteDraft = item?.note || "";
       store.emit();
@@ -1275,6 +1369,12 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "save-note-inline") {
       const targetId = d.id || ui.activeLinkId;
+      const targetItem = getLinkById(targetId);
+      if (!targetItem || !canEditItemContent(targetItem, data.folders, data.user?.id)) {
+        ui.noteEditing = false;
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
       const updated = await apiClient.patchLink(targetId, { note: ui.noteDraft ?? "" });
       if (!updated) {
         store.showToast("บันทึกโน้ตไม่สำเร็จ กรุณาลองอีกครั้ง");
@@ -1290,6 +1390,11 @@ appEl.addEventListener("click", async (e) => {
       return;
     }
     if (act === "toggle-tag-popover") {
+      const item = getLinkById(d.id || ui.activeLinkId);
+      if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
       ui.tagPopoverOpen = !ui.tagPopoverOpen;
       ui.tagDraft = "";
       store.emit();
@@ -1297,6 +1402,10 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "add-tag-inline") {
       const item = getLinkById(d.id || ui.activeLinkId);
+      if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
       const raw = (d.tag || ui.tagDraft || "").trim();
       if (item && raw) {
         const formatted = raw.startsWith("#") ? raw : `#${raw}`;
@@ -1314,6 +1423,10 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "remove-tag-inline") {
       const item = getLinkById(d.id || ui.activeLinkId);
+      if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
       if (item && d.tag) {
         await apiClient.patchLink(item.id, { tags: item.tags.filter((t) => t !== d.tag) });
       }
@@ -1525,6 +1638,9 @@ appEl.addEventListener("click", async (e) => {
       ui.pcSection = d.pcSection;
       ui.notificationScreenOpen = d.pcSection === "notifications";
       store.emit();
+      if (d.pcSection === "security" && store.state.api.mode === "live" && store.state.data.user?.isAuthenticated) {
+        apiClient.listMcpTokens().catch(() => {});
+      }
     }
     return;
   }
@@ -1535,10 +1651,13 @@ appEl.addEventListener("click", async (e) => {
       navigateToLinkDetail(ui.activeLinkId, { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
       return;
     }
-    store.navigate(d.goScreen, {
+    const navOk = store.navigate(d.goScreen, {
       viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
       allowGuestSwitch: ui.authContext === "invite" || ["login", "emailLogin", "checkEmail"].includes(d.goScreen),
     });
+    if (navOk && d.goScreen === "security" && store.state.api.mode === "live" && store.state.data.user?.isAuthenticated) {
+      apiClient.listMcpTokens().catch(() => {});
+    }
     return;
   }
   if (d.openEditFolder) {
@@ -1836,6 +1955,10 @@ appEl.addEventListener("click", async (e) => {
   if (d.toggleFav) {
     const item = getLinkById(d.toggleFav);
     if (item) {
+      if (!canEditItemContent(item, data.folders, data.user?.id)) {
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
       const updated = await apiClient.patchLink(item.id, { favorite: !item.favorite });
       if (!updated) {
         store.showToast("อัปเดตรายการชื่นชอบไม่สำเร็จ");
@@ -2132,7 +2255,13 @@ appEl.addEventListener("click", async (e) => {
   }
   if (d.toggleSeen && target.tagName !== "INPUT") {
     const item = getLinkById(d.toggleSeen);
-    if (item) await apiClient.patchLink(item.id, { status: item.status === "read" ? "unread" : "read" });
+    if (item) {
+      if (!canEditItemContent(item, data.folders, data.user?.id)) {
+        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        return;
+      }
+      await apiClient.patchLink(item.id, { status: item.status === "read" ? "unread" : "read" });
+    }
     return;
   }
   if (d.runAiSummarize) {
@@ -2154,9 +2283,10 @@ appEl.addEventListener("click", async (e) => {
   if (d.calMonth && ui.activeSheet?.type === "reminder") {
     const curYm = ui.activeSheet.yearMonth || getBangkokTodayIso().slice(0, 7);
     const nextYm = stepYearMonth(curYm, Number(d.calMonth || 1));
-    ui.activeSheet.yearMonth = nextYm;
-    ui.activeSheet.monthLabel = formatThaiMonthYear(nextYm);
-    ui.activeSheet.day = Math.min(Number(ui.activeSheet.day || 1), getDaysInMonth(nextYm));
+    const { ym, day } = clampReminderMonthAndDay(nextYm, ui.activeSheet.day || 1);
+    ui.activeSheet.yearMonth = ym;
+    ui.activeSheet.monthLabel = formatThaiMonthYear(ym);
+    ui.activeSheet.day = day;
     store.emit();
     return;
   }
@@ -2487,6 +2617,18 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.toggleNotifSetting) {
+    if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+      data.user.notificationsEnabled = false;
+      store.save();
+      store.emit();
+      store.showToast(
+        pickLang(
+          "เบราว์เซอร์บล็อกการแจ้งเตือนไว้ — กรุณาอนุญาตในการตั้งค่าไซต์",
+          "Notifications are blocked in browser site settings",
+        ),
+      );
+      return;
+    }
     const nextEnabled = !data.user.notificationsEnabled;
     data.user.notificationsEnabled = nextEnabled;
     store.save();

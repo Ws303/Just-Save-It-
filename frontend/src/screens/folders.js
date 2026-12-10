@@ -6,6 +6,7 @@
  */
 import { icons, escHtml, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
 import { COVER_CHOICES } from "../data/seed.js";
+import { getAvatarInitial, pickLang, t } from "../i18n/index.js";
 import { filterLinks, getFolderById, getFolderCount, buildFolderInviteUrl, sortFolderLinksPinnedFirst } from "../state/store.js";
 import { renderBottomNav, renderFilterChips, renderLinkCard } from "./common.js";
 
@@ -148,7 +149,10 @@ export function renderFolderDetailLinksInner(state, folderOverride = null) {
   if (!folder) return "";
   const folderLinks = getLinksForFolderDetail(state, folder);
   const filtered = sortFolderLinksPinnedFirst(
-    filterLinks(folderLinks, state.ui.folderDetailSearch, state.ui.folderDetailFilter)
+    filterLinks(folderLinks, state.ui.folderDetailSearch, state.ui.folderDetailFilter, {
+      platform: state.ui.folderPlatformFilter || "all",
+      contentType: state.ui.folderContentTypeFilter || "all",
+    })
   );
   return filtered.length === 0
     ? `<div class="ai-summary-card" style="text-align:center;color:var(--ink-secondary);">
@@ -163,10 +167,10 @@ export function renderFoldersScreen(state) {
   return `
     <div class="screen-scroll with-nav-pad">
       <div class="home-topbar">
-        <h1 class="brand-heading">โฟลเดอร์</h1>
+        <h1 class="brand-heading">${escHtml(t("navFolders"))}</h1>
         <button type="button" class="btn-accent-pill" data-open-create-folder="1">
           ${icons.plus(16)}
-          <span>สร้างโฟลเดอร์</span>
+          <span>${escHtml(pickLang("สร้างโฟลเดอร์", "New folder"))}</span>
         </button>
       </div>
 
@@ -175,13 +179,13 @@ export function renderFoldersScreen(state) {
           <span style="color:var(--ink-strong);display:inline-flex;">${icons.search(18)}</span>
           <input
             type="search"
-            placeholder="ค้นหาชื่อโฟลเดอร์"
+            placeholder="${escHtml(pickLang("ค้นหาชื่อโฟลเดอร์", "Search folders"))}"
             value="${escHtml(state.ui.folderSearch)}"
             data-search-input="folders"
           />
         </div>
 
-        <h2 class="section-title">โฟลเดอร์ทั้งหมด</h2>
+        <h2 class="section-title">${escHtml(t("allFolders"))}</h2>
 
         <div class="folder-grid" data-search-list-host="mobile-folders">
           ${renderFoldersGridInner(state)}
@@ -242,14 +246,11 @@ export function renderFolderDetailScreen(state) {
       </div>
 
       ${isWatchLater ? "" : (() => {
-        const userInitial = (state.data.user?.displayName || state.data.user?.email || "U")
-          .trim()
-          .charAt(0)
-          .toUpperCase() || "U";
+        const userInitial = getAvatarInitial(state.data.user?.displayName, state.data.user?.email || "U");
         const initials = cached.length
-          ? cached.slice(0, 3).map((m) => (m.display_name || m.email || m.user_id || "U").trim().charAt(0).toUpperCase())
+          ? cached.slice(0, 3).map((m) => getAvatarInitial(m.display_name, m.email || m.user_id || "U"))
           : folder.sharedUsers?.length
-            ? folder.sharedUsers.slice(0, 3).map((u) => String(u).trim().charAt(0).toUpperCase())
+            ? folder.sharedUsers.slice(0, 3).map((u) => getAvatarInitial(String(u)))
             : [userInitial];
         return `
       <div class="shared-bar">
@@ -311,11 +312,11 @@ export function renderFolderSheets(state) {
         <div class="bottom-sheet figma-white-sheet" data-node-id="319:4659">
           <div class="figma-sheet-handle"></div>
           <h3 class="figma-add-sheet-title" style="font-size:22px;">
-            ${isEdit ? "แก้ไขโฟลเดอร์" : "สร้างโฟลเดอร์"}
+            ${isEdit ? escHtml(pickLang("แก้ไขโฟลเดอร์", "Edit folder")) : escHtml(t("createFolder"))}
           </h3>
 
           <div class="figma-sheet-field">
-            <label class="figma-sheet-label">ชื่อโฟลเดอร์</label>
+            <label class="figma-sheet-label">${escHtml(t("folderName"))}</label>
             <div class="figma-url-control">
               <input
                 type="text"
@@ -393,13 +394,13 @@ export function renderFolderSheets(state) {
           </div>
 
           <div class="figma-reminder-actions">
-            <button type="button" class="figma-btn-outline-48" data-close-sheet="1">ยกเลิก</button>
-            <button type="button" class="figma-btn-red-48" data-save-folder-sheet="1" ${state.ui.folderCoverUploading ? "disabled" : ""}>${state.ui.folderCoverUploading ? "กำลังอัปโหลด…" : isEdit ? "บันทึก" : "สร้างโฟลเดอร์"}</button>
+            <button type="button" class="figma-btn-outline-48" data-close-sheet="1">${escHtml(t("cancel"))}</button>
+            <button type="button" class="figma-btn-red-48" data-save-folder-sheet="1" ${state.ui.folderCoverUploading ? "disabled" : ""}>${state.ui.folderCoverUploading ? escHtml(pickLang("กำลังอัปโหลด…", "Uploading…")) : isEdit ? escHtml(pickLang("บันทึก", "Save")) : escHtml(t("createFolder"))}</button>
           </div>
           ${
             isEdit
               ? `<button type="button" class="figma-btn-outline-48 full" style="color:var(--theme-accent-text);border-color:var(--theme-soft-border);" data-confirm-delete-folder="${escHtml(sheet.folderId)}">
-                   ลบโฟลเดอร์นี้
+                   ${escHtml(pickLang("ลบโฟลเดอร์นี้", "Delete folder"))}
                  </button>`
               : ""
           }

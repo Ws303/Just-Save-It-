@@ -30,6 +30,7 @@ import {
 import { ShareSheetLoginModal } from "../src/components/ShareSheetLoginModal";
 import type { AppInkPalette, AppTheme } from "../src/figmaTheme";
 import { useAppColors } from "../src/useAppColors";
+import { useI18n } from "../src/useI18n";
 import { parseOAuthCallbackUrl, setShareSheetLoginFlowActive } from "../src/shareIntent";
 import {
   getDebugBannerEnabled,
@@ -53,6 +54,7 @@ export default function LoginScreen() {
   }>();
   const [shareDismissed, setShareDismissed] = useState(false);
   const { ink, theme, isDark } = useAppColors();
+  const { lang, setLang, t, tr } = useI18n();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
   const [viewMode, setViewMode] = useState<AuthViewMode>("landing");
   const [email, setEmail] = useState("");
@@ -285,11 +287,28 @@ export default function LoginScreen() {
           style={[
             styles.landingStage,
             {
-              paddingTop: Math.max(56, insets.top + 36),
+              paddingTop: Math.max(16, insets.top + 8),
               paddingBottom: Math.max(32, insets.bottom + 20),
             },
           ]}
         >
+          <View style={styles.langPillRow}>
+            <View style={styles.langPill}>
+              <Pressable
+                style={[styles.langOpt, lang === "th" && { backgroundColor: theme.accent }]}
+                onPress={() => void setLang("th")}
+              >
+                <Text style={[styles.langOptText, lang === "th" && { color: "#FFFFFF" }]}>TH</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.langOpt, lang === "en" && { backgroundColor: theme.accent }]}
+                onPress={() => void setLang("en")}
+              >
+                <Text style={[styles.langOptText, lang === "en" && { color: "#FFFFFF" }]}>EN</Text>
+              </Pressable>
+            </View>
+          </View>
+
           <View style={styles.landingHero}>
             <Image
               source={require("../assets/figma/login-cherry-illustration.png")}
@@ -308,7 +327,7 @@ export default function LoginScreen() {
                 resizeMode="contain"
               />
             </Pressable>
-            <Text style={styles.landingSubtitle}>Save, organize, and share what you love.</Text>
+            <Text style={styles.landingSubtitle}>{t("brandSlogan")}</Text>
           </View>
 
           <View style={styles.landingBottom}>
@@ -321,7 +340,7 @@ export default function LoginScreen() {
                 onPress={() => switchView("email")}
               >
                 <Ionicons name="mail-outline" size={20} color="#FFFFFF" />
-                <Text style={styles.redPillText}>เข้าสู่ระบบด้วยอีเมล</Text>
+                <Text style={styles.redPillText}>{t("signInWithEmail")}</Text>
               </Pressable>
 
               <Pressable
@@ -338,16 +357,16 @@ export default function LoginScreen() {
                       style={styles.googleIcon}
                       resizeMode="contain"
                     />
-                    <Text style={styles.googlePillText}>ดำเนินการต่อด้วย Google</Text>
+                    <Text style={styles.googlePillText}>{t("continueWithGoogle")}</Text>
                   </>
                 )}
               </Pressable>
             </View>
 
             <View style={styles.footerRow}>
-              <Text style={styles.footerHint}>ยังไม่มีบัญชีใช่ไหม?</Text>
+              <Text style={styles.footerHint}>{t("noAccountYet")}</Text>
               <Pressable onPress={() => switchView("signup")}>
-                <Text style={styles.footerLink}>สมัครใช้งาน</Text>
+                <Text style={styles.footerLink}>{t("signUp")}</Text>
               </Pressable>
             </View>
           </View>
@@ -378,7 +397,7 @@ export default function LoginScreen() {
             onPress={() => switchView(viewMode === "forgot" ? "email" : "landing")}
           >
             <Ionicons name="chevron-back" size={20} color={ink.inkPrimary} />
-            <Text style={styles.backText}>กลับ</Text>
+            <Text style={styles.backText}>{t("back")}</Text>
           </Pressable>
         </View>
 
@@ -391,17 +410,17 @@ export default function LoginScreen() {
           <Text style={styles.smWordmark}>Sherlink</Text>
           <Text style={styles.formTitle}>
             {viewMode === "signup"
-              ? "สมัครใช้งาน"
+              ? t("signUp")
               : viewMode === "forgot"
-                ? "ลืมรหัสผ่าน?"
-                : "เข้าสู่ระบบด้วยอีเมล"}
+                ? tr("ลืมรหัสผ่าน?", "Forgot password?")
+                : t("signInWithEmail")}
           </Text>
           <Text style={styles.formSub}>
             {viewMode === "signup"
-              ? "สร้างบัญชีเพื่อเริ่มบันทึกลิงก์และแชร์กับเพื่อน"
+              ? tr("สร้างบัญชีเพื่อเริ่มบันทึกลิงก์และแชร์กับเพื่อน", "Create an account to save and share links.")
               : viewMode === "forgot"
-                ? "กรอกอีเมลที่ใช้สมัคร ระบบจะส่งลิงก์ตั้งรหัสผ่านใหม่ให้คุณ"
-                : "กรอกอีเมลและรหัสผ่านของคุณเพื่อใช้งานต่อ"}
+                ? tr("กรอกอีเมลที่ใช้สมัคร ระบบจะส่งลิงก์ตั้งรหัสผ่านใหม่ให้คุณ", "Enter your email and we'll send a password reset link.")
+                : tr("กรอกอีเมลและรหัสผ่านของคุณเพื่อใช้งานต่อ", "Enter your email and password to continue.")}
           </Text>
         </View>
 
@@ -783,5 +802,32 @@ const createStyles = (ink: AppInkPalette, theme: AppTheme, isDark: boolean) =>
     },
     formSubmitBtn: {
       marginTop: 6,
+    },
+    langPillRow: {
+      alignSelf: "flex-end",
+      marginBottom: 8,
+    },
+    langPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      padding: 3,
+      borderRadius: 999,
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.borderCard,
+      gap: 2,
+    },
+    langOpt: {
+      minWidth: 38,
+      minHeight: 30,
+      paddingHorizontal: 10,
+      borderRadius: 999,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    langOptText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: ink.inkSecondary,
     },
   });

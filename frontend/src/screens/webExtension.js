@@ -3,7 +3,9 @@
  * + E1 Browser Extension Quick Save Popup (51:248).
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
+import { getAvatarInitial, pickLang, t } from "../i18n/index.js";
 import {
+  canEditItemContent,
   filterLinks,
   formatPlatformDisplayName,
   getFolderById,
@@ -13,7 +15,12 @@ import {
 } from "../state/store.js";
 import { renderWebAuthView } from "./auth.js";
 import { renderNotificationsFullScreen } from "./home.js";
-import { renderLinkCard } from "./common.js";
+import {
+  renderFilterChips,
+  renderLinkCard,
+  renderAdvancedFilterToggle,
+  renderAdvancedFilterDrawer,
+} from "./common.js";
 import { renderAiPanelBody } from "./ai.js";
 import {
   WATCH_LATER_FOLDER_ID,
@@ -114,10 +121,10 @@ function renderDesktopFolderCard(folder, allLinks, activeFolderId, options = {})
 
 function renderDesktopFilterPills(activeFilter, scope, state = null) {
   const chips = [
-    { id: "all", label: "ทั้งหมด" },
-    { id: "unread", label: "ยังไม่ได้ดู" },
-    { id: "read", label: "ดูแล้ว" },
-    { id: "favorite", label: "ชื่นชอบ", cherry: true },
+    { id: "all", label: t("filterAll") },
+    { id: "unread", label: t("filterUnviewed") },
+    { id: "read", label: t("filterViewed") },
+    { id: "favorite", label: t("navFavorites"), cherry: true },
   ];
   const drawerScope = scope === "dark" ? "folder" : "home";
   return `
@@ -136,7 +143,9 @@ function renderDesktopFilterPills(activeFilter, scope, state = null) {
         </button>`
         )
         .join("")}
+      ${state ? renderAdvancedFilterToggle(drawerScope, state) : ""}
     </div>
+    ${state ? renderAdvancedFilterDrawer(drawerScope, state) : ""}
   `;
 }
 
@@ -169,6 +178,7 @@ function renderDesktopLinkDetail(state) {
   const navIds = resolveDetailNavIds(state);
   const idx = Math.max(0, navIds.indexOf(item.id));
   const isSeen = item.status === "read";
+  const canEdit = canEditItemContent(item, state.data.folders, state.data.user?.id);
   const folderLabel = ui.detailContextLabel || folder?.name || "ยังไม่จัดหมวด";
 
   return `
@@ -249,21 +259,25 @@ function renderDesktopLinkDetail(state) {
             </button>
             <div style="display:flex;align-items:center;gap:6px;">
               ${
-                canPinItemInFolder(item, state.data.folders)
+                canEdit && canPinItemInFolder(item, state.data.folders)
                   ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${item.isPinned ? "ถอนหมุด" : "ปักหมุด"}">
                        ${icons.pin(16)}
                      </button>`
                   : ""
               }
-              <button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
-                ${icons.cherry(18)}
-              </button>
+              ${
+                canEdit
+                  ? `<button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="${escHtml(t("navFavorites"))}">
+                       ${icons.cherry(18)}
+                     </button>`
+                  : `<span class="shared-engagement-role-badge">${escHtml(pickLang("ดูอย่างเดียว", "View only"))}</span>`
+              }
               <button
                 type="button"
                 class="link-more-btn"
                 data-open-post-menu="${escHtml(item.id)}"
                 ${item.folderId ? `data-menu-folder="${escHtml(item.folderId)}"` : ""}
-                title="เมนูโพสต์"
+                title="${escHtml(pickLang("เมนูโพสต์", "Post menu"))}"
               >
                 ${icons.kebab(17)}
               </button>
@@ -272,58 +286,86 @@ function renderDesktopLinkDetail(state) {
 
           <div class="figma-detail-status-block">
             <div class="figma-detail-status-row">
-              <span class="figma-detail-sec-label">สถานะการรับชม</span>
-              <button
-                type="button"
-                class="figma-detail-status-toggle ${isSeen ? "seen" : "unseen"}"
-                data-toggle-seen="${escHtml(item.id)}"
-              >
-                ${
-                  isSeen
-                    ? `<span class="seen-check">${icons.check(12)}</span><span>ดูแล้ว</span><span class="swap-arrows">⇄</span>`
-                    : `<span>ยังไม่ดู</span><span class="swap-arrows">⇄</span>`
-                }
-              </button>
+              <span class="figma-detail-sec-label">${escHtml(t("viewStatus"))}</span>
+              ${
+                canEdit
+                  ? `<button
+                       type="button"
+                       class="figma-detail-status-toggle ${isSeen ? "seen" : "unseen"}"
+                       data-toggle-seen="${escHtml(item.id)}"
+                     >
+                       ${
+                         isSeen
+                           ? `<span class="seen-check">${icons.check(12)}</span><span>${escHtml(t("filterViewed"))}</span><span class="swap-arrows">⇄</span>`
+                           : `<span>${escHtml(t("filterUnviewed"))}</span><span class="swap-arrows">⇄</span>`
+                       }
+                     </button>`
+                  : `<span class="figma-detail-status-toggle ${isSeen ? "seen" : "unseen"}" aria-readonly="true" style="cursor:default;">
+                       ${
+                         isSeen
+                           ? `<span class="seen-check">${icons.check(12)}</span><span>${escHtml(t("filterViewed"))}</span>`
+                           : `<span>${escHtml(t("filterUnviewed"))}</span>`
+                       }
+                     </span>`
+              }
             </div>
 
             <div class="figma-detail-tags-row">
               ${(item.tags || [])
                 .map(
-                  (tag) => `
-                <button
-                  type="button"
-                  class="figma-detail-tag-pill"
-                  data-action="remove-tag-inline"
-                  data-id="${escHtml(item.id)}"
-                  data-tag="${escHtml(tag)}"
-                  title="แตะเพื่อลบแท็ก"
-                >
-                  ${escHtml(tag.startsWith("#") ? tag : `#${tag}`)} ×
-                </button>`
+                  (tag) =>
+                    canEdit
+                      ? `<button
+                           type="button"
+                           class="figma-detail-tag-pill"
+                           data-action="remove-tag-inline"
+                           data-id="${escHtml(item.id)}"
+                           data-tag="${escHtml(tag)}"
+                           title="แตะเพื่อลบแท็ก"
+                         >
+                           ${escHtml(tag.startsWith("#") ? tag : `#${tag}`)} ×
+                         </button>`
+                      : `<span class="figma-detail-tag-pill" style="cursor:default;">
+                           ${escHtml(tag.startsWith("#") ? tag : `#${tag}`)}
+                         </span>`
                 )
                 .join("")}
-              <button type="button" class="figma-detail-add-tag-btn" data-action="toggle-tag-popover">
-                + เพิ่มแท็ก
-              </button>
+              ${
+                canEdit
+                  ? `<button type="button" class="figma-detail-add-tag-btn" data-action="toggle-tag-popover">
+                       + เพิ่มแท็ก
+                     </button>`
+                  : ""
+              }
             </div>
           </div>
 
           <div class="figma-detail-note-block">
             <div class="figma-detail-note-head">
               <span class="figma-detail-sec-label">โน้ตของฉัน</span>
-              <button type="button" class="figma-detail-edit-pill" data-action="toggle-note-edit" data-id="${escHtml(item.id)}">
-                แก้ไข
-              </button>
+              ${
+                canEdit
+                  ? `<button type="button" class="figma-detail-edit-pill" data-action="toggle-note-edit" data-id="${escHtml(item.id)}">
+                       แก้ไข
+                     </button>`
+                  : ""
+              }
             </div>
-            <div
-              class="figma-detail-note-box ${item.note ? "has-note" : ""}"
-              role="button"
-              tabindex="0"
-              data-action="toggle-note-edit"
-              data-id="${escHtml(item.id)}"
-            >
-              ${item.note ? escHtml(item.note) : `<span class="placeholder">เพิ่มโน้ต…</span>`}
-            </div>
+            ${
+              canEdit
+                ? `<div
+                     class="figma-detail-note-box ${item.note ? "has-note" : ""}"
+                     role="button"
+                     tabindex="0"
+                     data-action="toggle-note-edit"
+                     data-id="${escHtml(item.id)}"
+                   >
+                     ${item.note ? escHtml(item.note) : `<span class="placeholder">เพิ่มโน้ต…</span>`}
+                   </div>`
+                : `<div class="figma-detail-note-box ${item.note ? "has-note" : ""}" style="cursor:default;">
+                     ${item.note ? escHtml(item.note) : `<span class="placeholder">ยังไม่มีโน้ต</span>`}
+                   </div>`
+            }
           </div>
 
           ${renderOriginalDescriptionBlock(item, ui)}
@@ -336,15 +378,17 @@ function renderDesktopLinkDetail(state) {
                 <div class="figma-detail-ai-card-head">
                   <span class="ai-ico">${icons.bot(18)}</span>
                   <strong>สรุปจากต้นฉบับ</strong>
-                  <button type="button" class="figma-detail-ai-rerun" data-action="open-ai-confirm">สรุปใหม่</button>
+                  ${canEdit ? `<button type="button" class="figma-detail-ai-rerun" data-action="open-ai-confirm">สรุปใหม่</button>` : ""}
                 </div>
                 <p class="figma-detail-ai-card-body">${escHtml(item.aiSummary)}</p>
               </div>`
-                : `
+                : canEdit
+                  ? `
               <button type="button" class="figma-detail-ai-trigger" data-action="open-ai-confirm">
                 <span class="ai-ico">${icons.bot(18)}</span>
                 <span>สรุปด้วย AI</span>
               </button>`
+                  : ""
             }
           </div>
 
@@ -370,18 +414,32 @@ function renderDesktopLinkDetail(state) {
 export function renderPcHomeLinksSectionInner(state) {
   const { links } = state.data;
   const { ui } = state;
-  const visibleLinks = filterLinks(links, ui.homeSearch, ui.homeFilter);
+  const hasFilters = Boolean(
+    ui.homeSearch ||
+      (ui.homeFilter && ui.homeFilter !== "all") ||
+      (ui.homePlatformFilter && ui.homePlatformFilter !== "all") ||
+      (ui.homeContentTypeFilter && ui.homeContentTypeFilter !== "all")
+  );
+  const visibleLinks = filterLinks(links, ui.homeSearch, ui.homeFilter, {
+    platform: ui.homePlatformFilter || "all",
+    contentType: ui.homeContentTypeFilter || "all",
+  });
+  const isLibraryEmpty = links.length === 0;
   return `
     <div class="pc-section-head">
-      <h2>บันทึกล่าสุด</h2>
-      <span class="figma-section-hint">${visibleLinks.length} รายการ</span>
+      <h2>${escHtml(t("recentlySaved"))}</h2>
+      <span class="figma-section-hint">${visibleLinks.length} ${escHtml(pickLang("รายการ", "items"))}</span>
     </div>
     ${
       visibleLinks.length === 0
         ? `<div class="figma-empty-state">
              <div class="figma-empty-icon">${icons.bookmarkSolid(22)}</div>
-             <p>ไม่พบลิงก์ที่ตรงกับเงื่อนไข</p>
-             <button type="button" class="figma-primary-btn compact" data-open-save-sheet="1">+ เพิ่มลิงก์</button>
+             <p>${isLibraryEmpty ? escHtml(pickLang("ยังไม่มีลิงก์ที่บันทึกไว้", "No saved links yet")) : escHtml(pickLang("ไม่พบลิงก์ที่ตรงกับเงื่อนไข", "No links match these filters"))}</p>
+             ${
+               isLibraryEmpty || !hasFilters
+                 ? `<button type="button" class="figma-primary-btn compact" data-open-save-sheet="1">+ ${escHtml(t("navAddLink"))}</button>`
+                 : `<button type="button" class="btn-outline-pill" data-action="reset-home-filters">${escHtml(pickLang("ล้างตัวกรอง", "Reset filters"))}</button>`
+             }
            </div>`
         : `<div class="pc-link-grid">
              ${visibleLinks.map((item) => renderLinkCard(item, { variant: "pc-row" })).join("")}
@@ -433,7 +491,10 @@ export function renderPcFolderDetailLinksInner(state, folderOverride = null) {
   if (!activeFolder) return "";
   const folderLinks = getLinksForFolderDetail(state, activeFolder);
   const filteredFolderLinks = sortFolderLinksPinnedFirst(
-    filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter)
+    filterLinks(folderLinks, ui.folderDetailSearch, ui.folderDetailFilter, {
+      platform: ui.folderPlatformFilter || "all",
+      contentType: ui.folderContentTypeFilter || "all",
+    })
   );
   return filteredFolderLinks.length === 0
     ? `<div class="figma-empty-state">
@@ -459,7 +520,7 @@ export function renderPcFavoriteListInner(state) {
   return favLinks.length === 0
     ? `<div class="figma-empty-state">
          <div class="figma-empty-icon">${icons.cherry(22)}</div>
-         <p>ยังไม่มีลิงก์ที่ชื่นชอบ — กดไอคอนเชอร์รี่บนการ์ดเพื่อบันทึกไว้ที่นี่</p>
+         <p>${escHtml(pickLang("ยังไม่มีลิงก์ที่ชื่นชอบ — กดไอคอนเชอร์รี่บนการ์ดเพื่อบันทึกไว้ที่นี่", "No favorites yet — tap the cherry icon on any card to save it here."))}</p>
        </div>`
     : `<div class="pc-link-grid">
          ${favLinks.map((item) => renderLinkCard(item, { variant: "pc-row", selected: ui.activeLinkId === item.id })).join("")}
@@ -475,10 +536,11 @@ export function renderWebView(state) {
   const links = state.data.links || [];
   const ui = state.ui;
   const user = state.data.user || {};
-  const displayName = user.displayName || user.email?.split("@")[0] || "ผู้ใช้งาน";
-  const userInitial = displayName.trim().charAt(0).toUpperCase() || "U";
+  const displayName = user.displayName || user.email?.split("@")[0] || pickLang("ผู้ใช้งาน", "User");
+  const userInitial = getAvatarInitial(displayName, user.email || "U");
   const activeFolder = resolveFolderDetailTarget(state);
   const unreadNotifications = (state.data.notifications || []).filter((n) => n.unread).length;
+  const unreadLinksCount = links.filter((it) => it.status !== "read").length;
   const nonUncatFolders = folders.filter((f) => f.name !== "ยังไม่จัดหมวด" && f.name !== "รวมไว้ดูทีหลัง");
 
   const section =
@@ -499,10 +561,10 @@ export function renderWebView(state) {
     mainContent = `
       <header class="pc-main-header">
         <div class="pc-main-title-wrap">
-          <h1 class="pc-main-title">ลิงก์ที่บันทึกไว้</h1>
+          <h1 class="pc-main-title">${escHtml(t("savedLinks"))}</h1>
         </div>
         <div class="pc-main-actions">
-          <button type="button" class="figma-bell-btn pc-bell-circle" data-pc-section="notifications" title="การแจ้งเตือน">
+          <button type="button" class="figma-bell-btn pc-bell-circle" data-pc-section="notifications" title="${escHtml(t("notifications"))}">
             ${icons.bell(19)}
             ${unreadNotifications > 0 ? `<span class="figma-bell-dot"></span>` : ""}
           </button>
@@ -514,7 +576,7 @@ export function renderWebView(state) {
           <span class="figma-search-icon">${icons.search(17)}</span>
           <input
             type="search"
-            placeholder="ค้นหาลิงก์ โฟลเดอร์ หรือแท็ก..."
+            placeholder="${escHtml(t("searchLinksPlaceholder"))}"
             value="${escHtml(ui.homeSearch || "")}"
             data-search-input="home"
           />
@@ -522,23 +584,27 @@ export function renderWebView(state) {
         ${renderDesktopFilterPills(ui.homeFilter || "all", "home", state)}
       </div>
 
-      <div class="pc-resume-banner lavender-figma" data-node-id="383:9129">
-        <div class="pc-resume-copy">
-          <strong>กลับมาดู<br />สิ่งที่บันทึกไว้กันเถอะ</strong>
-          <button type="button" class="pc-resume-cta cream-pill" data-open-preview="1">
-            <span>ดูรายการที่ยังไม่ได้ดู</span>
-            ${icons.chevronRight(14)}
-          </button>
-        </div>
-        <div class="pc-resume-mascot">
-          <img src="./assets/icons/home-cherry-mascot.svg" alt="Sherlink mascot" />
-        </div>
-      </div>
+      ${
+        links.length > 0 && unreadLinksCount > 0
+          ? `<div class="pc-resume-banner lavender-figma" data-node-id="383:9129">
+               <div class="pc-resume-copy">
+                 <strong>${pickLang("กลับมาดู<br />สิ่งที่บันทึกไว้กันเถอะ", "Revisit your<br />saved links")}</strong>
+                 <button type="button" class="pc-resume-cta cream-pill" data-open-preview="1">
+                   <span>${escHtml(t("seeUnviewedLinks"))}</span>
+                   ${icons.chevronRight(14)}
+                 </button>
+               </div>
+               <div class="pc-resume-mascot">
+                 <img src="./assets/icons/home-cherry-mascot.svg" alt="Sherlink mascot" />
+               </div>
+             </div>`
+          : ""
+      }
 
       <section class="pc-section">
         <div class="pc-section-head">
-          <h2>โฟลเดอร์ของฉัน</h2>
-          <button type="button" class="pc-section-link" data-pc-section="folders">ดูทั้งหมด ${icons.chevronRight(14)}</button>
+          <h2>${escHtml(t("myFolders"))}</h2>
+          <button type="button" class="pc-section-link" data-pc-section="folders">${escHtml(t("viewAll"))} ${icons.chevronRight(14)}</button>
         </div>
         <div class="pc-folders-grid">
           ${
@@ -576,13 +642,13 @@ export function renderWebView(state) {
     mainContent = `
       <header class="pc-main-header">
         <div class="pc-main-title-wrap">
-          <h1 class="pc-main-title">โฟลเดอร์</h1>
-          <span class="pc-main-sub">จัดกลุ่มลิงก์และแชร์กับเพื่อน</span>
+          <h1 class="pc-main-title">${escHtml(t("navFolders"))}</h1>
+          <span class="pc-main-sub">${escHtml(pickLang("จัดกลุ่มลิงก์และแชร์กับเพื่อน", "Organize links and collaborate with friends"))}</span>
         </div>
         <div class="pc-main-actions">
           <button type="button" class="figma-add-pill-btn" data-open-create-folder="1">
             ${icons.plus(16)}
-            <span>สร้างโฟลเดอร์</span>
+            <span>${escHtml(pickLang("สร้างโฟลเดอร์", "New folder"))}</span>
           </button>
         </div>
       </header>
@@ -591,7 +657,7 @@ export function renderWebView(state) {
         <span class="figma-search-icon">${icons.search(17)}</span>
         <input
           type="search"
-          placeholder="ค้นหาชื่อโฟลเดอร์"
+          placeholder="${escHtml(t("searchFoldersPlaceholder"))}"
           value="${escHtml(ui.folderSearch || "")}"
           data-search-input="folders"
         />
@@ -604,8 +670,8 @@ export function renderWebView(state) {
   } else if (section === "folderDetail") {
     if (!activeFolder) {
       mainContent = `
-        <button type="button" class="pc-folder-back-title" data-pc-section="folders">${icons.back(20)}<span>กลับไปหน้าโฟลเดอร์</span></button>
-        <div class="figma-empty-state"><p>ยังไม่มีโฟลเดอร์</p></div>
+        <button type="button" class="pc-folder-back-title" data-pc-section="folders">${icons.back(20)}<span>${escHtml(pickLang("กลับไปหน้าโฟลเดอร์", "Back to folders"))}</span></button>
+        <div class="figma-empty-state"><p>${escHtml(pickLang("ยังไม่มีโฟลเดอร์", "No folders yet"))}</p></div>
       `;
     } else {
       const isWatchLater = isWatchLaterFolder(activeFolder);
@@ -615,9 +681,9 @@ export function renderWebView(state) {
         isWatchLater ? null : (state.ui.folderMembers?.[activeFolder.id] || null),
       );
       const initials = cachedMembers.length
-        ? cachedMembers.slice(0, 3).map((m) => (m.display_name || m.email || m.user_id || "U").trim().charAt(0).toUpperCase())
+        ? cachedMembers.slice(0, 3).map((m) => getAvatarInitial(m.display_name, m.email || m.user_id || "U"))
         : activeFolder.sharedUsers?.length
-          ? activeFolder.sharedUsers.slice(0, 3).map((u) => String(u).trim().charAt(0).toUpperCase())
+          ? activeFolder.sharedUsers.slice(0, 3).map((u) => getAvatarInitial(String(u)))
           : [userInitial];
 
       mainContent = `
@@ -630,7 +696,7 @@ export function renderWebView(state) {
             isOwner && !isWatchLater
               ? `<div class="pc-main-actions">
                    <button type="button" class="pc-invite-btn" data-open-invite-sheet="${escHtml(activeFolder.id)}">
-                     <span>เชิญเพื่อน</span>
+                     <span>${escHtml(pickLang("เชิญเพื่อน", "Invite friends"))}</span>
                    </button>
                  </div>`
               : ""
@@ -691,8 +757,8 @@ export function renderWebView(state) {
     mainContent = `
       <header class="pc-main-header">
         <div class="pc-main-title-wrap">
-          <h1 class="pc-main-title">ชื่นชอบ</h1>
-          <span class="pc-main-sub">รายการลิงก์ที่คุณปักหมุดหัวใจไว้ (<span data-search-count="pc-favorite">${favLinks.length}</span>)</span>
+          <h1 class="pc-main-title">${escHtml(t("navFavorites"))}</h1>
+          <span class="pc-main-sub">${escHtml(pickLang("รายการลิงก์ที่คุณปักหมุดหัวใจไว้", "Your favorite saved links"))} (<span data-search-count="pc-favorite">${favLinks.length}</span>)</span>
         </div>
       </header>
 
@@ -700,7 +766,7 @@ export function renderWebView(state) {
         <span class="figma-search-icon">${icons.search(17)}</span>
         <input
           type="search"
-          placeholder="ค้นหาในรายการชื่นชอบ"
+          placeholder="${escHtml(pickLang("ค้นหาในรายการชื่นชอบ", "Search favorites"))}"
           value="${escHtml(ui.homeSearch || "")}"
           data-search-input="home"
         />
@@ -716,7 +782,7 @@ export function renderWebView(state) {
     mainContent = `
       <button type="button" class="pc-back-link-btn" data-pc-section="home">
         ${icons.back(16)}
-        <span>กลับหน้าหลัก</span>
+        <span>${escHtml(pickLang("กลับหน้าหลัก", "Back to home"))}</span>
       </button>
       <div class="pc-panel-card full">
         ${renderSavedPreviewScreen(state)}
@@ -732,8 +798,8 @@ export function renderWebView(state) {
     mainContent = `
       <header class="pc-main-header">
         <div class="pc-main-title-wrap">
-          <h1 class="pc-main-title">การเชื่อมต่อ AI</h1>
-          <span class="pc-main-sub">ใช้ Built-in Free Tier หรือเชื่อมต่อ API Key ของคุณเอง (BYOK)</span>
+          <h1 class="pc-main-title">${escHtml(t("aiConnection"))}</h1>
+          <span class="pc-main-sub">${escHtml(pickLang("ใช้ Built-in Free Tier หรือเชื่อมต่อ API Key ของคุณเอง (BYOK)", "Use the built-in free tier or connect your own API key (BYOK)"))}</span>
         </div>
       </header>
       <div class="pc-panel-card" style="max-width:680px;display:flex;flex-direction:column;gap:14px;">
@@ -744,8 +810,8 @@ export function renderWebView(state) {
     mainContent = `
       <header class="pc-main-header">
         <div class="pc-main-title-wrap">
-          <h1 class="pc-main-title">โปรไฟล์และการตั้งค่า</h1>
-          <span class="pc-main-sub">จัดการบัญชี การแจ้งเตือน และธีมการแสดงผล</span>
+          <h1 class="pc-main-title">${escHtml(pickLang("โปรไฟล์และการตั้งค่า", "Profile & Settings"))}</h1>
+          <span class="pc-main-sub">${escHtml(pickLang("จัดการบัญชี การแจ้งเตือน และธีมการแสดงผล", "Manage your account, notifications, and appearance"))}</span>
         </div>
       </header>
       <div class="pc-panel-card" style="max-width:680px;display:flex;flex-direction:column;gap:16px;">
@@ -754,11 +820,11 @@ export function renderWebView(state) {
     `;
   } else if (section === "display") {
     mainContent = `
-      <button type="button" class="pc-back-link-btn" data-pc-section="profile">${icons.back(16)}<span>กลับไปโปรไฟล์</span></button>
+      <button type="button" class="pc-back-link-btn" data-pc-section="profile">${icons.back(16)}<span>${escHtml(pickLang("กลับไปโปรไฟล์", "Back to profile"))}</span></button>
       <header class="pc-main-header">
         <div class="pc-main-title-wrap">
-          <h1 class="pc-main-title">การแสดงผล</h1>
-          <span class="pc-main-sub">เลือกธีมสี</span>
+          <h1 class="pc-main-title">${escHtml(t("appearance"))}</h1>
+          <span class="pc-main-sub">${escHtml(t("colorTheme"))}</span>
         </div>
       </header>
       <div class="pc-panel-card" style="max-width:680px;display:flex;flex-direction:column;gap:18px;">
@@ -767,11 +833,11 @@ export function renderWebView(state) {
     `;
   } else if (section === "security") {
     mainContent = `
-      <button type="button" class="pc-back-link-btn" data-pc-section="profile">${icons.back(16)}<span>กลับไปโปรไฟล์</span></button>
+      <button type="button" class="pc-back-link-btn" data-pc-section="profile">${icons.back(16)}<span>${escHtml(pickLang("กลับไปโปรไฟล์", "Back to profile"))}</span></button>
       <header class="pc-main-header">
         <div class="pc-main-title-wrap">
-          <h1 class="pc-main-title">บัญชีและความปลอดภัย</h1>
-          <span class="pc-main-sub">อัปเดตอีเมลหรือส่งลิงก์ตั้งรหัสผ่านใหม่</span>
+          <h1 class="pc-main-title">${escHtml(t("accountSecurity"))}</h1>
+          <span class="pc-main-sub">${escHtml(pickLang("จัดการอีเมล รหัสผ่าน และโทเค็นเชื่อมต่อ", "Manage your email, password, and access tokens"))}</span>
         </div>
       </header>
       <div class="pc-panel-card" style="max-width:680px;display:flex;flex-direction:column;gap:16px;">
@@ -780,10 +846,10 @@ export function renderWebView(state) {
     `;
   } else if (section === "help") {
     mainContent = `
-      <button type="button" class="pc-back-link-btn" data-pc-section="profile">${icons.back(16)}<span>กลับไปโปรไฟล์</span></button>
+      <button type="button" class="pc-back-link-btn" data-pc-section="profile">${icons.back(16)}<span>${escHtml(pickLang("กลับไปโปรไฟล์", "Back to profile"))}</span></button>
       <header class="pc-main-header">
         <div class="pc-main-title-wrap">
-          <h1 class="pc-main-title">ศูนย์ช่วยเหลือและแจ้งปัญหา</h1>
+          <h1 class="pc-main-title">${escHtml(t("helpFeedback"))}</h1>
         </div>
       </header>
       <div class="pc-panel-card" style="max-width:680px;display:flex;flex-direction:column;gap:16px;">
@@ -805,33 +871,33 @@ export function renderWebView(state) {
         <nav class="pc-nav-group" aria-label="PC Primary Navigation">
           <button type="button" class="pc-nav-item ${section === "home" ? "active" : ""}" data-pc-section="home">
             <span class="pc-nav-ico">${icons.home(18)}</span>
-            <span class="pc-nav-label">หน้าหลัก</span>
+            <span class="pc-nav-label">${escHtml(t("navHome"))}</span>
           </button>
 
           <button type="button" class="pc-nav-item ${section === "folders" || section === "folderDetail" ? "active" : ""}" data-pc-section="folders">
             <span class="pc-nav-ico">${icons.folder(18)}</span>
-            <span class="pc-nav-label">โฟลเดอร์</span>
+            <span class="pc-nav-label">${escHtml(t("navFolders"))}</span>
           </button>
 
           <button type="button" class="pc-nav-item ${section === "favorite" ? "active" : ""}" data-pc-section="favorite">
             <span class="pc-nav-ico">${icons.cherry(18)}</span>
-            <span class="pc-nav-label">ชื่นชอบ</span>
+            <span class="pc-nav-label">${escHtml(t("navFavorites"))}</span>
           </button>
 
           <button type="button" class="pc-nav-item ${section === "ai" ? "active" : ""}" data-pc-section="ai">
             <span class="pc-nav-ico">${icons.bot(18)}</span>
-            <span class="pc-nav-label">AI</span>
+            <span class="pc-nav-label">${escHtml(t("navAi"))}</span>
           </button>
 
           <button type="button" class="pc-nav-item ${profileGroupActive ? "active" : ""}" data-pc-section="profile">
             <span class="pc-nav-ico">${icons.profile(18)}</span>
-            <span class="pc-nav-label">โปรไฟล์</span>
+            <span class="pc-nav-label">${escHtml(t("navProfile"))}</span>
           </button>
         </nav>
 
         <button type="button" class="pc-add-primary-btn figma-pill" data-open-save-sheet="${escHtml(addSheetFolderArg)}">
           ${icons.plus(16)}
-          <span>เพิ่มลิงก์</span>
+          <span>${escHtml(t("navAddLink"))}</span>
         </button>
       </aside>
 
@@ -856,10 +922,7 @@ export function renderExtensionPopup(state) {
   };
   const folders = (state.data.folders || []).slice(0, 4);
   const thumb = resolveMediaThumbUrl(draft);
-  const userInitial = (state.data.user?.displayName || state.data.user?.email || "U")
-    .trim()
-    .charAt(0)
-    .toUpperCase() || "U";
+  const userInitial = getAvatarInitial(state.data.user?.displayName, state.data.user?.email || "U");
 
   return `
     <div class="e1-popup">

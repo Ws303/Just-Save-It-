@@ -198,7 +198,7 @@ if not is_supabase_configured():
     )
 
 
-@app.api_route("/health", methods=["GET", "HEAD"], tags=["Health"])
+@app.get("/health", tags=["Health"])
 def health_check():
     """Health check endpoint for container orchestrators and uptime monitoring."""
     return {
@@ -208,6 +208,12 @@ def health_check():
         "mcp_enabled": mcp is not None,
         "storage_mode": "supabase" if is_supabase_configured() else "local_dev",
     }
+
+
+@app.head("/health", tags=["Health"], include_in_schema=False)
+def health_check_head():
+    """HEAD health check probe for load balancers."""
+    return health_check()
 
 
 if __name__ == "__main__":

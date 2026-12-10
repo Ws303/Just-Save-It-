@@ -19,6 +19,7 @@ import {
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { formatCardDisplayTitle, formatMobilePlatformLabel } from "../../src/itemHelpers";
 import { useAppColors } from "../../src/useAppColors";
+import { useI18n } from "../../src/useI18n";
 import {
   planIosLocalNotifications,
   type ReminderInput,
@@ -35,6 +36,7 @@ import {
 export default function FavoritesScreen() {
   const router = useRouter();
   const { ink, theme, isDark } = useAppColors();
+  const { lang, tr } = useI18n();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
   const initialCache = getMemoryCachedWorkspace();
   const [favorites, setFavorites] = useState<MobileLinkItem[]>(() =>
@@ -121,7 +123,7 @@ export default function FavoritesScreen() {
               color={tab === "fav" ? "#FFFFFF" : theme.accent}
             />
             <Text style={[styles.segText, tab === "fav" && styles.segTextActive]}>
-              ชื่นชอบ ({favorites.length})
+              {tr("ชื่นชอบ", "Favorites")} ({favorites.length})
             </Text>
           </View>
         </Pressable>
@@ -136,7 +138,7 @@ export default function FavoritesScreen() {
               color={tab === "rem" ? "#FFFFFF" : ink.inkSecondary}
             />
             <Text style={[styles.segText, tab === "rem" && styles.segTextActive]}>
-              เตือนความจำ ({plannedNotifications.length}/64)
+              {tr("เตือนความจำ", "Reminders")} ({plannedNotifications.length}/64)
             </Text>
           </View>
         </Pressable>
@@ -163,8 +165,8 @@ export default function FavoritesScreen() {
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Text style={styles.emptyTitle}>ยังไม่มีรายการโปรด</Text>
-              <Text style={styles.emptySub}>กดรูปดาวบนการ์ดลิงก์เพื่อปักหมุดไว้ที่นี่</Text>
+              <Text style={styles.emptyTitle}>{tr("ยังไม่มีรายการโปรด", "No favorites yet")}</Text>
+              <Text style={styles.emptySub}>{tr("กดรูปเชอร์รี่บนการ์ดลิงก์เพื่อบันทึกไว้ที่นี่", "Tap the cherry icon on any link card to save it here.")}</Text>
             </View>
           }
           renderItem={({ item }) => (
@@ -204,8 +206,8 @@ export default function FavoritesScreen() {
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Text style={styles.emptyTitle}>ไม่มีเตือนความจำที่กำลังรอ</Text>
-              <Text style={styles.emptySub}>ตั้งเวลาเตือนจากหน้ารายละเอียดลิงก์ได้ทุกเมื่อ (รองรับ iOS Local Sync สูงสุด 64 รายการ)</Text>
+              <Text style={styles.emptyTitle}>{tr("ไม่มีเตือนความจำที่กำลังรอ", "No upcoming reminders")}</Text>
+              <Text style={styles.emptySub}>{tr("ตั้งเวลาเตือนจากหน้ารายละเอียดลิงก์ได้ทุกเมื่อ (รองรับ iOS Local Sync สูงสุด 64 รายการ)", "Set a reminder from any link detail screen (up to 64 iOS Local Sync reminders).")}</Text>
             </View>
           }
           renderItem={({ item }) => (
@@ -218,7 +220,11 @@ export default function FavoritesScreen() {
               <View style={[styles.inlineRow, { marginBottom: 4 }]}>
                 <Ionicons name="time-outline" size={13} color={theme.accentText} />
                 <Text style={[styles.remTime, { marginBottom: 0 }]}>
-                  {new Date(item.triggerAtMs).toLocaleString("th-TH")}
+                  {new Date(item.triggerAtMs).toLocaleString(lang === "en" ? "en-GB" : "th-TH", {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                    hour12: false,
+                  })}
                 </Text>
               </View>
               <Text style={styles.cardTitle} numberOfLines={2}>

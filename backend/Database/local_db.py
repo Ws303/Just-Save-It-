@@ -386,10 +386,13 @@ class LocalTableProxy:
         total_count = len(matched)
 
         for col, is_desc in reversed(self._orders):
-            matched.sort(
-                key=lambda r: (r.get(col) is None, str(r.get(col)) if r.get(col) is not None else ""),
-                reverse=is_desc,
-            )
+            non_null = [r for r in matched if r.get(col) is not None]
+            null_rows = [r for r in matched if r.get(col) is None]
+            if all(isinstance(r.get(col), (int, float)) and not isinstance(r.get(col), bool) for r in non_null):
+                non_null.sort(key=lambda r: r.get(col), reverse=is_desc)
+            else:
+                non_null.sort(key=lambda r: str(r.get(col)), reverse=is_desc)
+            matched = non_null + null_rows
 
         if self._range is not None:
             start, end = self._range

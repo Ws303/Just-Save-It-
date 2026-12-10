@@ -4,34 +4,35 @@ import { Tabs } from "expo-router";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppColors } from "../../src/useAppColors";
+import { useI18n } from "../../src/useI18n";
 
 const VISIBLE_TABS: Record<
   string,
   {
-    label: string;
+    labelKey: string;
     renderIcon: (color: string, focused: boolean) => React.ReactNode;
   }
 > = {
   index: {
-    label: "หน้าหลัก",
+    labelKey: "navHome",
     renderIcon: (color, focused) => (
       <Ionicons name={focused ? "home" : "home-outline"} size={22} color={color} />
     ),
   },
   folders: {
-    label: "โฟลเดอร์",
+    labelKey: "navFolders",
     renderIcon: (color, focused) => (
       <Ionicons name={focused ? "folder" : "folder-outline"} size={22} color={color} />
     ),
   },
   ai: {
-    label: "AI",
+    labelKey: "navAi",
     renderIcon: (color) => (
       <MaterialCommunityIcons name="robot-outline" size={22} color={color} />
     ),
   },
   profile: {
-    label: "โปรไฟล์",
+    labelKey: "navProfile",
     renderIcon: (color, focused) => (
       <Ionicons name={focused ? "person-circle" : "person-circle-outline"} size={23} color={color} />
     ),
@@ -45,9 +46,10 @@ interface CustomTabBarProps extends ExpoTabBarBaseProps {
   isDark: boolean;
   ink: ReturnType<typeof useAppColors>["ink"];
   theme: ReturnType<typeof useAppColors>["theme"];
+  t: (key: string) => string;
 }
 
-function FigmaFloatingTabBar({ state, navigation, bottomOffset, isDark, ink, theme }: CustomTabBarProps) {
+function FigmaFloatingTabBar({ state, navigation, bottomOffset, isDark, ink, theme, t }: CustomTabBarProps) {
   const activeRouteKey = state.routes[state.index]?.key;
   const visibleRoutes = state.routes.filter((r) => Boolean(VISIBLE_TABS[r.name]));
 
@@ -101,7 +103,7 @@ function FigmaFloatingTabBar({ state, navigation, bottomOffset, isDark, ink, the
                 ]}
                 numberOfLines={1}
               >
-                {meta.label}
+                {t(meta.labelKey)}
               </Text>
             </Pressable>
           );
@@ -115,6 +117,7 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const bottomOffset = Math.max(12, insets.bottom);
   const { isDark, ink, theme } = useAppColors();
+  const { t } = useI18n();
 
   return (
     <Tabs
@@ -129,6 +132,7 @@ export default function TabsLayout() {
           isDark={isDark}
           ink={ink}
           theme={theme}
+          t={t}
         />
       )}
     >

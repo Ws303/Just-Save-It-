@@ -3,6 +3,7 @@
  * Persists user workspace data in localStorage while exposing runtime QA controls.
  */
 import { AI_PROVIDER_PRESETS, createInitialSeed } from "../data/seed.js";
+import { getAvatarInitial } from "../i18n/index.js";
 import { guardNavigation } from "../services/routeGuard.js";
 import { DEFAULT_SUPABASE_KEY, DEFAULT_SUPABASE_URL } from "../services/supabaseAuth.js";
 
@@ -402,7 +403,9 @@ try {
 }
 
 const initialWorkspace = runtimeApiConfig.isLocalHost ? seed : createEmptyWorkspace();
-if (!explicitLoggedOut && initialWorkspace.user && runtimeApiConfig.isLocalHost) {
+if (explicitLoggedOut && initialWorkspace.user) {
+  initialWorkspace.user.isAuthenticated = false;
+} else if (!explicitLoggedOut && initialWorkspace.user && runtimeApiConfig.isLocalHost) {
   initialWorkspace.user.isAuthenticated = true;
 } else if (!runtimeApiConfig.isLocalHost && savedSession?.accessToken && savedSession?.user) {
   initialWorkspace.user = {
@@ -410,7 +413,7 @@ if (!explicitLoggedOut && initialWorkspace.user && runtimeApiConfig.isLocalHost)
     id: savedSession.user.id || "",
     email: savedSession.user.email || "",
     displayName: savedSession.user.displayName || savedSession.user.display_name || "สมาชิก Sherlink",
-    avatarInitial: (savedSession.user.displayName || savedSession.user.email || "S").charAt(0).toUpperCase(),
+    avatarInitial: getAvatarInitial(savedSession.user.displayName || savedSession.user.display_name, savedSession.user.email || "S"),
     isAuthenticated: true,
   };
 } else if (!runtimeApiConfig.isLocalHost && initialWorkspace.user) {
@@ -421,6 +424,15 @@ if (typeof initialWorkspace.freeQuotaRemaining === "undefined") {
   initialWorkspace.freeQuotaRemaining = 50;
   initialWorkspace.freeQuotaTotal = 50;
 }
+
+try {
+  if (typeof localStorage !== "undefined" && localStorage.getItem(APPEARANCE_STORAGE_KEY)) {
+    initialWorkspace.appearance = {
+      ...(initialWorkspace.appearance || {}),
+      ...loadAppearancePrefs(),
+    };
+  }
+} catch {}
 
 const initialDesktopViewport = resolveDefaultViewportMode();
 
@@ -764,7 +776,7 @@ export const store = {
       this.state.data.user.email = user.email || this.state.data.user.email;
       this.state.data.user.displayName =
         user.display_name || user.displayName || (user.email ? user.email.split("@")[0] : this.state.data.user.displayName);
-      this.state.data.user.avatarInitial = (this.state.data.user.displayName || "S").charAt(0).toUpperCase();
+      this.state.data.user.avatarInitial = getAvatarInitial(this.state.data.user.displayName, this.state.data.user.email || "S");
       this.state.api.userId = this.state.data.user.id;
     }
     this.state.data.user.isAuthenticated = true;
@@ -1188,4 +1200,43 @@ export function buildFolderInviteUrl(folder, role = "viewer", overrideUrl = "") 
   const slug = folder?.inviteSlug || folder?.id || "share";
   const safeRole = role === "editor" ? "editor" : "viewer";
   return `https://sharely.app/invite/${slug}?role=${safeRole}`;
+}
+
+export function getItemFolderRole(item, folders = []) {
+  const folderId = item?.folderId ?? item?.folder_id ?? null;
+  if (!folderId) return null;
+  const folder = (folders || []).find((f) => f && f.id === folderId);
+  return folder?.role ? String(folder.role).trim().toLowerCase() : null;
+}
+
+export function canEditItemContent(item, folders = [], currentUserId = null) {
+  if (!item) return false;
+  const folderId = item?.folderId ?? item?.folder_id ?? null;
+  if (!folderId) {
+    const ownerId = item?.ownerId ?? item?.owner_id ?? null;
+    if (currentUserId && ownerId) return String(ownerId) === String(currentUserId);
+    return true;
+  }
+  const role = getItemFolderRole(item, folders);
+  if (role === "viewer") return false;
+  if (role === "owner" || role === "editor") return true;
+  return true;
+}
+
+export function canDeleteItem(item, folders = [], currentUserId = null) {
+  if (!item) return false;
+  const folderId = item?.folderId ?? item?.folder_id ?? null;
+  const ownerId = item?.ownerId ?? item?.owner_id ?? null;
+  if (!folderId) {
+    if (currentUserId && ownerId) return String(ownerId) === String(currentUserId);
+    return true;
+  }
+  const role = getItemFolderRole(item, folders);
+  if (role === "viewer") return false;
+  if (role === "owner") return true;
+  if (role === "editor") {
+    if (currentUserId && ownerId) return String(ownerId) === String(currentUserId);
+    return !ownerId;
+  }
+  return !currentUserId || !ownerId || String(ownerId) === String(currentUserId);
 }

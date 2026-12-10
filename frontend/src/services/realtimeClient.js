@@ -36,19 +36,36 @@ function clearTimers() {
   }
 }
 
-const LOCAL_ECHO_SUPPRESS_MS = 3500;
-let lastLocalMutationAt = 0;
+const LOCAL_ECHO_SUPPRESS_MS = 2500;
+const recentLocalMutations = new Map();
 let pendingDeltas = [];
 let pendingForceFullSync = false;
 
-export function noteLocalMutation() {
-  lastLocalMutationAt = Date.now();
-  pendingDeltas = [];
-  pendingForceFullSync = false;
-  if (debounceTimer) {
-    clearTimeout(debounceTimer);
-    debounceTimer = null;
+function pruneExpiredLocalMutations(now = Date.now()) {
+  for (const [key, exp] of recentLocalMutations.entries()) {
+    if (exp <= now) recentLocalMutations.delete(key);
   }
+}
+
+export function noteLocalMutation(table = "", entityId = "") {
+  const now = Date.now();
+  pruneExpiredLocalMutations(now);
+  const t = String(table || "").trim();
+  const id = String(entityId || "").trim();
+  if (t && id) {
+    recentLocalMutations.set(`${t}:${id}`, now + LOCAL_ECHO_SUPPRESS_MS);
+  }
+}
+
+export function isRecentLocalEcho(delta) {
+  if (!delta) return false;
+  const now = Date.now();
+  pruneExpiredLocalMutations(now);
+  const table = String(delta.table || "").trim();
+  const rowId = String(delta.record?.id || delta.oldRecord?.id || delta.record?.item_id || delta.oldRecord?.item_id || "").trim();
+  if (!table || !rowId) return false;
+  const exp = recentLocalMutations.get(`${table}:${rowId}`);
+  return Boolean(exp && exp > now);
 }
 
 export function extractRealtimeDelta(msg) {
@@ -66,7 +83,7 @@ function scheduleSync(reason = "realtime", delta = null) {
   if (typeof currentOptions.isAuthenticated === "function" && !currentOptions.isAuthenticated()) {
     return;
   }
-  if (reason === "realtime" && Date.now() - lastLocalMutationAt < LOCAL_ECHO_SUPPRESS_MS) {
+  if (reason === "realtime" && isRecentLocalEcho(delta)) {
     return;
   }
   if (delta) {
@@ -258,7 +275,7 @@ export function broadcastLocalChange(reason = "mutation") {
 
 export function stopRealtimeSync() {
   running = false;
-  lastLocalMutationAt = 0;
+  recentLocalMutations.clear();
   pendingDeltas = [];
   pendingForceFullSync = false;
   clearTimers();

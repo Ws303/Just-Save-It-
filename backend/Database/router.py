@@ -66,6 +66,8 @@ from .schemas import (
 router = APIRouter(prefix="/api", tags=["Database CRUD & Export"])
 comment_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60, name="item_comments")
 reaction_rate_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60, name="item_reactions")
+invite_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60, name="folder_invites")
+export_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60, name="data_export")
 
 
 async def _run_local_enrichment(db: Any, item_id: str) -> None:
@@ -306,6 +308,7 @@ def create_invite_endpoint(
     user_id: str = Depends(get_current_user_id),
     db: Any = Depends(get_db),
 ) -> Dict[str, Any]:
+    invite_rate_limiter.enforce(user_id)
     return create_folder_invite(db, user_id, folder_id, req)
 
 
@@ -323,6 +326,7 @@ def accept_invite_endpoint(
     user_id: str = Depends(get_current_user_id),
     db: Any = Depends(get_db),
 ) -> Dict[str, Any]:
+    invite_rate_limiter.enforce(user_id)
     return accept_folder_invite(db, user_id, token)
 
 
@@ -417,6 +421,7 @@ def export_data_endpoint(
     db: Any = Depends(get_db),
 ) -> Dict[str, Any]:
     """Export all user-owned folders, tags, items, reminders, and device metadata as JSON."""
+    export_rate_limiter.enforce(user_id)
     return export_user_data(db, user_id)
 
 

@@ -25,6 +25,7 @@ import {
 import {
   deactivatePushDevice,
   deleteMyAccount,
+  exportWorkspaceJson,
   fetchWorkspace,
   flushOfflineQueue,
   getOfflineQueueCount,
@@ -41,6 +42,8 @@ import {
   type AppTheme,
 } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
+import { getAvatarInitial } from "../../src/i18n";
+import { useI18n } from "../../src/useI18n";
 import { cancelAllLocalRemindersSafe, registerMobilePushToken } from "../../src/notifications";
 import {
   buildBoundedCsvExport,
@@ -55,6 +58,7 @@ import {
   saveThemeMode,
   saveVideoPreviewMode,
   setDebugBannerEnabled,
+  buildBoundedExportPayloadJson,
   subscribeDebugBanner,
   subscribeVideoPreviewMode,
   type MobileFolderItem,
@@ -88,6 +92,7 @@ export default function ProfileScreen() {
   const initialCache = getMemoryCachedWorkspace();
 
   const { themeMode, isDark, ink, theme } = useAppColors();
+  const { lang, setLang, t, tr } = useI18n();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
   const [videoPreviewMode, setVideoPreviewMode] = useState<VideoPreviewMode>("inline");
 
@@ -312,6 +317,7 @@ export default function ProfileScreen() {
   }
 
   function handleExportCsv() {
+    if (busyAction) return;
     if (exportFilteredItems.length === 0) {
       Alert.alert("ไม่มีรายการที่จะส่งออก", "ลองเปลี่ยนโฟลเดอร์หรือปิดตัวกรองเฉพาะที่ยังไม่ได้ดู");
       return;
@@ -348,6 +354,42 @@ export default function ProfileScreen() {
       return;
     }
     presentExport();
+  }
+
+  async function handleExportJson() {
+    await runGuardedBusyAction(
+      actionSeqRef,
+      (busy) => setBusyAction(busy ? "export_json" : ""),
+      async (isStale) => {
+        const res = await exportWorkspaceJson();
+        if (isStale()) return;
+        if (!res.ok || !res.data) {
+          Alert.alert("ส่งออก JSON ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          return;
+        }
+        const bounded = buildBoundedExportPayloadJson(res.data as Record<string, unknown>);
+        const message = bounded.jsonString;
+        setExportModalOpen(false);
+        const presentJsonShare = () => {
+          if (!mountedRef.current) return;
+          void Share.share({
+            title: "sherlink-export.json",
+            message,
+          }).catch(() => {
+            Alert.alert("ส่งออกไม่สำเร็จ", "ไม่สามารถเปิดหน้าต่างแชร์ไฟล์ JSON ได้");
+          });
+        };
+        if (Platform.OS === "ios") {
+          if (exportTimerRef.current) clearTimeout(exportTimerRef.current);
+          exportTimerRef.current = setTimeout(() => {
+            exportTimerRef.current = null;
+            presentJsonShare();
+          }, 320);
+          return;
+        }
+        presentJsonShare();
+      },
+    );
   }
 
   async function handleSendPasswordReset() {
@@ -444,7 +486,7 @@ export default function ProfileScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={[styles.pageHeading, { color: ink.inkPrimary }]}>โปรไฟล์</Text>
+        <Text style={[styles.pageHeading, { color: ink.inkPrimary }]}>{t("navProfile")}</Text>
 
         {/* Horizontal Profile Card */}
         <View style={styles.settingsCard}>
@@ -457,7 +499,7 @@ export default function ProfileScreen() {
           >
             <View style={styles.profileLeft}>
               <View style={[styles.avatarLg, { backgroundColor: theme.accent }]}>
-                <Text style={styles.avatarLgText}>{name.slice(0, 1).toUpperCase()}</Text>
+                <Text style={styles.avatarLgText}>{getAvatarInitial(name, email)}</Text>
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.profileName} numberOfLines={1}>
@@ -474,14 +516,18 @@ export default function ProfileScreen() {
 
         {/* Settings Group */}
         <View style={styles.groupBlock}>
-          <Text style={styles.groupTitle}>การตั้งค่า</Text>
+          <Text style={styles.groupTitle}>{t("settings")}</Text>
           <View style={styles.settingsCard}>
             <View style={[styles.settingsRow, styles.rowDivider]}>
               <View style={styles.rowLeft}>
                 <Ionicons name="notifications-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
-                  <Text style={styles.rowTitle}>การแจ้งเตือน</Text>
-                  <Text style={styles.rowHint}>{pushStatus}</Text>
+                  <Text style={styles.rowTitle}>{t("notifications")}</Text>
+                  <Text style={styles.rowHint}>
+                    {pushStatus === "รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้"
+                      ? tr("รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้", "Get notified at the time you set.")
+                      : pushStatus}
+                  </Text>
                 </View>
               </View>
               {busyAction === "push" ? (
@@ -509,8 +555,8 @@ export default function ProfileScreen() {
                   color={ink.inkSecondary}
                 />
                 <View style={styles.rowTexts}>
-                  <Text style={styles.rowTitle}>การเชื่อมต่อ AI</Text>
-                  <Text style={styles.rowHint}>จัดการผู้ให้บริการ โมเดล และ API Key</Text>
+                  <Text style={styles.rowTitle}>{t("aiConnection")}</Text>
+                  <Text style={styles.rowHint}>{tr("จัดการผู้ให้บริการ โมเดล และ API Key", "Manage providers, models, and API keys.")}</Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
@@ -523,21 +569,75 @@ export default function ProfileScreen() {
               <View style={styles.rowLeft}>
                 <Ionicons name="color-palette-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
-                  <Text style={styles.rowTitle}>การแสดงผล</Text>
+                  <Text style={styles.rowTitle}>{t("appearance")}</Text>
                   <Text style={styles.rowHint}>
-                    {isDark ? "Dark Mode" : "Light Mode"} · {videoPreviewMode === "sheet" ? "Safari Sheet" : "เล่นในแอป"}
+                    {isDark ? "Dark Mode" : "Light Mode"} · {videoPreviewMode === "sheet" ? "Safari Sheet" : tr("เล่นในแอป", "In-app")}
                   </Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
             </Pressable>
 
+            <View style={[styles.settingsRow, styles.rowDivider]}>
+              <View style={styles.rowLeft}>
+                <Ionicons name="language-outline" size={20} color={ink.inkSecondary} />
+                <View style={styles.rowTexts}>
+                  <Text style={styles.rowTitle}>{t("language")}</Text>
+                  <Text style={styles.rowHint}>{t("languageSub")}</Text>
+                </View>
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  padding: 3,
+                  borderRadius: 999,
+                  backgroundColor: ink.bgMuted,
+                  borderWidth: 1,
+                  borderColor: ink.borderCard,
+                  gap: 2,
+                }}
+              >
+                <Pressable
+                  style={{
+                    minWidth: 36,
+                    minHeight: 28,
+                    paddingHorizontal: 10,
+                    borderRadius: 999,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: lang === "th" ? theme.accent : "transparent",
+                  }}
+                  onPress={() => void setLang("th")}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: "700", color: lang === "th" ? "#FFFFFF" : ink.inkSecondary }}>
+                    TH
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={{
+                    minWidth: 36,
+                    minHeight: 28,
+                    paddingHorizontal: 10,
+                    borderRadius: 999,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: lang === "en" ? theme.accent : "transparent",
+                  }}
+                  onPress={() => void setLang("en")}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: "700", color: lang === "en" ? "#FFFFFF" : ink.inkSecondary }}>
+                    EN
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+
             <Pressable style={styles.settingsRow} onPress={() => setSecurityModalOpen(true)}>
               <View style={styles.rowLeft}>
                 <Ionicons name="shield-checkmark-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
-                  <Text style={styles.rowTitle}>บัญชีและความปลอดภัย</Text>
-                  <Text style={styles.rowHint}>ซิงก์คิวออฟไลน์และการจัดการบัญชี</Text>
+                  <Text style={styles.rowTitle}>{t("accountSecurity")}</Text>
+                  <Text style={styles.rowHint}>{tr("ซิงก์คิวออฟไลน์และการจัดการบัญชี", "Offline queue sync and account security")}</Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
@@ -547,7 +647,7 @@ export default function ProfileScreen() {
 
         {/* Other Group */}
         <View style={styles.groupBlock}>
-          <Text style={styles.groupTitle}>อื่น ๆ</Text>
+          <Text style={styles.groupTitle}>{tr("อื่น ๆ", "Other")}</Text>
           <View style={styles.settingsCard}>
             <Pressable
               style={[styles.settingsRow, styles.rowDivider]}
@@ -556,7 +656,7 @@ export default function ProfileScreen() {
               <View style={styles.rowLeft}>
                 <Ionicons name="help-circle-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
-                  <Text style={styles.rowTitle}>ศูนย์ช่วยเหลือและแจ้งปัญหา</Text>
+                  <Text style={styles.rowTitle}>{t("helpFeedback")}</Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
@@ -566,8 +666,10 @@ export default function ProfileScreen() {
               <View style={styles.rowLeft}>
                 <Ionicons name="download-outline" size={20} color={ink.inkSecondary} />
                 <View style={styles.rowTexts}>
-                  <Text style={styles.rowTitle}>ส่งออกข้อมูลที่บันทึกไว้</Text>
-                  <Text style={styles.rowHint}>รายการลิงก์ทั้งหมดเป็นไฟล์ CSV ({cachedItems.length} รายการ)</Text>
+                  <Text style={styles.rowTitle}>{t("exportData")}</Text>
+                  <Text style={styles.rowHint}>
+                    {tr(`รายการลิงก์ทั้งหมดเป็นไฟล์ CSV (${cachedItems.length} รายการ)`, `Export links as CSV or JSON (${cachedItems.length} items)`)}
+                  </Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
@@ -578,7 +680,7 @@ export default function ProfileScreen() {
         {/* Logout Pill */}
         <Pressable style={styles.logoutBtn} onPress={() => setLogoutConfirmOpen(true)}>
           <Ionicons name="log-out-outline" size={18} color={ink.dangerText} />
-          <Text style={styles.logoutBtnText}>ออกจากระบบ</Text>
+          <Text style={styles.logoutBtnText}>{t("signOut")}</Text>
         </Pressable>
       </ScrollView>
 
@@ -924,21 +1026,42 @@ export default function ProfileScreen() {
             </Text>
 
             <View style={styles.exportBtnRow}>
-              <Pressable style={[styles.cancelBtn, { flex: 1, alignItems: "center", paddingVertical: 13 }]} onPress={() => setExportModalOpen(false)}>
-                <Text style={styles.cancelBtnText}>ยกเลิก</Text>
-              </Pressable>
               <Pressable
                 style={[
                   styles.fullDoneBtn,
-                  { flex: 1.4, backgroundColor: theme.accent },
+                  { flex: 1, backgroundColor: theme.accent },
                   exportFilteredItems.length === 0 && { opacity: 0.45 },
                 ]}
                 disabled={exportFilteredItems.length === 0}
                 onPress={handleExportCsv}
               >
-                <Text style={styles.primaryModalBtnText}>ส่งออก CSV</Text>
+                <Text style={styles.primaryModalBtnText}>{t("exportCsv")}</Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.fullDoneBtn,
+                  {
+                    flex: 1,
+                    backgroundColor: ink.bgCard,
+                    borderWidth: 1,
+                    borderColor: theme.accent,
+                  },
+                  Boolean(busyAction) && { opacity: 0.55 },
+                ]}
+                disabled={Boolean(busyAction)}
+                onPress={() => void handleExportJson()}
+              >
+                <Text style={[styles.primaryModalBtnText, { color: theme.accentText }]}>
+                  {busyAction === "export_json" ? tr("กำลังส่งออก...", "Exporting...") : t("exportJson")}
+                </Text>
               </Pressable>
             </View>
+            <Pressable
+              style={[styles.cancelBtn, { alignItems: "center", paddingVertical: 12 }]}
+              onPress={() => setExportModalOpen(false)}
+            >
+              <Text style={styles.cancelBtnText}>{t("cancel")}</Text>
+            </Pressable>
           </View>
         </View>
       </Modal>

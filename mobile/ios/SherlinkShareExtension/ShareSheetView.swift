@@ -139,19 +139,60 @@ final class ShareSheetViewModel: ObservableObject {
         errorMessage = nil
         isLoadingPreview = !sharedUrl.isEmpty
 
-        async let foldersTask: [ShareFolder]? = try? await ShareApiClient.shared.fetchFolders()
-        async let tagsTask: [ShareTag]? = try? await ShareApiClient.shared.fetchTags()
+        var firstErrorMessage: String? = nil
+
+        async let foldersResult: Result<[ShareFolder], Error> = {
+            do {
+                return .success(try await ShareApiClient.shared.fetchFolders())
+            } catch {
+                return .failure(error)
+            }
+        }()
+        async let tagsResult: Result<[ShareTag], Error> = {
+            do {
+                return .success(try await ShareApiClient.shared.fetchTags())
+            } catch {
+                return .failure(error)
+            }
+        }()
+
         let fetchedPreview: SharePreviewResponse?
         if !sharedUrl.isEmpty {
-            async let previewTask: SharePreviewResponse? = try? await ShareApiClient.shared.fetchPreview(url: sharedUrl)
-            let (fetchedFolders, fetchedTags, previewRes) = await (foldersTask, tagsTask, previewTask)
-            if let fetchedFolders { self.folders = fetchedFolders }
-            if let fetchedTags { self.userTags = fetchedTags }
-            fetchedPreview = previewRes
+            async let previewResult: Result<SharePreviewResponse, Error> = {
+                do {
+                    return .success(try await ShareApiClient.shared.fetchPreview(url: sharedUrl))
+                } catch {
+                    return .failure(error)
+                }
+            }()
+            let (fRes, tRes, pRes) = await (foldersResult, tagsResult, previewResult)
+            if case .success(let fetchedFolders) = fRes {
+                self.folders = fetchedFolders
+            } else if case .failure(let err) = fRes {
+                firstErrorMessage = firstErrorMessage ?? err.localizedDescription
+            }
+            if case .success(let fetchedTags) = tRes {
+                self.userTags = fetchedTags
+            } else if case .failure(let err) = tRes {
+                firstErrorMessage = firstErrorMessage ?? err.localizedDescription
+            }
+            if case .success(let pv) = pRes {
+                fetchedPreview = pv
+            } else {
+                fetchedPreview = nil
+            }
         } else {
-            let (fetchedFolders, fetchedTags) = await (foldersTask, tagsTask)
-            if let fetchedFolders { self.folders = fetchedFolders }
-            if let fetchedTags { self.userTags = fetchedTags }
+            let (fRes, tRes) = await (foldersResult, tagsResult)
+            if case .success(let fetchedFolders) = fRes {
+                self.folders = fetchedFolders
+            } else if case .failure(let err) = fRes {
+                firstErrorMessage = firstErrorMessage ?? err.localizedDescription
+            }
+            if case .success(let fetchedTags) = tRes {
+                self.userTags = fetchedTags
+            } else if case .failure(let err) = tRes {
+                firstErrorMessage = firstErrorMessage ?? err.localizedDescription
+            }
             fetchedPreview = nil
         }
 
@@ -170,6 +211,8 @@ final class ShareSheetViewModel: ObservableObject {
         if ShareKeychainStore.loadSession() == nil {
             self.session = nil
             self.errorMessage = "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง"
+        } else if let firstErrorMessage, self.folders.isEmpty {
+            self.errorMessage = firstErrorMessage
         }
     }
 

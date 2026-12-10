@@ -1552,6 +1552,47 @@ export function canPinMobileItem(
   return true;
 }
 
+export function canEditMobileItemContent(
+  item: { folder_id?: string | null; owner_id?: string | null } | null | undefined,
+  folders: ReadonlyArray<{ id: string; role?: string | null }> = [],
+  currentUserId?: string | null,
+): boolean {
+  if (!item) return false;
+  const folderId = item?.folder_id ?? null;
+  if (!folderId) {
+    if (currentUserId && item.owner_id) return String(item.owner_id) === String(currentUserId);
+    return true;
+  }
+  const matched = (folders || []).find((f) => f && f.id === folderId);
+  const role = matched?.role ? String(matched.role).trim().toLowerCase() : null;
+  if (role === "viewer") return false;
+  if (role === "owner" || role === "editor") return true;
+  return true;
+}
+
+export function canDeleteMobileItem(
+  item: { folder_id?: string | null; owner_id?: string | null } | null | undefined,
+  folders: ReadonlyArray<{ id: string; role?: string | null }> = [],
+  currentUserId?: string | null,
+): boolean {
+  if (!item) return false;
+  const folderId = item?.folder_id ?? null;
+  const ownerId = item?.owner_id ?? null;
+  if (!folderId) {
+    if (currentUserId && ownerId) return String(ownerId) === String(currentUserId);
+    return true;
+  }
+  const matched = (folders || []).find((f) => f && f.id === folderId);
+  const role = matched?.role ? String(matched.role).trim().toLowerCase() : null;
+  if (role === "viewer") return false;
+  if (role === "owner") return true;
+  if (role === "editor") {
+    if (currentUserId && ownerId) return String(ownerId) === String(currentUserId);
+    return !ownerId;
+  }
+  return !currentUserId || !ownerId || String(ownerId) === String(currentUserId);
+}
+
 export function canEditMobileItemTitle(
   item: { folder_id?: string | null; owner_id?: string | null } | null | undefined,
   folders: ReadonlyArray<{ id: string; role?: string | null }> = [],

@@ -2,7 +2,25 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./api";
 
 export interface ScopedEngagementRealtimeOptions {
   itemId: string;
-  accessToken: string;
+  accessToken?: string;
+  getAccessToken?: () => Promise<string | null>;
+  onEvent: () => void;
+}
+
+export interface PhoenixChannelTableSpec {
+  event?: string;
+  schema?: string;
+  table: string;
+  filter?: string;
+}
+
+export interface PhoenixRealtimeOptions {
+  topic: string;
+  tables: PhoenixChannelTableSpec[];
+  accessToken?: string;
+  getAccessToken?: () => Promise<string | null>;
+  debounceMs?: number;
+  maxReconnectAttempts?: number;
   onEvent: () => void;
 }
 
@@ -24,24 +42,29 @@ function buildRealtimeWsUrl(baseUrl: string, anonKey: string): string {
 }
 
 /**
- * Subscribe to Supabase Realtime postgres_changes for a single shared-folder item's
- * comments & reactions while the Mobile detail screen is focused.
+ * Shared Hermes-safe Phoenix WebSocket subscriber for Supabase Realtime `postgres_changes`.
+ * Connects synchronously on initial call and refreshes access tokens via `getAccessToken` on reconnects.
  */
-export function subscribeItemEngagementRealtime({
-  itemId,
-  accessToken,
+export function subscribePhoenixRealtime({
+  topic,
+  tables,
+  accessToken = "",
+  getAccessToken,
+  debounceMs = DEBOUNCE_EVENT_MS,
+  maxReconnectAttempts = MAX_RECONNECT_ATTEMPTS,
   onEvent,
-}: ScopedEngagementRealtimeOptions): () => void {
-  const cleanItemId = itemId.trim();
+}: PhoenixRealtimeOptions): () => void {
+  const cleanTopic = topic.trim();
   const baseUrl = SUPABASE_URL.trim();
   const anonKey = SUPABASE_ANON_KEY.trim();
-  if (!cleanItemId || !baseUrl || !anonKey || typeof WebSocket === "undefined") {
+  if (!cleanTopic || !tables.length || !baseUrl || !anonKey || typeof WebSocket === "undefined") {
     return () => {};
   }
 
   let closed = false;
   let refCounter = 1;
   let reconnectAttempt = 0;
+  let latestToken = String(accessToken || "").trim();
   let socket: WebSocket | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -74,7 +97,24 @@ export function subscribeItemEngagementRealtime({
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
       if (!closed) onEvent();
-    }, DEBOUNCE_EVENT_MS);
+    }, debounceMs);
+  };
+
+  const sendAccessTokenFrame = (sock: WebSocket, token: string) => {
+    const clean = token.trim();
+    if (!clean || clean === anonKey || closed || socket !== sock || sock.readyState !== 1) return;
+    try {
+      sock.send(
+        JSON.stringify({
+          topic: cleanTopic,
+          event: "access_token",
+          payload: { access_token: clean },
+          ref: nextRef(),
+        }),
+      );
+    } catch {
+      // ignore transient send error
+    }
   };
 
   const connect = () => {
@@ -91,21 +131,23 @@ export function subscribeItemEngagementRealtime({
     sock.onopen = () => {
       if (closed || socket !== sock) return;
       reconnectAttempt = 0;
-      const effectiveToken = accessToken.trim() || anonKey;
-      const filter = `item_id=eq.${cleanItemId}`;
+      const effectiveToken = latestToken || anonKey;
+      const pgChanges = tables.map((spec) => ({
+        event: spec.event || "*",
+        schema: spec.schema || "public",
+        table: spec.table,
+        ...(spec.filter ? { filter: spec.filter } : {}),
+      }));
       try {
         sock.send(
           JSON.stringify({
-            topic: `realtime:public:item:${cleanItemId}`,
+            topic: cleanTopic,
             event: "phx_join",
             payload: {
               config: {
                 broadcast: { self: false },
                 presence: { key: "" },
-                postgres_changes: [
-                  { event: "*", schema: "public", table: "item_comments", filter },
-                  { event: "*", schema: "public", table: "item_reactions", filter },
-                ],
+                postgres_changes: pgChanges,
               },
               access_token: effectiveToken,
             },
@@ -115,12 +157,22 @@ export function subscribeItemEngagementRealtime({
         if (effectiveToken && effectiveToken !== anonKey) {
           sock.send(
             JSON.stringify({
-              topic: `realtime:public:item:${cleanItemId}`,
+              topic: cleanTopic,
               event: "access_token",
               payload: { access_token: effectiveToken },
               ref: nextRef(),
             }),
           );
+        } else if (getAccessToken) {
+          void Promise.resolve(getAccessToken())
+            .then((fresh) => {
+              const cleanFresh = String(fresh || "").trim();
+              if (cleanFresh) {
+                latestToken = cleanFresh;
+                sendAccessTokenFrame(sock, cleanFresh);
+              }
+            })
+            .catch(() => {});
         }
       } catch {
         // ignore transient send error on closing socket
@@ -171,12 +223,25 @@ export function subscribeItemEngagementRealtime({
         heartbeatTimer = null;
       }
       socket = null;
-      if (closed || reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) return;
+      if (closed || reconnectAttempt >= maxReconnectAttempts) return;
       const delayMs = Math.min(30000, 1000 * Math.pow(2, reconnectAttempt));
       reconnectAttempt += 1;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
+        if (closed) return;
+        if (getAccessToken) {
+          void Promise.resolve(getAccessToken())
+            .then((fresh) => {
+              const cleanFresh = String(fresh || "").trim();
+              if (cleanFresh) latestToken = cleanFresh;
+            })
+            .catch(() => {})
+            .finally(() => {
+              if (!closed) connect();
+            });
+          return;
+        }
         connect();
       }, delayMs);
     };
@@ -204,4 +269,30 @@ export function subscribeItemEngagementRealtime({
       }
     }
   };
+}
+
+/**
+ * Subscribe to Supabase Realtime postgres_changes for a single shared-folder item's
+ * comments & reactions while the Mobile detail screen is focused.
+ */
+export function subscribeItemEngagementRealtime({
+  itemId,
+  accessToken,
+  getAccessToken,
+  onEvent,
+}: ScopedEngagementRealtimeOptions): () => void {
+  const cleanItemId = itemId.trim();
+  if (!cleanItemId) return () => {};
+  const filter = `item_id=eq.${cleanItemId}`;
+  return subscribePhoenixRealtime({
+    topic: `realtime:public:item:${cleanItemId}`,
+    tables: [
+      { table: "item_comments", filter },
+      { table: "item_reactions", filter },
+    ],
+    accessToken,
+    getAccessToken,
+    debounceMs: DEBOUNCE_EVENT_MS,
+    onEvent,
+  });
 }

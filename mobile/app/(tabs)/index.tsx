@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -20,6 +21,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { runGuardedBusyAction } from "../../src/actionGuards";
+import { subscribeWorkspaceRealtime } from "../../src/realtimeWorkspace";
 import {
   createFolder,
   deleteLinkItem,
@@ -36,6 +38,7 @@ import {
 } from "../../src/api";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
+import { useI18n } from "../../src/useI18n";
 import {
   findDuplicateLinkItem,
   formatCardDisplayTitle,
@@ -48,9 +51,12 @@ import {
   matchesItemSearch,
   resolveMobileThumbUrl,
   scrubGenericPlatformTitle,
+  canDeleteMobileItem,
+  canEditMobileItemContent,
 } from "../../src/itemHelpers";
 import {
   getAuthGeneration,
+  resolveSessionUserId,
   getMemoryCachedWorkspace,
   loadCachedWorkspace,
   loadSession,
@@ -79,11 +85,11 @@ function inferDomain(url: string): string {
   }
 }
 
-function formatReminderWhen(raw?: string | null): string {
+function formatReminderWhen(raw?: string | null, lang: string = "th"): string {
   if (!raw) return "เตือนความจำตามกำหนด";
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return "เตือนความจำตามกำหนด";
-  return d.toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
+  return d.toLocaleString(lang === "en" ? "en-GB" : "th-TH", { dateStyle: "short", timeStyle: "short", hour12: false });
 }
 
 export default function HomeFeedScreen() {
@@ -93,6 +99,7 @@ export default function HomeFeedScreen() {
   const initialCache = getMemoryCachedWorkspace();
 
   const { ink, theme, isDark } = useAppColors();
+  const { t, tr, lang } = useI18n();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
 
   const [items, setItems] = useState<MobileLinkItem[]>(() => initialCache?.items || []);
@@ -119,6 +126,7 @@ export default function HomeFeedScreen() {
   const [saveNote, setSaveNote] = useState("");
   const [saveTags, setSaveTags] = useState("");
   const [saveFolderId, setSaveFolderId] = useState<string | null>(null);
+  const [selfUserId, setSelfUserId] = useState<string>("");
   const [saveStatus, setSaveStatus] = useState<WorkflowStatus>("inbox");
   const [saveReminderPreset, setSaveReminderPreset] = useState<QuickReminderPreset>("none");
   const [saving, setSaving] = useState(false);
@@ -167,6 +175,7 @@ export default function HomeFeedScreen() {
   const loadAll = useCallback(async () => {
     const startGen = getAuthGeneration();
     const sess = await loadSession();
+    if (getAuthGeneration() === startGen) setSelfUserId(resolveSessionUserId(sess));
     if (getAuthGeneration() !== startGen || !sess?.access_token) {
       setLoading(false);
       setRefreshing(false);
@@ -216,7 +225,54 @@ export default function HomeFeedScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      let active = true;
+      let cleanupSocket: (() => void) | null = null;
+      const startGen = getAuthGeneration();
       void loadAll();
+
+      const connectRealtime = () => {
+        void loadSession()
+          .then((sess) => {
+            if (!active || getAuthGeneration() !== startGen) return;
+            if (cleanupSocket) {
+              cleanupSocket();
+              cleanupSocket = null;
+            }
+            const token = String(sess?.access_token || "").trim();
+            if (!token) return;
+            cleanupSocket = subscribeWorkspaceRealtime({
+              accessToken: token,
+              getAccessToken: async () =>
+                String((await loadSession().catch(() => null))?.access_token || "").trim() || null,
+              onEvent: () => {
+                if (active && getAuthGeneration() === startGen) {
+                  void loadAll();
+                }
+              },
+            });
+          })
+          .catch(() => {});
+      };
+
+      connectRealtime();
+      let prevState = AppState.currentState;
+      const appSub = AppState.addEventListener("change", (nextState) => {
+        const wasBg = prevState === "background" || prevState === "inactive";
+        prevState = nextState;
+        if (wasBg && nextState === "active" && active) {
+          connectRealtime();
+          void loadAll();
+        }
+      });
+
+      return () => {
+        active = false;
+        appSub.remove();
+        if (cleanupSocket) {
+          cleanupSocket();
+          cleanupSocket = null;
+        }
+      };
     }, [loadAll]),
   );
 
@@ -564,16 +620,17 @@ export default function HomeFeedScreen() {
 
   function renderHomeHeaderBlock() {
     const homeFolders = folders.filter((f) => f.name !== "ยังไม่จัดหมวด").slice(0, 6);
-    const showBanner = statusFilter === "all" && !searchText.trim();
+    const unreadCount = items.filter((it) => !isReadStatus(it.status)).length;
+    const showBanner = statusFilter === "all" && !searchText.trim() && items.length > 0 && unreadCount > 0;
 
     return (
       <View style={styles.feedHeaderBlock}>
         {showBanner ? (
           <View style={styles.resumeBanner}>
             <View style={styles.resumeCopy}>
-              <Text style={styles.resumeTitle}>{"กลับมาดู\nสิ่งที่บันทึกไว้กันเถอะ"}</Text>
+              <Text style={styles.resumeTitle}>{tr("กลับมาดู\nสิ่งที่บันทึกไว้กันเถอะ", "Revisit your\nsaved links")}</Text>
               <Pressable style={styles.resumeCta} onPress={handleResumeUnread}>
-                <Text style={styles.resumeCtaText}>ดูรายการที่ยังไม่ได้ดู</Text>
+                <Text style={styles.resumeCtaText}>{t("seeUnviewedLinks")}</Text>
                 <Ionicons name="chevron-forward" size={14} color={ink.inkPrimary} />
               </Pressable>
             </View>
@@ -583,9 +640,9 @@ export default function HomeFeedScreen() {
 
         <View style={styles.sectionBlock}>
           <View style={styles.sectionHead}>
-            <Text style={styles.sectionTitle}>โฟลเดอร์ของฉัน</Text>
+            <Text style={styles.sectionTitle}>{tr("โฟลเดอร์ของฉัน", "My folders")}</Text>
             <Pressable hitSlop={8} onPress={() => router.push("/(tabs)/folders")}>
-              <Text style={styles.sectionActionLink}>ดูทั้งหมด</Text>
+              <Text style={styles.sectionActionLink}>{t("viewAll")}</Text>
             </Pressable>
           </View>
 
@@ -648,15 +705,15 @@ export default function HomeFeedScreen() {
         </View>
 
         <View style={[styles.sectionHead, { marginTop: 4 }]}>
-          <Text style={styles.sectionTitle}>บันทึกล่าสุด</Text>
+          <Text style={styles.sectionTitle}>{t("recentlySaved")}</Text>
           {filteredItems.length > 6 ? (
             <Pressable hitSlop={8} onPress={() => setShowAllLinks((v) => !v)}>
               <Text style={styles.sectionActionLink}>
-                {showAllLinks ? "ย่อรายการ" : "ดูทั้งหมด"}
+                {showAllLinks ? tr("ย่อรายการ", "Show less") : t("viewAll")}
               </Text>
             </Pressable>
           ) : (
-            <Text style={styles.sectionHint}>{filteredItems.length} รายการ</Text>
+            <Text style={styles.sectionHint}>{filteredItems.length} {tr("รายการ", "items")}</Text>
           )}
         </View>
       </View>
@@ -670,8 +727,8 @@ export default function HomeFeedScreen() {
           <Text style={styles.brandHeading}>Sherlink</Text>
           {offline || queueCount > 0 ? (
             <Text style={styles.syncHint}>
-              {offline ? "โหมดออฟไลน์" : "กำลังเชื่อมต่อ"}
-              {queueCount > 0 ? ` · ค้างซิงก์ ${queueCount}` : ""}
+              {offline ? tr("โหมดออฟไลน์", "Offline mode") : tr("กำลังเชื่อมต่อ", "Syncing")}
+              {queueCount > 0 ? ` · ${tr(`ค้างซิงก์ ${queueCount}`, `${queueCount} pending`)}` : ""}
             </Text>
           ) : null}
         </View>
@@ -681,7 +738,7 @@ export default function HomeFeedScreen() {
             onPress={() => setModalOpen(true)}
           >
             <Ionicons name="add" size={16} color="#FFFFFF" />
-            <Text style={styles.addPillText}>เพิ่มลิงก์</Text>
+            <Text style={styles.addPillText}>{tr("เพิ่มลิงก์", "Add link")}</Text>
           </Pressable>
           <Pressable style={styles.bellBtn} onPress={() => setNotifOpen(true)}>
             <Ionicons name="notifications-outline" size={19} color={ink.inkPrimary} />
@@ -697,7 +754,7 @@ export default function HomeFeedScreen() {
           <Ionicons name="search-outline" size={18} color={ink.inkPrimary} />
           <TextInput
             style={styles.searchInput}
-            placeholder="ค้นหาลิงก์ โน้ต หรือแท็ก"
+            placeholder={t("searchLinksPlaceholder")}
             placeholderTextColor={ink.inkSecondary}
             value={searchText}
             onChangeText={setSearchText}
@@ -716,10 +773,10 @@ export default function HomeFeedScreen() {
         >
           {(
             [
-              { id: "all", label: "ทั้งหมด" },
-              { id: "unread", label: "ยังไม่ได้ดู" },
-              { id: "read", label: "ดูแล้ว" },
-              { id: "favorite", label: "ชื่นชอบ", hasCherry: true },
+              { id: "all", label: t("filterAll") },
+              { id: "unread", label: t("filterUnviewed") },
+              { id: "read", label: t("filterViewed") },
+              { id: "favorite", label: tr("ชื่นชอบ", "Favorites"), hasCherry: true },
             ] as const
           ).map((st) => {
             const active = statusFilter === st.id;
@@ -845,8 +902,10 @@ export default function HomeFeedScreen() {
                     hitSlop={6}
                     onPress={(e) => {
                       e.stopPropagation?.();
+                      if (!canEditMobileItemContent(item, folders, selfUserId)) return;
                       setMenuItem(item);
                     }}
+                    disabled={!canEditMobileItemContent(item, folders, selfUserId)}
                   >
                     <Ionicons name="ellipsis-vertical" size={16} color={ink.inkSecondary} />
                   </Pressable>
@@ -882,13 +941,18 @@ export default function HomeFeedScreen() {
                     setMenuItem(null);
                     setMoveFolderItem(target);
                   }}
+                  disabled={!canDeleteMobileItem(menuItem, folders, selfUserId)}
                 >
                   <Ionicons name="folder-outline" size={18} color={ink.inkPrimary} />
-                  <Text style={styles.actionSheetRowText}>ย้ายไปโฟลเดอร์อื่น</Text>
+                  <Text style={styles.actionSheetRowText}>{tr("ย้ายไปโฟลเดอร์อื่น", "Move to another folder")}</Text>
                 </Pressable>
-                <Pressable style={[styles.actionSheetRow, styles.actionSheetDanger]} onPress={() => handleDeleteFromMenu(menuItem)}>
+                <Pressable
+                  style={[styles.actionSheetRow, styles.actionSheetDanger]}
+                  disabled={!canDeleteMobileItem(menuItem, folders, selfUserId)}
+                  onPress={() => handleDeleteFromMenu(menuItem)}
+                >
                   <Ionicons name="trash-outline" size={18} color={ink.dangerText} />
-                  <Text style={[styles.actionSheetRowText, { color: ink.dangerText }]}>ลบโพสต์</Text>
+                  <Text style={[styles.actionSheetRowText, { color: ink.dangerText }]}>{tr("ลบโพสต์", "Delete post")}</Text>
                 </Pressable>
               </View>
             ) : null}
@@ -999,6 +1063,7 @@ export default function HomeFeedScreen() {
                 const target = itemById.get(rem.item_id);
                 const whenStr = formatReminderWhen(
                   rem.remind_at || rem.next_remind_at || rem.next_run_at || rem.scheduled_for,
+                  lang,
                 );
                 return (
                   <Pressable

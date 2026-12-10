@@ -5,6 +5,7 @@
  */
 import { icons, escHtml } from "../components/icons.js";
 import { AI_PROVIDER_PRESETS } from "../data/seed.js";
+import { pickLang, t } from "../i18n/index.js";
 import { renderBottomNav } from "./common.js";
 
 export function renderAiPanelBody(state) {
@@ -21,15 +22,15 @@ export function renderAiPanelBody(state) {
   return `
         <div class="ai-header-row">
           <div class="ai-icon-tile">${icons.bot(22)}</div>
-          <h1 class="page-heading">เชื่อมต่อ AI</h1>
+          <h1 class="page-heading">${escHtml(t("connectAi"))}</h1>
         </div>
         <p style="margin:0;font-size:14px;color:var(--ink-secondary);">
-          เชื่อมต่อ Sherlink กับ Endpoint ของคุณ (${escHtml(preset.description)})
+          ${escHtml(pickLang("เชื่อมต่อ Sherlink กับบริการ AI ที่คุณต้องการ", "Connect Sherlink to your preferred AI provider"))} (${escHtml(pickLang(preset.description, preset.descriptionEn || preset.description))})
         </p>
 
         <!-- Provider Dropdown (119:683) -->
         <div class="field-group">
-          <label class="field-label">ผู้ให้บริการ AI</label>
+          <label class="field-label">${escHtml(pickLang("ผู้ให้บริการ AI", "AI provider"))}</label>
           <button type="button" class="select-trigger" data-toggle-ai-dropdown="provider">
             <span>${escHtml(cfg.provider)}</span>
             ${icons.chevronDown(18)}
@@ -52,10 +53,10 @@ export function renderAiPanelBody(state) {
 
         <!-- Model Dropdown (119:694..715) -->
         <div class="field-group">
-          <label class="field-label">โมเดล</label>
+          <label class="field-label">${escHtml(pickLang("โมเดล", "Model"))}</label>
           <button type="button" class="select-trigger" data-toggle-ai-dropdown="model">
             <span style="color:${selectedModel ? "var(--ink-primary)" : "var(--ink-secondary)"};">
-              ${escHtml(selectedModel || "เลือกโมเดล")}
+              ${escHtml(selectedModel || pickLang("เลือกโมเดล", "Select model"))}
             </span>
             ${icons.chevronDown(18)}
           </button>
@@ -81,7 +82,7 @@ export function renderAiPanelBody(state) {
                    type="text"
                    style="margin-top:8px;"
                    value="${escHtml(cfg.model || "")}"
-                   placeholder="ระบุชื่อโมเดล เช่น llama3.2"
+                   placeholder="${escHtml(pickLang("ระบุชื่อโมเดล เช่น llama3.2", "Enter model name, e.g. llama3.2"))}"
                    data-bind-ai-model="1"
                  />`
               : ""
@@ -108,7 +109,7 @@ export function renderAiPanelBody(state) {
             </div>
             <div>
               <div style="font-size:14px;font-weight:700;color:var(--ink-primary);">Keyless</div>
-              <div class="tiny-hint">Endpoint นี้ไม่ต้องใช้ API Key</div>
+              <div class="tiny-hint">${escHtml(pickLang("Endpoint นี้ไม่ต้องใช้ API Key", "This endpoint does not require an API key"))}</div>
             </div>
           </div>`
             : ""
@@ -123,7 +124,7 @@ export function renderAiPanelBody(state) {
               class="field-input"
               type="password"
               value="${escHtml(isCustom && cfg.keyless ? "" : cfg.apiKey)}"
-              placeholder="${isCustom && cfg.keyless ? "ไม่จำเป็นสำหรับโหมด Keyless" : "กรอก API Key ของคุณ"}"
+              placeholder="${escHtml(isCustom && cfg.keyless ? pickLang("ไม่จำเป็นสำหรับโหมด Keyless", "Not required in Keyless mode") : pickLang("กรอก API Key ของคุณ", "Enter your API key"))}"
               ${isCustom && cfg.keyless ? "disabled" : ""}
               data-bind-ai-key="1"
             />
@@ -131,24 +132,24 @@ export function renderAiPanelBody(state) {
             : `
           <div class="ai-summary-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <strong style="font-size:13px;">Built-in Free Tier</strong>
-              <span style="font-size:12px;font-weight:700;color:var(--theme-accent-text);">เหลือ ${quotaRemaining}/${quotaTotal} ครั้ง</span>
+              <strong style="font-size:13px;">${escHtml(t("builtInFreeTier"))}</strong>
+              <span style="font-size:12px;font-weight:700;color:var(--theme-accent-text);">${escHtml(t("usesLeft", { rem: quotaRemaining, total: quotaTotal }))}</span>
             </div>
             <div style="height:6px;border-radius:999px;background:var(--theme-soft);margin-top:8px;overflow:hidden;">
               <div style="height:100%;width:${quotaPct}%;background:var(--theme-accent);border-radius:inherit;"></div>
             </div>
             <p class="tiny-hint" style="margin:6px 0 0;">
-              ใช้งานโมเดลฟรีจากเซิร์ฟเวอร์โดยไม่ต้องกรอก API Key ส่วนตัว (หรือเลือกผู้ให้บริการ BYOK ด้านบนเพื่อไม่จำกัดโควตา)
+              ${escHtml(pickLang("ใช้งานโมเดลฟรีจากเซิร์ฟเวอร์โดยไม่ต้องกรอก API Key ส่วนตัว (หรือเลือกผู้ให้บริการ BYOK ด้านบนเพื่อไม่จำกัดโควตา)", "Use free server-hosted AI without your own API key, or choose a BYOK provider above for unlimited usage."))}
             </p>
           </div>`
         }
 
         <button type="button" class="btn-accent-pill full48" data-save-ai-config="1" ${state.ui.aiTesting ? "disabled" : ""}>
-          ${state.ui.aiTesting ? "กำลังทดสอบการเชื่อมต่อ..." : "เชื่อมต่อและทดสอบ AI"}
+          ${state.ui.aiTesting ? escHtml(pickLang("กำลังทดสอบการเชื่อมต่อ...", "Testing connection...")) : escHtml(t("connectAndTest"))}
         </button>
         ${
           !isBuiltIn && !isCustom
-            ? `<p class="tiny-hint" style="margin:0;">การทดสอบสำหรับ BYOK จะเรียกโมเดล 1 ครั้งสั้น ๆ เพื่อตรวจสอบ Key (อาจมีค่าใช้จ่ายเล็กน้อยจากผู้ให้บริการ)</p>`
+            ? `<p class="tiny-hint" style="margin:0;">${escHtml(pickLang("การทดสอบสำหรับ BYOK จะเรียกโมเดล 1 ครั้งสั้น ๆ เพื่อตรวจสอบ Key (อาจมีค่าใช้จ่ายเล็กน้อยจากผู้ให้บริการ)", "Testing a BYOK key sends a brief verification request to the provider (standard token fees may apply)."))}</p>`
             : ""
         }
 
@@ -157,11 +158,24 @@ export function renderAiPanelBody(state) {
             ? `
           <div class="settings-card" style="padding:10px 12px;border-color:${cfg.connected ? "var(--border-success-soft)" : "var(--border-danger-soft)"};background:${cfg.connected ? "var(--bg-success-soft)" : "var(--bg-danger-soft)"};">
             <strong style="font-size:12.5px;color:${cfg.connected ? "var(--ink-success)" : "var(--ink-danger)"};display:flex;align-items:center;gap:6px;">
-              ${cfg.connected ? `${icons.check(15)}<span>เชื่อมต่อ AI พร้อมใช้งาน</span>` : `${icons.alertTriangle(15)}<span>${escHtml(cfg.lastTestError || "ทดสอบการเชื่อมต่อไม่สำเร็จ")}</span>`}
+              ${cfg.connected ? `${icons.check(15)}<span>${escHtml(pickLang("เชื่อมต่อ AI พร้อมใช้งาน", "AI connected and ready"))}</span>` : `${icons.alertTriangle(15)}<span>${escHtml(cfg.lastTestError || pickLang("ทดสอบการเชื่อมต่อไม่สำเร็จ", "Connection test failed"))}</span>`}
             </strong>
           </div>`
             : ""
         }
+
+        <button
+          type="button"
+          class="settings-row"
+          style="border:1px solid var(--border-card);border-radius:14px;padding:12px 14px;"
+          ${state.ui.viewportMode === "web" ? `data-pc-section="security"` : `data-go-screen="security"`}
+        >
+          <div>
+            <div style="font-size:14px;font-weight:700;color:var(--ink-primary);">${escHtml(pickLang("เชื่อมต่อ AI ภายนอก (MCP Tokens)", "External AI Integrations (MCP Tokens)"))}</div>
+            <div class="tiny-hint">${escHtml(pickLang("สร้างหรือจัดการ Token สำหรับ Claude Desktop / Cursor", "Create or manage access tokens for Claude Desktop / Cursor"))}</div>
+          </div>
+          ${icons.chevronRight(16)}
+        </button>
   `;
 }
 

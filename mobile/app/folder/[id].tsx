@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   FlatList,
   Image,
   Linking,
@@ -14,9 +15,10 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { subscribeWorkspaceRealtime } from "../../src/realtimeWorkspace";
 import { runGuardedBusyAction } from "../../src/actionGuards";
 import {
   computeFolderShareState,
@@ -32,6 +34,8 @@ import {
 } from "../../src/api";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
+import { getAvatarInitial } from "../../src/i18n";
+import { useI18n } from "../../src/useI18n";
 import {
   formatCardDisplayTitle,
   formatMobilePlatformLabel,
@@ -40,6 +44,8 @@ import {
   matchesItemSearch,
   resolveMobileThumbUrl,
   sortFolderItemsPinnedFirst,
+  canDeleteMobileItem,
+  canEditMobileItemContent,
 } from "../../src/itemHelpers";
 import {
   getAuthGeneration,
@@ -120,6 +126,7 @@ export default function FolderDetailScreen() {
   const initialCache = getMemoryCachedWorkspace();
 
   const { ink, theme, isDark } = useAppColors();
+  const { t, tr } = useI18n();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
 
   const [folder, setFolder] = useState<MobileFolderItem | null>(() => {
@@ -216,10 +223,7 @@ export default function FolderDetailScreen() {
     const sess = await loadSession().catch(() => null);
     if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
     setSelfUserId(resolveSessionUserId(sess));
-    const initChar = (sess?.user?.display_name || sess?.user?.email || "U")
-      .trim()
-      .charAt(0)
-      .toUpperCase();
+    const initChar = getAvatarInitial(sess?.user?.display_name, sess?.user?.email || "U");
     if (initChar) setSelfInitial(initChar);
 
     const cached = await loadCachedWorkspace();
@@ -262,7 +266,51 @@ export default function FolderDetailScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      let active = true;
+      let cleanupSocket: (() => void) | null = null;
+      const startGen = getAuthGeneration();
       void loadFolder();
+
+      const connectRealtime = () => {
+        void loadSession().then((sess) => {
+          if (!active || getAuthGeneration() !== startGen) return;
+          if (cleanupSocket) {
+            cleanupSocket();
+            cleanupSocket = null;
+          }
+          const token = String(sess?.access_token || "").trim();
+          if (!token) return;
+          cleanupSocket = subscribeWorkspaceRealtime({
+            accessToken: token,
+            getAccessToken: async () => String((await loadSession().catch(() => null))?.access_token || "").trim() || null,
+            onEvent: () => {
+              if (active && getAuthGeneration() === startGen) {
+                void loadFolder();
+              }
+            },
+          });
+        }).catch(() => {});
+      };
+
+      connectRealtime();
+      let prevState = AppState.currentState;
+      const appSub = AppState.addEventListener("change", (nextState) => {
+        const wasBg = prevState === "background" || prevState === "inactive";
+        prevState = nextState;
+        if (wasBg && nextState === "active" && active) {
+          connectRealtime();
+          void loadFolder();
+        }
+      });
+
+      return () => {
+        active = false;
+        appSub.remove();
+        if (cleanupSocket) {
+          cleanupSocket();
+          cleanupSocket = null;
+        }
+      };
     }, [loadFolder]),
   );
 
@@ -342,6 +390,7 @@ export default function FolderDetailScreen() {
       if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
       if (!res.ok) {
         setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, is_favorite: !nextFav } : it)));
+        Alert.alert("อัปเดตรายการโปรดไม่สำเร็จ", res.error || "กรุณาลองใหม่");
       }
     } finally {
       favInFlightRef.current.delete(item.id);
@@ -569,7 +618,7 @@ export default function FolderDetailScreen() {
     if (members.length > 0) {
       return members
         .slice(0, 3)
-        .map((m) => (m.display_name || m.email || m.user_id || "U").trim().charAt(0).toUpperCase() || "U");
+        .map((m) => getAvatarInitial(m.display_name, m.email || m.user_id || "U"));
     }
     return [selfInitial];
   }, [members, selfInitial]);
@@ -631,12 +680,12 @@ export default function FolderDetailScreen() {
           </View>
           <Text style={styles.sharedBarText}>
             {sharedPeerCount > 0
-              ? `แชร์กับ ${sharedPeerCount} คน`
+              ? tr(`แชร์กับ ${sharedPeerCount} คน`, `Shared with ${sharedPeerCount} people`)
               : !folder
-                ? "กำลังตรวจสอบสถานะโฟลเดอร์..."
+                ? tr("กำลังตรวจสอบสถานะโฟลเดอร์...", "Checking folder status...")
                 : isOwner
-                  ? "โฟลเดอร์ส่วนตัว · กดเชิญเพื่อนเพื่อแชร์"
-                  : "โฟลเดอร์ที่แชร์"}
+                  ? tr("โฟลเดอร์ส่วนตัว · กดเชิญเพื่อนเพื่อแชร์", "Private · Invite friends to share")
+                  : tr("โฟลเดอร์ที่แชร์", "Shared folder")}
           </Text>
         </View>
       ) : null}
@@ -646,7 +695,7 @@ export default function FolderDetailScreen() {
           <Ionicons name="search-outline" size={18} color={ink.inkStrong} />
           <TextInput
             style={styles.searchInput}
-            placeholder="ค้นหาลิงก์ในโฟลเดอร์"
+            placeholder={tr("ค้นหาลิงก์ในโฟลเดอร์", "Search links in folder")}
             placeholderTextColor={ink.inkSecondary}
             value={query}
             onChangeText={setQuery}
@@ -665,10 +714,10 @@ export default function FolderDetailScreen() {
         >
           {(
             [
-              { id: "all", label: "ทั้งหมด" },
-              { id: "unread", label: "ยังไม่ได้ดู" },
-              { id: "read", label: "ดูแล้ว" },
-              { id: "favorite", label: "ชื่นชอบ", hasCherry: true },
+              { id: "all", label: t("filterAll") },
+              { id: "unread", label: t("filterUnviewed") },
+              { id: "read", label: t("filterViewed") },
+              { id: "favorite", label: tr("ชื่นชอบ", "Favorites"), hasCherry: true },
             ] as const
           ).map((st) => {
             const active = statusFilter === st.id;
@@ -702,7 +751,7 @@ export default function FolderDetailScreen() {
         </ScrollView>
 
         <View style={styles.sectionHeadRow}>
-          <Text style={styles.sectionHeading}>ลิงก์ในโฟลเดอร์ ({visibleItems.length})</Text>
+          <Text style={styles.sectionHeading}>{tr("ลิงก์ในโฟลเดอร์", "Links in folder")} ({visibleItems.length})</Text>
           {canEditFolderItems ? (
             <Pressable
               style={[styles.addLinkSmallBtn, { backgroundColor: theme.accent }]}
@@ -711,7 +760,7 @@ export default function FolderDetailScreen() {
               }
             >
               <Ionicons name="add" size={14} color="#FFFFFF" />
-              <Text style={styles.addLinkSmallBtnText}>เพิ่มลิงก์</Text>
+              <Text style={styles.addLinkSmallBtnText}>{tr("เพิ่มลิงก์", "Add link")}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -769,8 +818,8 @@ export default function FolderDetailScreen() {
                           { backgroundColor: theme.soft, borderColor: theme.softBorder },
                         ]}
                       >
-                        <Ionicons name="pin" size={10} color={theme.accentText} />
-                        <Text style={[styles.pinnedPillText, { color: theme.accentText }]}>ปักหมุด</Text>
+                        <MaterialCommunityIcons name="pin" size={11} color={theme.accentText} />
+                        <Text style={[styles.pinnedPillText, { color: theme.accentText }]}>{t("pinned")}</Text>
                       </View>
                     ) : null}
                   </View>
@@ -778,7 +827,7 @@ export default function FolderDetailScreen() {
                     {formatCardDisplayTitle(item) || item.url}
                   </Text>
                   <Text style={styles.figmaLinkMeta} numberOfLines={1}>
-                    {seen ? "ดูแล้ว" : "ยังไม่ได้ดู"}
+                    {seen ? t("filterViewed") : t("filterUnviewed")}
                   </Text>
                   {(item.comment_count || 0) > 0 || (item.reaction_summary?.length || 0) > 0 ? (
                     <View style={styles.engagementBadgeRow}>
@@ -802,7 +851,15 @@ export default function FolderDetailScreen() {
                 <View style={styles.cardActionsRow}>
                   {canEditFolderItems && !isVirtualInbox && Boolean(item.folder_id) ? (
                     <Pressable
-                      style={styles.cardActionIconBtn}
+                      style={[
+                        styles.cardActionIconBtn,
+                        item.is_pinned && {
+                          backgroundColor: theme.soft,
+                          borderWidth: 1,
+                          borderColor: theme.softBorder,
+                          borderRadius: 17,
+                        },
+                      ]}
                       hitSlop={8}
                       accessibilityLabel={item.is_pinned ? "ถอนหมุด" : "ปักหมุด"}
                       onPress={(e) => {
@@ -810,30 +867,33 @@ export default function FolderDetailScreen() {
                         void togglePin(item);
                       }}
                     >
-                      <Ionicons
+                      <MaterialCommunityIcons
                         name={item.is_pinned ? "pin" : "pin-outline"}
-                        size={16}
-                        color={item.is_pinned ? theme.accent : ink.inkSecondary}
+                        size={17}
+                        color={item.is_pinned ? theme.accentText : ink.inkSecondary}
+                      />
+                    </Pressable>
+                  ) : null}
+                  {canEditFolderItems ? (
+                    <Pressable
+                      style={styles.cardActionIconBtn}
+                      hitSlop={8}
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        void toggleFavorite(item);
+                      }}
+                    >
+                      <Image
+                        source={item.is_favorite ? CHERRY_SELECTED_IMG : CHERRY_UNSELECTED_IMG}
+                        style={styles.cherryActionImg}
+                        resizeMode="contain"
                       />
                     </Pressable>
                   ) : null}
                   <Pressable
                     style={styles.cardActionIconBtn}
                     hitSlop={8}
-                    onPress={(e) => {
-                      e.stopPropagation?.();
-                      void toggleFavorite(item);
-                    }}
-                  >
-                    <Image
-                      source={item.is_favorite ? CHERRY_SELECTED_IMG : CHERRY_UNSELECTED_IMG}
-                      style={styles.cherryActionImg}
-                      resizeMode="contain"
-                    />
-                  </Pressable>
-                  <Pressable
-                    style={styles.cardActionIconBtn}
-                    hitSlop={8}
+                    disabled={!canEditMobileItemContent(item, allFolders, selfUserId)}
                     onPress={(e) => {
                       e.stopPropagation?.();
                       setMenuItem(item);
@@ -1089,6 +1149,7 @@ export default function FolderDetailScreen() {
               <View style={styles.actionSheetList}>
                 <Pressable
                   style={styles.actionSheetRow}
+                  disabled={!canDeleteMobileItem(menuItem, allFolders, selfUserId)}
                   onPress={() => {
                     const target = menuItem;
                     setMenuItem(null);
@@ -1096,14 +1157,15 @@ export default function FolderDetailScreen() {
                   }}
                 >
                   <Ionicons name="folder-outline" size={18} color={ink.inkPrimary} />
-                  <Text style={styles.actionSheetRowText}>ย้ายไปโฟลเดอร์อื่น</Text>
+                  <Text style={styles.actionSheetRowText}>{tr("ย้ายไปโฟลเดอร์อื่น", "Move to another folder")}</Text>
                 </Pressable>
                 <Pressable
                   style={[styles.actionSheetRow, styles.actionSheetDanger]}
+                  disabled={!canDeleteMobileItem(menuItem, allFolders, selfUserId)}
                   onPress={() => handleDeleteFromMenu(menuItem)}
                 >
                   <Ionicons name="trash-outline" size={18} color={ink.dangerText} />
-                  <Text style={[styles.actionSheetRowText, { color: ink.dangerText }]}>ลบโพสต์</Text>
+                  <Text style={[styles.actionSheetRowText, { color: ink.dangerText }]}>{tr("ลบโพสต์", "Delete post")}</Text>
                 </Pressable>
               </View>
             ) : null}
@@ -1455,8 +1517,8 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
       color: ink.inkSecondary,
     },
     cardActionIconBtn: {
-      width: 34,
-      height: 34,
+      height: 36,
+      minWidth: 36,
       alignItems: "center",
       justifyContent: "center",
     },

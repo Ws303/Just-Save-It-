@@ -311,6 +311,7 @@ def update_profile(
 
 @router.get("/tokens")
 def list_tokens(
+    active_only: bool = False,
     user_id: str = Depends(get_current_user_id),
     db: Any = Depends(get_db),
 ) -> Dict[str, List[Dict[str, Any]]]:
@@ -331,6 +332,7 @@ def list_tokens(
             "created_at": row.get("created_at"),
         }
         for row in (res.data or [])
+        if not active_only or row.get("revoked_at") is None
     ]
     return {"tokens": sanitized}
 
@@ -390,6 +392,49 @@ def revoke_token(
     return {"revoked": True, "id": token_id, "revoked_at": revoked_at}
 
 
+_ACCOUNT_DELETE_CHUNK_SIZE = 100
+
+
+def _delete_in_chunks(db: Any, table_name: str, col: str, ids: List[str], *, optional: bool = False) -> None:
+    if not ids:
+        return
+    for i in range(0, len(ids), _ACCOUNT_DELETE_CHUNK_SIZE):
+        chunk = ids[i : i + _ACCOUNT_DELETE_CHUNK_SIZE]
+        try:
+            db.table(table_name).delete().in_(col, chunk).execute()
+        except Exception as exc:
+            if not optional:
+                raise
+            logger.debug("Optional %s cleanup skipped during account deletion: %s", table_name, exc)
+
+
+def _fetch_all_owned_ids(db: Any, table_name: str, owner_col: str, user_id: str) -> List[str]:
+    """Fetch all IDs owned by user_id even when count exceeds PostgREST's 1,000-row cap."""
+    collected: List[str] = []
+    seen = set()
+    page_size = 500
+    offset = 0
+    while True:
+        query = db.table(table_name).select("id").eq(owner_col, user_id)
+        range_fn = getattr(query, "range", None)
+        if callable(range_fn):
+            res = range_fn(offset, offset + page_size - 1).execute()
+        else:
+            res = query.execute()
+        rows = getattr(res, "data", None) or []
+        new_count = 0
+        for row in rows:
+            rid = row.get("id")
+            if rid and rid not in seen:
+                seen.add(rid)
+                collected.append(rid)
+                new_count += 1
+        if not callable(range_fn) or len(rows) < page_size or new_count == 0:
+            break
+        offset += page_size
+    return collected
+
+
 @router.delete("/me")
 def delete_my_account(
     user_id: str = Depends(get_current_user_id),
@@ -411,46 +456,49 @@ def delete_my_account(
                 ) from exc
     mark_user_deleted(user_id)
 
-    owned_items_res = db.table("items").select("id").eq("owner_id", user_id).execute()
-    owned_item_ids = [row["id"] for row in (owned_items_res.data or []) if row.get("id")]
-
-    owned_folders_res = db.table("folders").select("id").eq("owner_id", user_id).execute()
-    owned_folder_ids = [row["id"] for row in (owned_folders_res.data or []) if row.get("id")]
-
-    db.table("reminders").delete().eq("user_id", user_id).execute()
-    try:
-        db.table("item_comments").delete().eq("user_id", user_id).execute()
-        db.table("item_reactions").delete().eq("user_id", user_id).execute()
-    except Exception as exc:
-        logger.debug("Optional engagement user cleanup skipped during account deletion: %s", exc)
-    if owned_item_ids:
-        db.table("reminders").delete().in_("item_id", owned_item_ids).execute()
-        db.table("item_tags").delete().in_("item_id", owned_item_ids).execute()
+    rpc_deleted = False
+    if not getattr(db, "is_local_dev", False) and callable(getattr(db, "rpc", None)):
         try:
-            db.table("item_comments").delete().in_("item_id", owned_item_ids).execute()
-            db.table("item_reactions").delete().in_("item_id", owned_item_ids).execute()
+            rpc_res = db.rpc("delete_user_account_data", {"p_user_id": user_id}).execute()
+            if getattr(rpc_res, "data", None) is not None:
+                rpc_deleted = True
         except Exception as exc:
-            logger.debug("Optional engagement item cleanup skipped during account deletion: %s", exc)
+            logger.debug("delete_user_account_data RPC fallback to chunked cleanup: %s", exc)
 
-    db.table("items").delete().eq("owner_id", user_id).execute()
-    db.table("tags").delete().eq("owner_id", user_id).execute()
+    if not rpc_deleted:
+        owned_item_ids = _fetch_all_owned_ids(db, "items", "owner_id", user_id)
+        owned_folder_ids = _fetch_all_owned_ids(db, "folders", "owner_id", user_id)
 
-    db.table("folder_invites").delete().eq("created_by", user_id).execute()
-    db.table("folder_members").delete().eq("user_id", user_id).execute()
-    if owned_folder_ids:
-        db.table("folder_invites").delete().in_("folder_id", owned_folder_ids).execute()
-        db.table("folder_members").delete().in_("folder_id", owned_folder_ids).execute()
+        db.table("reminders").delete().eq("user_id", user_id).execute()
+        try:
+            db.table("item_comments").delete().eq("user_id", user_id).execute()
+            db.table("item_reactions").delete().eq("user_id", user_id).execute()
+        except Exception as exc:
+            logger.debug("Optional engagement user cleanup skipped during account deletion: %s", exc)
 
-    db.table("folders").delete().eq("owner_id", user_id).execute()
-    db.table("devices").delete().eq("user_id", user_id).execute()
-    db.table("daily_ai_usage").delete().eq("user_id", user_id).execute()
-    db.table("api_tokens").delete().eq("user_id", user_id).execute()
-    try:
-        db.table("beta_feedback").delete().eq("user_id", user_id).execute()
-    except Exception as exc:
-        logger.debug("Optional beta_feedback cleanup skipped during account deletion: %s", exc)
+        _delete_in_chunks(db, "reminders", "item_id", owned_item_ids)
+        _delete_in_chunks(db, "item_tags", "item_id", owned_item_ids)
+        _delete_in_chunks(db, "item_comments", "item_id", owned_item_ids, optional=True)
+        _delete_in_chunks(db, "item_reactions", "item_id", owned_item_ids, optional=True)
 
-    db.table("profiles").delete().eq("id", user_id).execute()
+        db.table("items").delete().eq("owner_id", user_id).execute()
+        db.table("tags").delete().eq("owner_id", user_id).execute()
+
+        db.table("folder_invites").delete().eq("created_by", user_id).execute()
+        db.table("folder_members").delete().eq("user_id", user_id).execute()
+        _delete_in_chunks(db, "folder_invites", "folder_id", owned_folder_ids)
+        _delete_in_chunks(db, "folder_members", "folder_id", owned_folder_ids)
+
+        db.table("folders").delete().eq("owner_id", user_id).execute()
+        db.table("devices").delete().eq("user_id", user_id).execute()
+        db.table("daily_ai_usage").delete().eq("user_id", user_id).execute()
+        db.table("api_tokens").delete().eq("user_id", user_id).execute()
+        try:
+            db.table("beta_feedback").delete().eq("user_id", user_id).execute()
+        except Exception as exc:
+            logger.debug("Optional beta_feedback cleanup skipped during account deletion: %s", exc)
+
+        db.table("profiles").delete().eq("id", user_id).execute()
 
     delete_local_fn = getattr(db, "delete_local_user", None)
     if callable(delete_local_fn):

@@ -8,8 +8,19 @@
  * - Desktop PC Auth Cream Cherry Canvas + Floating White Card (390:572 / 383:9076 / 383:11530 / 383:11560 / 383:11574)
  */
 import { icons, escHtml, safeImgUrl } from "../components/icons.js";
+import { getLang, pickLang, t } from "../i18n/index.js";
 import { getAuthMode } from "../services/routeGuard.js";
 import { getFolderById, getFolderCount, isQaModeEnabled } from "../state/store.js";
+
+function renderAuthLangPill() {
+  const lang = getLang();
+  return `
+    <div class="auth-lang-pill" role="group" aria-label="${escHtml(t("language"))}">
+      <button type="button" class="auth-lang-opt ${lang === "th" ? "active" : ""}" data-action="set-ui-lang" data-lang="th">TH</button>
+      <button type="button" class="auth-lang-opt ${lang === "en" ? "active" : ""}" data-action="set-ui-lang" data-lang="en">EN</button>
+    </div>
+  `;
+}
 
 function renderAuthBanner(state) {
   const { authError, postAuthRedirect } = state.ui;
@@ -23,7 +34,7 @@ function renderAuthBanner(state) {
 
   const redirectNote = postAuthRedirect?.screen
     ? `<div style="background:var(--bg-warn-soft);color:var(--ink-warn);border:1px solid var(--border-warn-soft);border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;">
-        หน้า "${escHtml(postAuthRedirect.screen)}" ต้องเข้าสู่ระบบก่อนใช้งาน
+        ${pickLang(`หน้า "${escHtml(postAuthRedirect.screen)}" ต้องเข้าสู่ระบบก่อนใช้งาน`, `Please sign in before accessing "${escHtml(postAuthRedirect.screen)}".`)}
       </div>`
     : "";
 
@@ -69,17 +80,18 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
   if (viewMode === "forgot") {
     return `
       <div class="figma-auth-subpage" data-node-id="383:11560">
-        <div class="figma-auth-topbar clean">
+        <div class="figma-auth-topbar clean" style="display:flex;align-items:center;justify-content:space-between;">
           <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="email">
             ${icons.back(18)}
-            <span>กลับเข้าสู่ระบบ</span>
+            <span>${escHtml(t("backToSignIn"))}</span>
           </button>
+          ${desktop ? "" : renderAuthLangPill()}
         </div>
 
         <div class="figma-auth-subhead left">
           ${desktop ? "" : renderSharelyCherryWordmark({ size: "sm" })}
-          <h1 class="figma-auth-title">ลืมรหัสผ่าน?</h1>
-          <p class="figma-auth-sub">กรอกอีเมลที่ใช้สมัคร เราจะส่งลิงก์สำหรับตั้งรหัสผ่านใหม่</p>
+          <h1 class="figma-auth-title">${escHtml(t("forgotPasswordQ"))}</h1>
+          <p class="figma-auth-sub">${escHtml(t("forgotPasswordSub"))}</p>
         </div>
 
         ${renderAuthBanner(state)}
@@ -96,7 +108,7 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
         </div>
 
         <button type="button" class="figma-primary-btn figma-red-pill" data-action="send-reset-link">
-          ส่งลิงก์ตั้งรหัสผ่าน
+          ${escHtml(t("sendResetLink"))}
         </button>
       </div>
     `;
@@ -105,35 +117,36 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
   if (viewMode === "signup") {
     return `
       <div class="figma-auth-subpage" data-node-id="383:11574">
-        <div class="figma-auth-topbar clean">
+        <div class="figma-auth-topbar clean" style="display:flex;align-items:center;justify-content:space-between;">
           <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="login">
             ${icons.back(18)}
-            <span>กลับ</span>
+            <span>${escHtml(t("back"))}</span>
           </button>
+          ${desktop ? "" : renderAuthLangPill()}
         </div>
 
         <div class="figma-auth-subhead left">
           ${desktop ? "" : renderSharelyCherryWordmark({ size: "sm", withCherry: true })}
-          <h1 class="figma-auth-title">สมัครใช้งาน</h1>
-          <p class="figma-auth-sub">สร้างบัญชีเพื่อเก็บและแชร์ลิงก์ของคุณ</p>
+          <h1 class="figma-auth-title">${escHtml(t("signUp"))}</h1>
+          <p class="figma-auth-sub">${escHtml(t("signupSub"))}</p>
         </div>
 
         ${renderAuthBanner(state)}
 
         <div class="figma-field">
-          <label class="figma-label" for="displayNameSignupInput">ชื่อเล่น</label>
+          <label class="figma-label" for="displayNameSignupInput">${escHtml(t("displayName"))}</label>
           <input
             id="displayNameSignupInput"
             class="figma-input"
             type="text"
             value="${escHtml(nameVal)}"
-            placeholder="ชื่อที่ต้องการแสดง"
+            placeholder="${escHtml(t("displayNamePlaceholder"))}"
             data-bind-displayname-signup="1"
           />
         </div>
 
         <div class="figma-field">
-          <label class="figma-label" for="emailLoginInput">อีเมล</label>
+          <label class="figma-label" for="emailLoginInput">${escHtml(t("email"))}</label>
           <input
             id="emailLoginInput"
             class="figma-input"
@@ -145,44 +158,44 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
         </div>
 
         <div class="figma-field">
-          <label class="figma-label" for="passwordLoginInput">รหัสผ่าน</label>
+          <label class="figma-label" for="passwordLoginInput">${escHtml(t("password"))}</label>
           <div class="figma-password-wrap">
             <input
               id="passwordLoginInput"
               class="figma-input"
               type="${showPw ? "text" : "password"}"
               value="${escHtml(state.ui.authPassword || "")}"
-              placeholder="ตั้งรหัสผ่าน"
+              placeholder="${escHtml(t("passwordSetPlaceholder"))}"
               data-bind-password-login="1"
             />
-            <button class="figma-pw-toggle" type="button" data-action="toggle-show-password" aria-label="${showPw ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}">
+            <button class="figma-pw-toggle" type="button" data-action="toggle-show-password" aria-label="${escHtml(showPw ? t("hidePassword") : t("showPassword"))}">
               ${showPw ? icons.eyeOff(18) : icons.eye(18)}
             </button>
           </div>
         </div>
 
         <div class="figma-field">
-          <label class="figma-label" for="passwordConfirmInput">ยืนยันรหัสผ่าน</label>
+          <label class="figma-label" for="passwordConfirmInput">${escHtml(t("confirmPassword"))}</label>
           <div class="figma-password-wrap">
             <input
               id="passwordConfirmInput"
               class="figma-input"
               type="${showPw ? "text" : "password"}"
               value="${escHtml(state.ui.authPasswordConfirm || "")}"
-              placeholder="กรอกรหัสผ่านอีกครั้ง"
+              placeholder="${escHtml(t("confirmPasswordPlaceholder"))}"
               data-bind-password-confirm="1"
             />
           </div>
         </div>
 
         <button type="button" class="figma-primary-btn figma-red-pill" data-submit-signup="1">
-          สร้างบัญชี
+          ${escHtml(t("createAccount"))}
         </button>
 
         <div class="figma-auth-footer">
-          <span>มีบัญชีอยู่แล้ว?</span>
+          <span>${escHtml(t("alreadyHaveAccount"))}</span>
           <button type="button" class="figma-inline-link" data-action="set-auth-mode" data-mode="email">
-            เข้าสู่ระบบ
+            ${escHtml(t("signIn"))}
           </button>
         </div>
       </div>
@@ -192,23 +205,24 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
   if (viewMode === "email") {
     return `
       <div class="figma-auth-subpage" data-node-id="383:11530">
-        <div class="figma-auth-topbar clean">
+        <div class="figma-auth-topbar clean" style="display:flex;align-items:center;justify-content:space-between;">
           <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="login">
             ${icons.back(18)}
-            <span>กลับ</span>
+            <span>${escHtml(t("back"))}</span>
           </button>
+          ${desktop ? "" : renderAuthLangPill()}
         </div>
 
         <div class="figma-auth-subhead left">
           ${desktop ? "" : renderSharelyCherryWordmark({ size: "sm" })}
-          <h1 class="figma-auth-title">เข้าสู่ระบบด้วยอีเมล</h1>
-          <p class="figma-auth-sub">กรอกข้อมูลบัญชี Sherlink ของคุณ</p>
+          <h1 class="figma-auth-title">${escHtml(t("signInWithEmail"))}</h1>
+          <p class="figma-auth-sub">${escHtml(t("emailLoginSub"))}</p>
         </div>
 
         ${renderAuthBanner(state)}
 
         <div class="figma-field">
-          <label class="figma-label" for="emailLoginInput">อีเมล</label>
+          <label class="figma-label" for="emailLoginInput">${escHtml(t("email"))}</label>
           <input
             id="emailLoginInput"
             class="figma-input"
@@ -221,7 +235,7 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
 
         <div class="figma-field">
           <div class="figma-label-row">
-            <label class="figma-label" for="passwordLoginInput">รหัสผ่าน</label>
+            <label class="figma-label" for="passwordLoginInput">${escHtml(t("password"))}</label>
           </div>
           <div class="figma-password-wrap">
             <input
@@ -229,28 +243,28 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
               class="figma-input"
               type="${showPw ? "text" : "password"}"
               value="${escHtml(state.ui.authPassword || "")}"
-              placeholder="กรอกรหัสผ่าน"
+              placeholder="${escHtml(t("passwordEnterPlaceholder"))}"
               data-bind-password-login="1"
             />
-            <button class="figma-pw-toggle" type="button" data-action="toggle-show-password" aria-label="${showPw ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}">
+            <button class="figma-pw-toggle" type="button" data-action="toggle-show-password" aria-label="${escHtml(showPw ? t("hidePassword") : t("showPassword"))}">
               ${showPw ? icons.eyeOff(18) : icons.eye(18)}
             </button>
           </div>
           <div style="display:flex;justify-content:flex-end;">
             <button type="button" class="figma-inline-link" data-action="set-auth-mode" data-mode="forgot">
-              ลืมรหัสผ่าน?
+              ${escHtml(t("forgotPasswordQ"))}
             </button>
           </div>
         </div>
 
         <button type="button" class="figma-primary-btn figma-red-pill" data-submit-password-login="1">
-          เข้าสู่ระบบ
+          ${escHtml(t("signIn"))}
         </button>
 
         <div class="figma-auth-footer">
-          <span>ยังไม่มีบัญชีใช่ไหม?</span>
+          <span>${escHtml(t("noAccountYet"))}</span>
           <button type="button" class="figma-inline-link" data-action="set-auth-mode" data-mode="signup">
-            สมัครใช้งาน
+            ${escHtml(t("signUp"))}
           </button>
         </div>
       </div>
@@ -263,8 +277,8 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
       ${
         desktop
           ? `<div class="figma-pc-card-header">
-               <h1 class="figma-auth-title pc-landing-title">เข้าสู่ระบบ</h1>
-               <p class="figma-auth-sub">เปิดคลังลิงก์ โฟลเดอร์ และรายการชื่นชอบของคุณ</p>
+               <h1 class="figma-auth-title pc-landing-title">${escHtml(t("signIn"))}</h1>
+               <p class="figma-auth-sub">${escHtml(t("signInSub"))}</p>
              </div>`
           : ""
       }
@@ -274,21 +288,21 @@ function renderAuthCardFormContent(state, { desktop = false } = {}) {
       <div class="figma-landing-actions">
         <button type="button" class="figma-primary-btn figma-red-pill tall" data-action="set-auth-mode" data-mode="email">
           <img src="./assets/icons/email-white.svg" alt="" style="width:20px;height:20px;" />
-          <span>เข้าสู่ระบบด้วยอีเมล</span>
+          <span>${escHtml(t("signInWithEmail"))}</span>
         </button>
 
         <button type="button" class="figma-oauth-btn figma-google-pill tall" data-oauth-google="${isInviteAuth ? "invite" : "app"}">
           <img src="./assets/icons/google-logo.svg" alt="" style="width:20px;height:20px;" />
-          <span>ดำเนินการต่อด้วย Google</span>
+          <span>${escHtml(t("continueWithGoogle"))}</span>
         </button>
       </div>
 
       <div class="figma-auth-divider"></div>
 
       <div class="figma-auth-footer landing">
-        <span>ยังไม่มีบัญชีใช่ไหม?</span>
+        <span>${escHtml(t("noAccountYet"))}</span>
         <button type="button" class="figma-inline-link" data-action="set-auth-mode" data-mode="signup">
-          สมัครใช้งาน
+          ${escHtml(t("signUp"))}
         </button>
       </div>
     </div>
@@ -314,6 +328,7 @@ export function renderLoginScreen(state) {
     <div class="screen-scroll figma-login-landing" data-node-id="319:818">
       <img class="figma-wave-red-corner" src="./assets/icons/login-red-corner.svg" alt="" />
       <img class="figma-wave-lavender-bottom" src="./assets/icons/login-lavender-wave.svg" alt="" />
+      <div class="figma-login-lang-bar">${renderAuthLangPill()}</div>
 
       <div class="figma-landing-stage">
         <div class="figma-landing-hero">
@@ -324,7 +339,7 @@ export function renderLoginScreen(state) {
           />
           <div class="figma-landing-brand">
             ${renderSharelyCherryWordmark({ size: "hero" })}
-            <p class="figma-landing-subtitle">Save, organize, and share what you love.</p>
+            <p class="figma-landing-subtitle">${escHtml(t("brandSlogan"))}</p>
           </div>
         </div>
 
@@ -579,7 +594,7 @@ export function renderWebAuthView(state) {
               <span class="pc-auth-wordmark">Sherlink</span>
               <img class="figma-wordmark-rays pc" src="./assets/icons/login-wordmark-accent.svg?v=2" alt="" />
             </div>
-            <p class="pc-auth-tagline">เซฟลิงก์ที่ชอบ<br />กลับมาดูได้ทุกเมื่อ</p>
+            <p class="pc-auth-tagline">${pickLang("เซฟลิงก์ที่ชอบ<br />กลับมาดูได้ทุกเมื่อ", "Save what you love.<br />Come back to it anytime.")}</p>
           </div>
 
           <img
@@ -591,6 +606,7 @@ export function renderWebAuthView(state) {
 
         <section class="pc-auth-form-col">
           <div class="pc-auth-card">
+            <div class="pc-auth-lang-row">${renderAuthLangPill()}</div>
             ${
               isInvite && preview && screen !== "inviteLanding"
                 ? `

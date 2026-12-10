@@ -827,7 +827,9 @@ def manage_folder(
         return res.data[0] if res.data else updates
 
     if action == "delete":
-        db.table("folders").delete().eq("id", folder_id).execute()
+        from Database.repository import delete_folder_for_user
+
+        delete_folder_for_user(db, user_id, folder_id)
         return {"success": True, "action": "deleted", "folder_id": folder_id}
 
     raise ValueError(f"Invalid action: {action}")
@@ -1095,7 +1097,7 @@ def manage_account_data(
     display_name: Optional[str] = None,
     preferred_summary_language: Optional[Literal["th", "en", "auto"]] = None,
     default_timezone: Optional[str] = None,
-    feedback_category: Optional[Literal["bug", "feature", "ux", "waitlist", "other"]] = None,
+    feedback_category: Optional[Literal["bug", "feature", "general", "ux", "waitlist", "other"]] = None,
     feedback_message: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Read/update profile settings & AI quota, export portable JSON data, or submit/list feedback (excludes auth/tokens/account deletion)."""
@@ -1165,8 +1167,9 @@ def manage_account_data(
 
     if action == "submit_feedback":
         try:
+            normalized_cat = "general" if feedback_category in ("ux", "other", None) else feedback_category
             req = FeedbackCreateRequest(
-                category=feedback_category or "other",
+                category=normalized_cat,
                 message=feedback_message or "",
                 page_context="mcp",
             )
@@ -1212,11 +1215,13 @@ class MCPAuthMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         auth_header = request.headers.get("Authorization") or request.headers.get("X-API-Token")
-        token_param = request.query_params.get("token")
-        raw_token = auth_header or token_param
+        raw_token = auth_header
 
         if not raw_token:
-            return Response(content="Unauthorized: Missing API token.", status_code=401)
+            return Response(
+                content="Unauthorized: Provide your MCP token via Authorization: Bearer <token> header.",
+                status_code=401,
+            )
 
         try:
             user_id = await asyncio.to_thread(resolve_user_id_from_token, raw_token)

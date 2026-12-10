@@ -3,8 +3,9 @@
  * Matches Figma 319:871, 319:944, 319:915, 319:926, 319:935, and 357:784.
  */
 import { icons, escHtml, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
+import { pickLang, t } from "../i18n/index.js";
 import { filterLinks, getFolderById, getFolderCount } from "../state/store.js";
-import { renderBottomNav, renderLinkCard } from "./common.js";
+import { renderBottomNav, renderLinkCard, renderAdvancedFilterToggle, renderAdvancedFilterDrawer } from "./common.js";
 
 export function renderNotificationsFullScreen(state) {
   const notifications = state.data.notifications || [];
@@ -117,21 +118,26 @@ export function renderHomeLinksSectionInner(state) {
     homeContentTypeFilter = "all",
   } = state.ui;
 
-  const filteredLinks = filterLinks(links, homeSearch, homeFilter);
+  const filteredLinks = filterLinks(links, homeSearch, homeFilter, {
+    platform: homePlatformFilter,
+    contentType: homeContentTypeFilter,
+  });
+  const hasFilters = Boolean(homeSearch || homeFilter !== "all" || homePlatformFilter !== "all" || homeContentTypeFilter !== "all");
   const visibleLinks =
-    !showAllHomeLinks && !homeSearch && homeFilter === "all"
+    !showAllHomeLinks && !hasFilters
       ? filteredLinks.slice(0, 2)
       : filteredLinks;
+  const isLibraryEmpty = links.length === 0;
 
   return `
     <div class="figma-section-head">
-      <h2 class="figma-section-title">บันทึกล่าสุด</h2>
+      <h2 class="figma-section-title">${escHtml(t("recentlySaved"))}</h2>
       ${
         filteredLinks.length > 2
           ? `<button type="button" class="figma-section-action" data-action="toggle-home-all-links">${
-              showAllHomeLinks ? "ย่อรายการ" : "ดูทั้งหมด"
+              showAllHomeLinks ? escHtml(pickLang("ย่อรายการ", "Show less")) : escHtml(t("viewAll"))
             }</button>`
-          : `<span class="figma-section-hint">${filteredLinks.length} รายการ</span>`
+          : `<span class="figma-section-hint">${filteredLinks.length} ${escHtml(pickLang("รายการ", "items"))}</span>`
       }
     </div>
 
@@ -140,11 +146,17 @@ export function renderHomeLinksSectionInner(state) {
         ? `
       <div class="figma-empty-state">
         <div class="figma-empty-icon">${icons.bookmarkSolid(22)}</div>
-        <h3>ยังไม่มีลิงก์ที่บันทึกไว้</h3>
-        <p>กดปุ่ม "+ เพิ่มลิงก์" ด้านบน หรือแชร์ลิงก์จากแอปอื่นมาที่ Sherlink เพื่อเริ่มเก็บสิ่งน่าสนใจไว้ดูทีหลัง</p>
-        <button type="button" class="figma-primary-btn compact" data-open-save-sheet="1">
-          + เพิ่มลิงก์แรกของฉัน
-        </button>
+        <h3>${isLibraryEmpty ? escHtml(pickLang("ยังไม่มีลิงก์ที่บันทึกไว้", "No saved links yet")) : escHtml(pickLang("ไม่พบลิงก์ที่ตรงกับตัวกรอง", "No links match these filters"))}</h3>
+        <p>${isLibraryEmpty ? escHtml(pickLang("กดปุ่ม \"+ เพิ่มลิงก์\" ด้านบน หรือแชร์ลิงก์จากแอปอื่นมาที่ Sherlink เพื่อเริ่มเก็บสิ่งน่าสนใจไว้ดูทีหลัง", "Tap \"+ Add link\" above or share a link from another app to save it to Sherlink.")) : escHtml(pickLang("ลองเปลี่ยนคำค้นหาหรือรีเซ็ตตัวกรองเพื่อดูลิงก์ทั้งหมดในคลัง", "Try clearing your search or resetting filters to see all saved links."))}</p>
+        ${
+          isLibraryEmpty
+            ? `<button type="button" class="figma-primary-btn compact" data-open-save-sheet="1">
+                 ${escHtml(pickLang("+ เพิ่มลิงก์แรกของฉัน", "+ Save your first link"))}
+               </button>`
+            : `<button type="button" class="btn-outline-pill" data-action="reset-home-filters">
+                 ${escHtml(pickLang("ล้างตัวกรอง", "Reset filters"))}
+               </button>`
+        }
       </div>`
         : `<div class="figma-link-list">
             ${visibleLinks.map(renderFigmaLinkItemCard).join("")}
@@ -167,13 +179,14 @@ export function renderHomeScreen(state) {
   } = state.ui;
 
   const unreadNotifications = notifications.filter((n) => n.unread).length;
+  const unreadLinksCount = links.filter((it) => it.status !== "read").length;
   const homeFolders = folders.filter((f) => f.name !== "ยังไม่จัดหมวด").slice(0, 6);
 
   const filterChips = [
-    { id: "all", label: "ทั้งหมด" },
-    { id: "unread", label: "ยังไม่ได้ดู" },
-    { id: "read", label: "ดูแล้ว" },
-    { id: "favorite", label: "ชื่นชอบ", hasCherry: true },
+    { id: "all", label: t("filterAll") },
+    { id: "unread", label: t("filterUnviewed") },
+    { id: "read", label: t("filterViewed") },
+    { id: "favorite", label: t("navFavorites"), hasCherry: true },
   ];
 
   return `
@@ -183,9 +196,9 @@ export function renderHomeScreen(state) {
         <div class="figma-home-header-actions">
           <button type="button" class="figma-add-pill-btn" data-open-save-sheet="1">
             ${icons.plus(14)}
-            <span>เพิ่มลิงก์</span>
+            <span>${escHtml(t("navAddLink"))}</span>
           </button>
-          <button type="button" class="figma-bell-btn" data-action="open-notifications" title="การแจ้งเตือน">
+          <button type="button" class="figma-bell-btn" data-action="open-notifications" title="${escHtml(t("notifications"))}">
             ${icons.bell(18)}
             ${unreadNotifications > 0 ? `<span class="figma-bell-dot"></span>` : ""}
           </button>
@@ -197,7 +210,7 @@ export function renderHomeScreen(state) {
           <span class="figma-search-icon">${icons.search(17)}</span>
           <input
             type="search"
-            placeholder="ค้นหาลิงก์ โน้ต หรือแท็ก"
+            placeholder="${escHtml(t("searchLinksPlaceholder"))}"
             value="${escHtml(homeSearch)}"
             data-search-input="home"
           />
@@ -218,16 +231,18 @@ export function renderHomeScreen(state) {
             </button>`
             )
             .join("")}
+          ${renderAdvancedFilterToggle("home", state)}
         </div>
+        ${renderAdvancedFilterDrawer("home", state)}
 
         ${
-          homeFilter === "all" && !homeSearch
+          homeFilter === "all" && !homeSearch && links.length > 0 && unreadLinksCount > 0
             ? `
           <div class="figma-resume-banner">
             <div class="figma-resume-copy">
-              <strong>กลับมาดู<br />สิ่งที่บันทึกไว้กันเถอะ</strong>
+              <strong>${pickLang("กลับมาดู<br />สิ่งที่บันทึกไว้กันเถอะ", "Revisit your<br />saved links")}</strong>
               <button type="button" class="figma-resume-cta" data-open-preview="1">
-                <span>ดูรายการที่ยังไม่ได้ดู</span>
+                <span>${escHtml(t("seeUnviewedLinks"))}</span>
                 ${icons.chevronRight(14)}
               </button>
             </div>
@@ -240,8 +255,8 @@ export function renderHomeScreen(state) {
 
         <div class="figma-section-block">
           <div class="figma-section-head">
-            <h2 class="figma-section-title">โฟลเดอร์ของฉัน</h2>
-            <button type="button" class="figma-section-action" data-nav="folders">ดูทั้งหมด</button>
+            <h2 class="figma-section-title">${escHtml(t("myFolders"))}</h2>
+            <button type="button" class="figma-section-action" data-nav="folders">${escHtml(t("viewAll"))}</button>
           </div>
 
           <div class="figma-folder-grid">

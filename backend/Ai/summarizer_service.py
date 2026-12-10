@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import HTTPException
 
 from Database.client import get_supabase_client as _shared_get_supabase_client
+from Database.repository import can_access_item
 from .content_extractor import extract_text_for_ai
 from .llm_client import generate_structured_summary
 from .schemas import AIConfig, SummarizeRequest, SummarizeResponse
@@ -32,35 +33,18 @@ def get_supabase_client() -> Any:
     return _shared_get_supabase_client()
 
 
-def check_item_access_permission(db: Any, user_id: str, item: Dict[str, Any]) -> bool:
-    """Check if the requesting user owns the item or belongs to its shared folder."""
-    if item.get("owner_id") == user_id:
-        return True
-
-    folder_id = item.get("folder_id")
-    if not folder_id:
-        return False
-
+def check_item_access_permission(
+    db: Any,
+    user_id: str,
+    item: Dict[str, Any],
+    require_editor: bool = False,
+) -> bool:
+    """Delegate item authorization to repository.can_access_item as Single Source of Truth."""
     try:
-        # Check folder ownership
-        folder_res = db.table("folders").select("owner_id").eq("id", folder_id).execute()
-        if folder_res.data and folder_res.data[0].get("owner_id") == user_id:
-            return True
-
-        # Check folder_members table
-        member_res = (
-            db.table("folder_members")
-            .select("role")
-            .eq("folder_id", folder_id)
-            .eq("user_id", user_id)
-            .execute()
-        )
-        if member_res.data:
-            return True
+        return can_access_item(db, user_id, item, require_editor=require_editor)
     except Exception as e:
         logger.warning("Error checking folder membership permission: %s", e)
-
-    return False
+        return False
 
 
 def _get_monthly_ai_limit() -> int:
@@ -220,11 +204,18 @@ async def summarize_item_once(
 
     item: Dict[str, Any] = item_res.data[0]
 
-    # Check authorization
-    if not check_item_access_permission(db, user_id, item):
+    # Check authorization (viewer+ can read cached summary; editor+ required for any mutation)
+    if not check_item_access_permission(db, user_id, item, require_editor=False):
         raise HTTPException(
             status_code=403,
             detail="Access forbidden: You do not have permission to access or summarize this item.",
+        )
+
+    can_edit = check_item_access_permission(db, user_id, item, require_editor=True)
+    if (req.force_refresh or req.save_to_note) and not can_edit:
+        raise HTTPException(
+            status_code=403,
+            detail="View-only members cannot modify or regenerate AI summaries.",
         )
 
     # 2. Check if already summarized (Summarize-Once Check)
@@ -243,14 +234,21 @@ async def summarize_item_once(
             engine_used="cache",
         )
 
-    # Global cross-item deduplication: check if another item with same url_hash was already summarized in target language
+    if not can_edit:
+        raise HTTPException(
+            status_code=403,
+            detail="View-only members cannot generate or modify AI summaries.",
+        )
+
+    # Global cross-item deduplication: check only for Built-in tier in same language
     url_hash = item.get("url_hash")
-    if url_hash and not req.force_refresh:
+    if url_hash and not req.force_refresh and config.provider == "built-in":
         try:
             cached_hash_res = (
                 db.table("items")
                 .select("ai_summary, ai_summary_language")
                 .eq("url_hash", url_hash)
+                .eq("ai_summary_language", resolved_lang)
                 .not_.is_("ai_summary", "null")
                 .limit(1)
                 .execute()

@@ -314,7 +314,7 @@ class FeedbackCreateRequest(BaseModel):
     """Beta waitlist / bug / feature feedback intake aligned with REQ-005."""
 
     message: str = Field(..., min_length=3, max_length=2000)
-    category: Literal["bug", "feature", "waitlist", "general", "other"] = "general"
+    category: Literal["bug", "feature", "waitlist", "general", "ux", "other"] = "general"
     contact_email: Optional[str] = Field(default=None, max_length=255)
     allow_contact: bool = False
     page_context: Optional[str] = Field(default=None, max_length=255)
@@ -322,7 +322,7 @@ class FeedbackCreateRequest(BaseModel):
     @field_validator("category")
     @classmethod
     def normalize_category(cls, value: str) -> str:
-        return "general" if value == "other" else value
+        return "general" if value in ("other", "ux") else value
 
     @field_validator("message")
     @classmethod

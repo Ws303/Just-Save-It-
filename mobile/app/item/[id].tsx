@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  AppState,
   Easing,
   Image,
   KeyboardAvoidingView,
@@ -55,9 +56,13 @@ import {
 } from "../../src/emojiCatalog";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
+import { getAvatarInitial } from "../../src/i18n";
+import { useI18n } from "../../src/useI18n";
 import {
   buildCustomReminderDate,
   buildMobileMonthCalendar,
+  canDeleteMobileItem,
+  canEditMobileItemContent,
   canEditMobileItemTitle,
   canPinMobileItem,
   deriveVideoEmbedInfo,
@@ -163,6 +168,7 @@ export default function ItemDetailScreen() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
   const { ink, theme, isDark } = useAppColors();
+  const { lang, t, tr } = useI18n();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
 
   const cachedMatch = getMemoryCachedWorkspace()?.items.find((it) => it.id === id) || null;
@@ -174,6 +180,7 @@ export default function ItemDetailScreen() {
   const [aiSummary, setAiSummary] = useState(cachedMatch?.ai_summary || "");
   const [descExpanded, setDescExpanded] = useState(false);
   const [loading, setLoading] = useState(!cachedMatch);
+  const [itemLoadError, setItemLoadError] = useState("");
   const [busy, setBusy] = useState("");
   const [carouselIdx, setCarouselIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -217,6 +224,8 @@ export default function ItemDetailScreen() {
   const actionSeqRef = useRef(0);
   const activeIdRef = useRef<string | undefined>(id);
   const mountedRef = useRef(true);
+  const engagementRef = useRef<ItemEngagementResponse | null>(null);
+  engagementRef.current = engagement;
   const pinInFlightRef = useRef<Set<string>>(new Set());
   const reactionInFlightRef = useRef<Set<string>>(new Set());
   const reactionInFlightDeltasRef = useRef<Map<string, 1 | -1>>(new Map());
@@ -435,6 +444,7 @@ export default function ItemDetailScreen() {
     setEngagement(null);
     setEngagementLoading(false);
     setEngagementError("");
+    setItemLoadError("");
     setCommentDraft("");
     setEmojiPickerOpen(false);
     setCustomEmojiInput("");
@@ -456,7 +466,9 @@ export default function ItemDetailScreen() {
       const startGen = getAuthGeneration();
       const reqSeq = (engagementSeqByItemRef.current[cleanId] || 0) + 1;
       engagementSeqByItemRef.current[cleanId] = reqSeq;
-      setEngagementLoading(true);
+      if (!engagementRef.current) {
+        setEngagementLoading(true);
+      }
       setEngagementError("");
       try {
         const engRes = await fetchItemEngagement(cleanId);
@@ -519,6 +531,7 @@ export default function ItemDetailScreen() {
       return;
     }
     if (res.ok && res.data) {
+      setItemLoadError("");
       const loaded = res.data;
       setItem(loaded);
       setNote(loaded.note || loaded.user_note || "");
@@ -550,7 +563,7 @@ export default function ItemDetailScreen() {
 
       if (itemId && needsAutoEnrich && !_autoEnrichedItemIds.has(itemId)) {
         _autoEnrichedItemIds.add(itemId);
-        void refreshLinkPreview(itemId)
+        void refreshLinkPreview(itemId, { preserveTitle: true })
           .then((pvRes) => {
             if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
             const st = String(pvRes.data?.status || "").toLowerCase();
@@ -567,6 +580,7 @@ export default function ItemDetailScreen() {
           .catch(() => {});
       }
     } else if (!res.ok) {
+      setItemLoadError(res.error || "ไม่สามารถโหลดรายละเอียดลิงก์ได้");
       setEngagementError(res.error || "โหลดความคิดเห็นไม่สำเร็จ");
       setEngagementLoading(false);
     }
@@ -620,59 +634,83 @@ export default function ItemDetailScreen() {
       let cancelled = false;
       let cleanupSocket: (() => void) | null = null;
       const startGen = getAuthGeneration();
-
-      void loadSession().then((sess) => {
+      const getLatestToken = async () => {
+        const s = await loadSession().catch(() => null);
+        return String(s?.access_token || "").trim() || null;
+      };
+      const triggerEngagementSync = () => {
         if (cancelled || getAuthGeneration() !== startGen || activeIdRef.current !== sharedRealtimeItemId) {
           return;
         }
-        const token = String(sess?.access_token || "").trim();
-        cleanupSocket = subscribeItemEngagementRealtime({
-          itemId: sharedRealtimeItemId,
-          accessToken: token,
-          onEvent: () => {
-            if (cancelled || getAuthGeneration() !== startGen || activeIdRef.current !== sharedRealtimeItemId) {
+        const reqSeq = (engagementSeqByItemRef.current[sharedRealtimeItemId] || 0) + 1;
+        engagementSeqByItemRef.current[sharedRealtimeItemId] = reqSeq;
+        void fetchItemEngagement(sharedRealtimeItemId)
+          .then((engRes) => {
+            if (
+              cancelled ||
+              getAuthGeneration() !== startGen ||
+              activeIdRef.current !== sharedRealtimeItemId ||
+              engagementSeqByItemRef.current[sharedRealtimeItemId] !== reqSeq
+            ) {
               return;
             }
-            const reqSeq = (engagementSeqByItemRef.current[sharedRealtimeItemId] || 0) + 1;
-            engagementSeqByItemRef.current[sharedRealtimeItemId] = reqSeq;
-            void fetchItemEngagement(sharedRealtimeItemId)
-              .then((engRes) => {
-                if (
-                  cancelled ||
-                  getAuthGeneration() !== startGen ||
-                  activeIdRef.current !== sharedRealtimeItemId ||
-                  engagementSeqByItemRef.current[sharedRealtimeItemId] !== reqSeq
-                ) {
-                  return;
-                }
-                const outcome = resolveMobileEngagementRealtimeOutcome(engRes);
-                if (outcome.kind === "update") {
-                  setEngagement(outcome.data);
-                  setEngagementError("");
-                } else if (outcome.kind === "revoke") {
-                  setEngagement(null);
-                  setEngagementError(outcome.error);
-                } else {
-                  setEngagementError(outcome.error);
-                }
-              })
-              .catch(() => {})
-              .finally(() => {
-                if (
-                  !cancelled &&
-                  getAuthGeneration() === startGen &&
-                  activeIdRef.current === sharedRealtimeItemId &&
-                  engagementSeqByItemRef.current[sharedRealtimeItemId] === reqSeq
-                ) {
-                  setEngagementLoading(false);
-                }
-              });
-          },
+            const outcome = resolveMobileEngagementRealtimeOutcome(engRes);
+            if (outcome.kind === "update") {
+              setEngagement(outcome.data);
+              setEngagementError("");
+            } else if (outcome.kind === "revoke") {
+              setEngagement(null);
+              setEngagementError(outcome.error);
+            } else {
+              setEngagementError(outcome.error);
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (
+              !cancelled &&
+              getAuthGeneration() === startGen &&
+              activeIdRef.current === sharedRealtimeItemId &&
+              engagementSeqByItemRef.current[sharedRealtimeItemId] === reqSeq
+            ) {
+              setEngagementLoading(false);
+            }
+          });
+      };
+
+      const startRealtimeSocket = () => {
+        void loadSession().then((sess) => {
+          if (cancelled || getAuthGeneration() !== startGen || activeIdRef.current !== sharedRealtimeItemId) {
+            return;
+          }
+          if (cleanupSocket) {
+            cleanupSocket();
+            cleanupSocket = null;
+          }
+          const token = String(sess?.access_token || "").trim();
+          cleanupSocket = subscribeItemEngagementRealtime({
+            itemId: sharedRealtimeItemId,
+            accessToken: token,
+            getAccessToken: getLatestToken,
+            onEvent: triggerEngagementSync,
+          });
         });
+      };
+
+      startRealtimeSocket();
+      let prevAppState = AppState.currentState;
+      const appSub = AppState.addEventListener("change", (nextState) => {
+        const wasBackground = prevAppState === "background" || prevAppState === "inactive";
+        prevAppState = nextState;
+        if (wasBackground && nextState === "active" && !cancelled) {
+          startRealtimeSocket();
+          triggerEngagementSync();
+        }
       });
 
       return () => {
         cancelled = true;
+        appSub.remove();
         if (cleanupSocket) {
           cleanupSocket();
           cleanupSocket = null;
@@ -755,7 +793,7 @@ export default function ItemDetailScreen() {
     if (_autoRefreshedBrokenCoverIds.has(targetId)) return;
     _autoRefreshedBrokenCoverIds.add(targetId);
     const startGen = getAuthGeneration();
-    void refreshLinkPreview(targetId)
+    void refreshLinkPreview(targetId, { preserveTitle: true })
       .then((pvRes) => {
         if (!mountedRef.current || getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
         const st = String(pvRes.data?.status || "").toLowerCase();
@@ -808,7 +846,7 @@ export default function ItemDetailScreen() {
     if (!activeEmbedUrl && isUnresolvedTikTokVideo && targetId) {
       setVideoLoading(true);
       try {
-        const pvRes = await refreshLinkPreview(targetId);
+        const pvRes = await refreshLinkPreview(targetId, { preserveTitle: true });
         if (
           !mountedRef.current ||
           getAuthGeneration() !== startGen ||
@@ -1019,11 +1057,18 @@ export default function ItemDetailScreen() {
         if (isStale() || getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
         if (res.ok && res.data) {
           setCommentDraft("");
+          const created = res.data as ItemComment;
           setEngagement((cur) => {
             if (!cur) return cur;
-            const nextComments = [...cur.comments, res.data as ItemComment];
-            const nextCount =
-              typeof cur.comment_count === "number" ? cur.comment_count + 1 : nextComments.length;
+            const alreadyExists = cur.comments.some((c) => c.id === created.id);
+            const nextComments = alreadyExists
+              ? cur.comments.map((c) => (c.id === created.id ? created : c))
+              : [...cur.comments, created];
+            const nextCount = alreadyExists
+              ? cur.comment_count
+              : typeof cur.comment_count === "number"
+                ? Math.max(nextComments.length, cur.comment_count + 1)
+                : nextComments.length;
             return {
               ...cur,
               comment_count: nextCount,
@@ -1126,6 +1171,7 @@ export default function ItemDetailScreen() {
     if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
     if (!res.ok) {
       setItem((cur) => (cur && cur.id === targetId ? { ...cur, status: prevStatus } : cur));
+      Alert.alert("อัปเดตสถานะไม่สำเร็จ", res.error || "กรุณาลองใหม่");
       return;
     }
     setItem((cur) => {
@@ -1223,6 +1269,7 @@ export default function ItemDetailScreen() {
     if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
     if (!res.ok) {
       setItem((cur) => (cur && cur.id === targetId ? { ...cur, is_favorite: prevFav } : cur));
+      Alert.alert("อัปเดตรายการโปรดไม่สำเร็จ", res.error || "กรุณาลองใหม่");
       return;
     }
     setItem((cur) => {
@@ -1397,8 +1444,14 @@ export default function ItemDetailScreen() {
     }
     await syncRemindersFromServer();
     if (isStale() || getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
-    const formatted = dt.toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
-    const fullLabel = repeatDays ? `${formatted} (ทุก ${repeatDays} วัน)` : formatted;
+    const formatted = dt.toLocaleString(lang === "en" ? "en-GB" : "th-TH", {
+      dateStyle: "short",
+      timeStyle: "short",
+      hour12: false,
+    });
+    const fullLabel = repeatDays
+      ? tr(`${formatted} (ทุก ${repeatDays} วัน)`, `${formatted} (Every ${repeatDays}d)`)
+      : formatted;
     setReminderLabelOverride(fullLabel);
     setReminderModalOpen(false);
     Alert.alert("ตั้งเวลาเตือนความจำแล้ว", `แจ้งเตือนเมื่อ ${fullLabel}`);
@@ -1514,8 +1567,55 @@ export default function ItemDetailScreen() {
 
   if (!item) {
     return (
-      <View style={[styles.centerBox, { paddingTop: insets.top }]}>
-        <Text style={styles.emptyTitle}>ไม่พบรายละเอียดลิงก์</Text>
+      <View style={[styles.root, { paddingTop: Math.max(8, insets.top) }]}>
+        <View style={styles.topbar}>
+          <Pressable
+            style={styles.topbarIconBtn}
+            hitSlop={8}
+            accessibilityLabel="กลับ"
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace("/");
+              }
+            }}
+          >
+            <Ionicons name="chevron-back" size={22} color={ink.inkStrong} />
+          </Pressable>
+          <View style={styles.topTitles}>
+            <Text style={styles.topHeading} numberOfLines={1}>
+              {t("details")}
+            </Text>
+          </View>
+        </View>
+        <View style={[styles.centerBox, { paddingHorizontal: 24, gap: 14 }]}>
+          <Ionicons
+            name={itemLoadError ? "cloud-offline-outline" : "link-outline"}
+            size={40}
+            color={ink.inkSecondary}
+          />
+          <Text style={[styles.emptyTitle, { textAlign: "center" }]}>
+            {itemLoadError || tr("ไม่พบรายละเอียดลิงก์", "Link details not found")}
+          </Text>
+          <Pressable
+            style={{
+              minHeight: 44,
+              paddingHorizontal: 20,
+              borderRadius: 999,
+              backgroundColor: theme.accent,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+            onPress={() => {
+              setLoading(true);
+              setItemLoadError("");
+              void loadItem();
+            }}
+          >
+            <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>{t("retry")}</Text>
+          </Pressable>
+        </View>
       </View>
     );
   }
@@ -1545,6 +1645,9 @@ export default function ItemDetailScreen() {
   const memWs = getMemoryCachedWorkspace() || diskWs;
   const allCachedItems = memWs?.items || [];
   const allFolders = memWs?.folders || [];
+  const currentActorId = memWs?.user_id || sessionUserId || null;
+  const canEditItem = !engIsViewer && canEditMobileItemContent(item, allFolders, currentActorId);
+  const canDeleteCurrentItem = !engIsViewer && canDeleteMobileItem(item, allFolders, currentActorId);
   const resolvedFolderId = folderId || item.folder_id || "";
   const matchedFolderName =
     resolvedFolderId === "virtual-inbox"
@@ -1772,8 +1875,12 @@ export default function ItemDetailScreen() {
       cachedReminder?.scheduled_for;
     if (!rawWhen) return "";
     const d = new Date(rawWhen);
-    if (Number.isNaN(d.getTime())) return "ตั้งเตือนไว้แล้ว";
-    return d.toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
+    if (Number.isNaN(d.getTime())) return tr("ตั้งเตือนไว้แล้ว", "Reminder set");
+    return d.toLocaleString(lang === "en" ? "en-GB" : "th-TH", {
+      dateStyle: "short",
+      timeStyle: "short",
+      hour12: false,
+    });
   })();
 
   const activeTags = parseTagList(tagsText);
@@ -1807,37 +1914,52 @@ export default function ItemDetailScreen() {
           <Ionicons name="chevron-back" size={23} color={ink.inkPrimary} />
         </Pressable>
         <View style={styles.topTitles}>
-          <Text style={styles.topHeading}>รายละเอียด</Text>
+          <Text style={styles.topHeading}>{t("details")}</Text>
           <Text style={styles.topSub} numberOfLines={1}>
             {navIds.length > 0 && navIdx >= 0 ? `${navIdx + 1}/${navIds.length} · ` : ""}
-            {matchedFolderName || "บันทึกล่าสุด"}
+            {matchedFolderName || tr("บันทึกล่าสุด", "Recently saved")}
           </Text>
         </View>
         <View style={styles.topRightActions}>
-          {canPinMobileItem(item, allFolders) ? (
+          {canEditItem && canPinMobileItem(item, allFolders) ? (
             <Pressable
-              style={styles.topbarIconBtn}
+              style={[
+                styles.topbarIconBtn,
+                item.is_pinned && {
+                  backgroundColor: theme.soft,
+                  borderWidth: 1,
+                  borderColor: theme.softBorder,
+                },
+              ]}
               hitSlop={6}
               accessibilityLabel={item.is_pinned ? "ถอนหมุด" : "ปักหมุด"}
               onPress={() => void handleTogglePin()}
             >
-              <Ionicons
+              <MaterialCommunityIcons
                 name={item.is_pinned ? "pin" : "pin-outline"}
-                size={19}
-                color={item.is_pinned ? theme.accent : ink.inkSecondary}
+                size={18}
+                color={item.is_pinned ? theme.accentText : ink.inkSecondary}
               />
             </Pressable>
           ) : null}
-          <Pressable style={styles.topbarIconBtn} hitSlop={6} onPress={() => void handleToggleFavorite()}>
-            <Image
-              source={item.is_favorite ? CHERRY_SELECTED_IMG : CHERRY_UNSELECTED_IMG}
-              style={styles.cherryTopIcon}
-              resizeMode="contain"
-            />
-          </Pressable>
-          <Pressable style={styles.topbarIconBtn} hitSlop={6} onPress={confirmDelete}>
-            <Ionicons name="trash-outline" size={20} color={ink.inkSecondary} />
-          </Pressable>
+          {canEditItem ? (
+            <Pressable style={styles.topbarIconBtn} hitSlop={6} onPress={() => void handleToggleFavorite()}>
+              <Image
+                source={item.is_favorite ? CHERRY_SELECTED_IMG : CHERRY_UNSELECTED_IMG}
+                style={styles.cherryTopIcon}
+                resizeMode="contain"
+              />
+            </Pressable>
+          ) : (
+            <View style={styles.viewerBadgePill}>
+              <Text style={styles.viewerBadgeText}>ดูอย่างเดียว</Text>
+            </View>
+          )}
+          {canDeleteCurrentItem ? (
+            <Pressable style={styles.topbarIconBtn} hitSlop={6} onPress={confirmDelete}>
+              <Ionicons name="trash-outline" size={20} color={ink.inkSecondary} />
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -1957,7 +2079,7 @@ export default function ItemDetailScreen() {
                       style={styles.webViewFallbackBtnSecondary}
                       onPress={() => openExternalUrlSafe(item.url)}
                     >
-                      <Text style={styles.webViewFallbackBtnSecondaryText}>เปิดลิงก์ต้นฉบับ</Text>
+                      <Text style={styles.webViewFallbackBtnSecondaryText}>{t("openOriginalLink")}</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -2136,7 +2258,7 @@ export default function ItemDetailScreen() {
               </Text>
               <Ionicons name="open-outline" size={19} color={ink.inkStrong} style={{ marginTop: 3 }} />
             </Pressable>
-            {canEditMobileItemTitle(item, allFolders, memWs?.user_id || sessionUserId || null) ? (
+            {canEditItem && canEditMobileItemTitle(item, allFolders, currentActorId) ? (
               <Pressable
                 style={styles.titleEditIconBtn}
                 hitSlop={8}
@@ -2158,7 +2280,7 @@ export default function ItemDetailScreen() {
         {/* Original Description above-the-fold (hidden when empty, never overwritten by AI) */}
         {originalDescription ? (
           <View style={styles.descBlock}>
-            <Text style={styles.secLabel}>คำอธิบายจากโพสต์ต้นฉบับ</Text>
+            <Text style={styles.secLabel}>{tr("คำอธิบายจากโพสต์ต้นฉบับ", "Original post description")}</Text>
             <Text style={styles.descText} numberOfLines={descExpanded ? undefined : 3}>
               {originalDescription}
             </Text>
@@ -2166,7 +2288,7 @@ export default function ItemDetailScreen() {
               <Pressable style={styles.descToggleBtn} onPress={() => setDescExpanded((v) => !v)}>
                 <View style={styles.inlineIconRow}>
                   <Text style={[styles.descToggleText, { color: theme.accentText }]}>
-                    {descExpanded ? "ย่อข้อความ" : "อ่านเพิ่มเติม"}
+                    {descExpanded ? tr("ย่อข้อความ", "Show less") : tr("อ่านเพิ่มเติม", "Read more")}
                   </Text>
                   <Ionicons
                     name={descExpanded ? "chevron-up" : "chevron-down"}
@@ -2183,86 +2305,127 @@ export default function ItemDetailScreen() {
         <Pressable style={styles.reminderPill} onPress={openReminderModal}>
           <Ionicons name="time-outline" size={16} color={ink.inkPrimary} />
           <Text style={styles.reminderPillText}>
-            {activeReminderLabel || "ยังไม่ได้ตั้งเตือน"}
+            {activeReminderLabel || tr("ยังไม่ได้ตั้งเตือน", "No reminder set")}
           </Text>
         </Pressable>
 
         {/* Status Toggle + Tags */}
         <View style={styles.statusBlock}>
           <View style={styles.rowBetween}>
-            <Text style={styles.secLabel}>สถานะการรับชม</Text>
-            <Pressable
-              style={[
-                styles.statusTogglePill,
-                isSeen
-                  ? styles.statusToggleSeen
-                  : { backgroundColor: theme.soft, borderColor: theme.softBorder },
-              ]}
-              onPress={() => void handleToggleSeen()}
-            >
-              {isSeen ? <Ionicons name="checkmark" size={14} color={ink.successText} /> : null}
-              <Text
+            <Text style={styles.secLabel}>{tr("สถานะการรับชม", "View status")}</Text>
+            {canEditItem ? (
+              <Pressable
                 style={[
-                  styles.statusToggleText,
-                  { color: isSeen ? ink.successText : theme.accentText },
+                  styles.statusTogglePill,
+                  isSeen
+                    ? styles.statusToggleSeen
+                    : { backgroundColor: theme.soft, borderColor: theme.softBorder },
+                ]}
+                onPress={() => void handleToggleSeen()}
+              >
+                {isSeen ? <Ionicons name="checkmark" size={14} color={ink.successText} /> : null}
+                <Text
+                  style={[
+                    styles.statusToggleText,
+                    { color: isSeen ? ink.successText : theme.accentText },
+                  ]}
+                >
+                  {isSeen ? "ดูแล้ว" : "ยังไม่ดู"}
+                </Text>
+                <Ionicons
+                  name="swap-horizontal"
+                  size={14}
+                  color={isSeen ? ink.successText : theme.accentText}
+                />
+              </Pressable>
+            ) : (
+              <View
+                style={[
+                  styles.statusTogglePill,
+                  isSeen
+                    ? styles.statusToggleSeen
+                    : { backgroundColor: theme.soft, borderColor: theme.softBorder },
                 ]}
               >
-                {isSeen ? "ดูแล้ว" : "ยังไม่ดู"}
-              </Text>
-              <Ionicons
-                name="swap-horizontal"
-                size={14}
-                color={isSeen ? ink.successText : theme.accentText}
-              />
-            </Pressable>
+                {isSeen ? <Ionicons name="checkmark" size={14} color={ink.successText} /> : null}
+                <Text
+                  style={[
+                    styles.statusToggleText,
+                    { color: isSeen ? ink.successText : theme.accentText },
+                  ]}
+                >
+                  {isSeen ? "ดูแล้ว" : "ยังไม่ดู"}
+                </Text>
+              </View>
+            )}
           </View>
 
           <View style={styles.tagsWrap}>
-            {activeTags.map((tag) => (
-              <Pressable
-                key={tag}
-                style={styles.tagPill}
-                onPress={() => {
-                  const next = activeTags.filter((t) => t !== tag);
-                  void handleSaveEdits(note, next);
-                }}
-              >
-                <Text style={styles.tagPillText}>
-                  {tag.startsWith("#") ? tag : `#${tag}`} ×
-                </Text>
+            {activeTags.map((tag) =>
+              canEditItem ? (
+                <Pressable
+                  key={tag}
+                  style={styles.tagPill}
+                  onPress={() => {
+                    const next = activeTags.filter((t) => t !== tag);
+                    void handleSaveEdits(note, next);
+                  }}
+                >
+                  <Text style={styles.tagPillText}>
+                    {tag.startsWith("#") ? tag : `#${tag}`} ×
+                  </Text>
+                </Pressable>
+              ) : (
+                <View key={tag} style={styles.tagPill}>
+                  <Text style={styles.tagPillText}>
+                    {tag.startsWith("#") ? tag : `#${tag}`}
+                  </Text>
+                </View>
+              ),
+            )}
+            {canEditItem ? (
+              <Pressable style={styles.addTagBtn} onPress={() => setTagModalOpen(true)}>
+                <Text style={styles.addTagBtnText}>{tr("+ เพิ่มแท็ก", "+ Add tag")}</Text>
               </Pressable>
-            ))}
-            <Pressable style={styles.addTagBtn} onPress={() => setTagModalOpen(true)}>
-              <Text style={styles.addTagBtnText}>+ เพิ่มแท็ก</Text>
-            </Pressable>
+            ) : null}
           </View>
         </View>
 
         {/* My Note (Read + Edit Modal trigger) */}
         <View style={styles.noteBlock}>
           <View style={styles.rowBetween}>
-            <Text style={styles.secLabel}>โน้ตของฉัน</Text>
+            <Text style={styles.secLabel}>{tr("โน้ตของฉัน", "My note")}</Text>
+            {canEditItem ? (
+              <Pressable
+                style={styles.editPillBtn}
+                onPress={() => {
+                  setNoteDraft(note);
+                  setNoteModalOpen(true);
+                }}
+              >
+                <Text style={styles.editPillBtnText}>{tr("แก้ไข", "Edit")}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {canEditItem ? (
             <Pressable
-              style={styles.editPillBtn}
+              style={styles.noteReadBox}
               onPress={() => {
                 setNoteDraft(note);
                 setNoteModalOpen(true);
               }}
             >
-              <Text style={styles.editPillBtnText}>แก้ไข</Text>
+              <Text style={note ? styles.noteReadText : styles.notePlaceholderText}>
+                {note || tr("เพิ่มโน้ต...", "Add a note...")}
+              </Text>
             </Pressable>
-          </View>
-          <Pressable
-            style={styles.noteReadBox}
-            onPress={() => {
-              setNoteDraft(note);
-              setNoteModalOpen(true);
-            }}
-          >
-            <Text style={note ? styles.noteReadText : styles.notePlaceholderText}>
-              {note || "เพิ่มโน้ต..."}
-            </Text>
-          </Pressable>
+          ) : (
+            <View style={styles.noteReadBox}>
+              <Text style={note ? styles.noteReadText : styles.notePlaceholderText}>
+                {note || tr("ยังไม่มีโน้ต", "No note yet")}
+              </Text>
+            </View>
+          )}
         </View>
 
         {/* Lavender AI Summary Card (372:873) */}
@@ -2271,21 +2434,23 @@ export default function ItemDetailScreen() {
             <View style={styles.rowBetween}>
               <View style={styles.inlineIconRow}>
                 <MaterialCommunityIcons name="robot-outline" size={18} color={ink.aiInk} />
-                <Text style={styles.aiCardTitle}>สรุปจากต้นฉบับ</Text>
+                <Text style={styles.aiCardTitle}>{tr("สรุปจากต้นฉบับ", "Summary from the source")}</Text>
               </View>
-              <Pressable
-                style={styles.aiRerunPill}
-                disabled={busy === "ai"}
-                onPress={() => setAiConfirmOpen(true)}
-              >
-                <Text style={styles.aiRerunPillText}>
-                  {busy === "ai" ? "กำลังสรุป..." : "สรุปใหม่"}
-                </Text>
-              </Pressable>
+              {canEditItem ? (
+                <Pressable
+                  style={styles.aiRerunPill}
+                  disabled={busy === "ai"}
+                  onPress={() => setAiConfirmOpen(true)}
+                >
+                  <Text style={styles.aiRerunPillText}>
+                    {busy === "ai" ? tr("กำลังสรุป...", "Summarizing...") : tr("สรุปใหม่", "Re-summarize")}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
             <Text style={styles.aiCardBody}>{aiSummary}</Text>
           </View>
-        ) : (
+        ) : canEditItem ? (
           <Pressable
             style={[styles.aiTriggerBtn, busy === "ai" && { opacity: 0.7 }]}
             disabled={busy === "ai"}
@@ -2293,10 +2458,10 @@ export default function ItemDetailScreen() {
           >
             <MaterialCommunityIcons name="robot-outline" size={18} color={ink.aiInk} />
             <Text style={styles.aiTriggerText}>
-              {busy === "ai" ? "กำลังสรุป..." : "สรุปด้วย AI"}
+              {busy === "ai" ? tr("กำลังสรุป...", "Summarizing...") : tr("สรุปด้วย AI", "Summarize with AI")}
             </Text>
           </Pressable>
-        )}
+        ) : null}
 
         {/* Item Comments & IG-Style Standard Emoji Reactions (Always visible; F20) */}
         <View style={styles.engagementBlock}>
@@ -2399,7 +2564,7 @@ export default function ItemDetailScreen() {
             ) : (
               <View style={styles.commentListWrap}>
                 {engComments.map((c) => {
-                  const initial = (c.author_name || "U").trim().charAt(0).toUpperCase() || "U";
+                  const initial = getAvatarInitial(c.author_name, "U");
                   return (
                     <View key={c.id} style={styles.commentRow}>
                       <View style={[styles.commentAvatar, { backgroundColor: theme.soft }]}>

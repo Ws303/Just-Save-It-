@@ -350,7 +350,7 @@ test("Web Push helper decodes VAPID key, deactivates safely, and Profile renders
   const secHtml = renderSecurityBody(store.state);
   assert.match(secHtml, /data-copy-extension-token="1"/);
   assert.match(secHtml, /data-action="connect-extension"/);
-  assert.doesNotMatch(secHtml, /data-action="create-mcp-token"/);
+  assert.match(secHtml, /data-action="create-mcp-token"/);
   assert.match(secHtml, /data-action="open-delete-account"/);
   const profHtml = renderProfileBody(store.state);
   assert.match(profHtml, /data-toggle-notif-setting="1"/);
@@ -926,9 +926,9 @@ test("Sherlink Web cleanup: off-Figma folder card badges removed, description mo
   assert.match(previewHtml, /คำอธิบายจากโพสต์ต้นฉบับ/);
   assert.match(previewHtml, /figma-detail-desc-block/);
 
-  // 3) sw.js v2 & Network-First app-shell
+  // 3) sw.js v3 & Network-First app-shell
   const swSrc = fs.readFileSync(path.join(frontendRoot, "sw.js"), "utf8");
-  assert.match(swSrc, /sherlink-shell-v2/);
+  assert.match(swSrc, /sherlink-shell-v3/);
   assert.match(swSrc, /isAppShellAsset/);
 
   // 4) Non-owner folder hides pencil + invite button and counts collaborator accurately
@@ -1195,9 +1195,11 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
   assert.doesNotMatch(viewerCardHtml, /data-toggle-pin=/);
   assert.match(viewerCardHtml, /class="pinned-badge"[\s\S]*ปักหมุด/);
 
-  // Viewer cannot see or trigger Edit Title in shared folder, while owner/editor can
+  // Viewer cannot see or trigger Edit Title in shared folder (even if formerly owner before role change), while owner/editor can
+  const editorFolder = { id: "fld-editor", name: "EditorCollab", role: "editor" };
   assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-viewer", ownerId: "alice" }, [viewerFolder], "bob"), false);
-  assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-viewer", ownerId: "bob" }, [viewerFolder], "bob"), true);
+  assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-viewer", ownerId: "bob" }, [viewerFolder], "bob"), false);
+  assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-editor", ownerId: "alice" }, [editorFolder], "bob"), true);
   assert.equal(canEditItemTitle({ id: "v-1", folderId: "fld-w3", ownerId: "alice" }, [ownerFolder], "alice"), true);
   assert.match(mainSrc, /if \(act === "open-edit-title"\)[\s\S]{0,160}canEditItemTitle/);
 

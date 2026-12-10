@@ -1,0 +1,158 @@
+/**
+ * Pure-TS bilingual dictionary and Thai-safe avatar initial helper for Sherlink Mobile.
+ * Zero `react-native` top-level imports so Node `--test` can import this module directly.
+ */
+import { getCachedLanguage, loadLanguage, saveLanguage, subscribeLanguage, type AppLanguage } from "./storage";
+
+export { getCachedLanguage, loadLanguage, saveLanguage, subscribeLanguage, type AppLanguage };
+
+/**
+ * Thai-safe avatar initial: skips leading Thai preposed vowels (`เ แ โ ใ ไ`)
+ * and combining marks (`\u0E31`, `\u0E34-\u0E3A`, `\u0E47-\u0E4E`) so names like
+ * "เก้า" -> "ก" and "แอม" -> "อ".
+ */
+export function getAvatarInitial(name?: string | null, email?: string | null): string {
+  const candidates = [String(name || "").trim(), String(email || "").trim()];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const chars = Array.from(raw);
+    for (const ch of chars) {
+      if (/^[\u0E40-\u0E44\u0E31\u0E34-\u0E3A\u0E47-\u0E4E\s._\-@]$/.test(ch)) {
+        continue;
+      }
+      if (/^[\u0E01-\u0E2E]$/.test(ch)) {
+        return ch;
+      }
+      if (/^[A-Za-z0-9]$/.test(ch)) {
+        return ch.toUpperCase();
+      }
+    }
+    const firstNonSpace = chars.find((ch) => !/^\s$/.test(ch));
+    if (firstNonSpace) return firstNonSpace.toUpperCase();
+  }
+  return "U";
+}
+
+export function pickMobileLang(lang: AppLanguage, th: string, en: string): string {
+  return lang === "en" ? en : th;
+}
+
+export const MOBILE_STRINGS: Record<AppLanguage, Record<string, string>> = {
+  th: {
+    brandSlogan: "เซฟลิงก์ที่ชอบ กลับมาดูได้ทุกเมื่อ",
+    navHome: "หน้าหลัก",
+    navFolders: "โฟลเดอร์",
+    navAi: "AI",
+    navProfile: "โปรไฟล์",
+    signIn: "เข้าสู่ระบบ",
+    signInSub: "เปิดคลังลิงก์ โฟลเดอร์ และรายการชื่นชอบของคุณ",
+    signInWithEmail: "เข้าสู่ระบบด้วยอีเมล",
+    continueWithGoogle: "ดำเนินการต่อด้วย Google",
+    noAccountYet: "ยังไม่มีบัญชีใช่ไหม?",
+    signUp: "สมัครใช้งาน",
+    back: "กลับ",
+    savedLinks: "ลิงก์ที่บันทึกไว้",
+    searchLinksPlaceholder: "ค้นหาลิงก์ โน้ต หรือแท็ก",
+    filterAll: "ทั้งหมด",
+    filterUnviewed: "ยังไม่ได้ดู",
+    filterViewed: "ดูแล้ว",
+    revisitTitle: "กลับมาดูสิ่งที่บันทึกไว้กันเถอะ",
+    seeUnviewedLinks: "ดูลิงก์ที่ยังไม่ได้เปิด",
+    myFolders: "โฟลเดอร์ของฉัน",
+    viewAll: "ดูทั้งหมด",
+    recentlySaved: "บันทึกล่าสุด",
+    newFolderPlus: "+ โฟลเดอร์ใหม่",
+    searchFoldersPlaceholder: "ค้นหาโฟลเดอร์",
+    allFolders: "โฟลเดอร์ทั้งหมด",
+    privateLabel: "ส่วนตัว",
+    sharedWithN: "แชร์ {n} คน",
+    details: "รายละเอียด",
+    openOriginalLink: "เปิดลิงก์ต้นฉบับ",
+    pinned: "ปักหมุด",
+    pin: "ปักหมุด",
+    unpin: "ถอนหมุด",
+    connectAi: "เชื่อมต่อ AI",
+    settings: "การตั้งค่า",
+    notifications: "การแจ้งเตือน",
+    aiConnection: "การเชื่อมต่อ AI",
+    appearance: "รูปแบบการแสดงผล",
+    language: "ภาษา",
+    languageSub: "เลือกภาษาที่แสดงผล (ไทย / English)",
+    accountSecurity: "บัญชีและความปลอดภัย",
+    infoHelp: "ข้อมูลและความช่วยเหลือ",
+    helpFeedback: "ศูนย์ช่วยเหลือและแจ้งปัญหา",
+    exportData: "ส่งออกข้อมูลที่บันทึกไว้",
+    exportCsv: "ส่งออก CSV",
+    exportJson: "ส่งออก JSON",
+    signOut: "ออกจากระบบ",
+    done: "เสร็จสิ้น",
+    cancel: "ยกเลิก",
+    retry: "ลองใหม่",
+  },
+  en: {
+    brandSlogan: "Save what you love. Come back to it anytime.",
+    navHome: "Home",
+    navFolders: "Folders",
+    navAi: "AI",
+    navProfile: "Profile",
+    signIn: "Sign in",
+    signInSub: "Open your library of saved links, folders, and favorites.",
+    signInWithEmail: "Sign in with email",
+    continueWithGoogle: "Continue with Google",
+    noAccountYet: "New to Sherlink?",
+    signUp: "Sign up",
+    back: "Back",
+    savedLinks: "Saved links",
+    searchLinksPlaceholder: "Search links, notes, or tags",
+    filterAll: "All",
+    filterUnviewed: "Unviewed",
+    filterViewed: "Viewed",
+    revisitTitle: "Revisit your saved links",
+    seeUnviewedLinks: "See unviewed links",
+    myFolders: "My folders",
+    viewAll: "View all",
+    recentlySaved: "Recently saved",
+    newFolderPlus: "+ New folder",
+    searchFoldersPlaceholder: "Search folders",
+    allFolders: "All folders",
+    privateLabel: "Private",
+    sharedWithN: "Shared with {n} people",
+    details: "Details",
+    openOriginalLink: "Open original link",
+    pinned: "Pinned",
+    pin: "Pin",
+    unpin: "Unpin",
+    connectAi: "Connect AI",
+    settings: "Settings",
+    notifications: "Notifications",
+    aiConnection: "AI connection",
+    appearance: "Appearance",
+    language: "Language",
+    languageSub: "Choose display language (ไทย / English)",
+    accountSecurity: "Account and security",
+    infoHelp: "Information and help",
+    helpFeedback: "Help and feedback",
+    exportData: "Export saved data",
+    exportCsv: "Export CSV",
+    exportJson: "Export JSON",
+    signOut: "Sign out",
+    done: "Done",
+    cancel: "Cancel",
+    retry: "Retry",
+  },
+};
+
+export function translate(
+  lang: AppLanguage,
+  key: string,
+  vars?: Record<string, string | number>,
+): string {
+  const dict = MOBILE_STRINGS[lang] || MOBILE_STRINGS.th;
+  let out = dict[key] ?? MOBILE_STRINGS.th[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      out = out.split(`{${k}}`).join(String(v ?? ""));
+    }
+  }
+  return out;
+}

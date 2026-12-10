@@ -51,3 +51,5 @@ backend/.local_dev_db.json
 backend/.local_thumbnails/
 .qa_users.json
 **/.qa_users.json
+
+/Just-Save-It-/

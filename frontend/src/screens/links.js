@@ -6,6 +6,7 @@
  * - Spec 2B Reminder Bottom Sheet: 319:5142 + compact recurrence row (once / every_n_days)
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
+import { getAvatarInitial, pickLang, t } from "../i18n/index.js";
 import { QUICK_REACTION_EMOJIS, EMOJI_PICKER_CATEGORIES } from "../data/emojiCatalog.js";
 import {
   getFolderById,
@@ -13,6 +14,7 @@ import {
   buildMonthCalendarDays,
   formatPlatformDisplayName,
   findDuplicateLinkInCollection,
+  canEditItemContent,
 } from "../state/store.js";
 
 export function renderDuplicateUrlWarningBanner(rawUrl, links = [], folders = []) {
@@ -476,18 +478,7 @@ export function canPinItemInFolder(item, folders = []) {
 }
 
 export function canEditItemTitle(item, folders = [], currentUserId = null) {
-  if (!item) return false;
-  const folderId = item?.folderId ?? item?.folder_id ?? null;
-  if (!folderId) return true;
-  const ownerId = item?.ownerId ?? item?.owner_id ?? null;
-  if (currentUserId && ownerId && String(ownerId) === String(currentUserId)) {
-    return true;
-  }
-  const folder = (folders || []).find((f) => f && f.id === folderId);
-  if (folder?.role && String(folder.role).trim().toLowerCase() === "viewer") {
-    return false;
-  }
-  return true;
+  return canEditItemContent(item, folders, currentUserId);
 }
 
 export function formatCardDisplayTitle(item) {
@@ -1518,8 +1509,8 @@ export function renderSharedEngagementSection(state, item) {
             : `<div class="comment-list">
                 ${comments
                   .map((c) => {
-                    const author = String(c.author_name || "สมาชิก");
-                    const initial = author.trim().charAt(0).toUpperCase() || "U";
+                    const author = String(c.author_name || pickLang("สมาชิก", "Member"));
+                    const initial = getAvatarInitial(author);
                     const isEditing = !isLoading && ui.editingCommentId === c.id;
                     return `
                       <div class="comment-item" data-comment-id="${escHtml(c.id)}">
@@ -1606,6 +1597,7 @@ export function renderLinkDetailScreen(state) {
   const navIds = resolveDetailNavIds(state);
   const idx = Math.max(0, navIds.indexOf(item.id));
   const isSeen = item.status === "read";
+  const canEdit = canEditItemContent(item, state.data.folders, state.data.user?.id);
   const backTarget = state.ui.prevScreen === "folderDetail" ? "folderDetail" : "home";
   const sourceLabel = state.ui.detailContextLabel || (folder?.name ? folder.name : "บันทึกล่าสุด");
   const { displayTitle } = formatPostDetailTitleAndDesc(item);
@@ -1613,31 +1605,35 @@ export function renderLinkDetailScreen(state) {
   return `
     <div class="figma-detail-page" data-node-id="319:6090">
       <div class="figma-detail-topbar" data-node-id="319:6091">
-        <button type="button" class="figma-back-btn" data-nav="${backTarget}" aria-label="ย้อนกลับ">
+        <button type="button" class="figma-back-btn" data-nav="${backTarget}" aria-label="${escHtml(t("back"))}">
           ${icons.back(22)}
         </button>
         <div class="figma-detail-top-titles">
-          <h1 class="figma-detail-top-heading">รายละเอียด</h1>
+          <h1 class="figma-detail-top-heading">${escHtml(t("details"))}</h1>
           <p class="figma-detail-top-sub">${idx + 1}/${Math.max(1, navIds.length)} · ${escHtml(sourceLabel)}</p>
         </div>
         <div style="display:flex;align-items:center;gap:4px;">
           ${
-            canPinItemInFolder(item, state.data.folders)
+            canEdit && canPinItemInFolder(item, state.data.folders)
               ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${item.isPinned ? "ถอนหมุด" : "ปักหมุด"}">
                    ${icons.pin(16)}
                  </button>`
               : ""
           }
-          <button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
-            ${icons.cherry(20)}
-          </button>
+          ${
+            canEdit
+              ? `<button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
+                   ${icons.cherry(20)}
+                 </button>`
+              : `<span class="shared-engagement-role-badge">ดูอย่างเดียว</span>`
+          }
         </div>
       </div>
 
       <div class="figma-detail-scroll" data-detail-swipe-host="1">
         <button type="button" class="figma-detail-edge-hint" data-link-nav="-1" ${navIds.length <= 1 ? "disabled" : ""}>
-          <span class="figma-edge-chevron">⌄</span>
-          <span>โพสต์ก่อนหน้า</span>
+          <span class="figma-edge-chevron" style="display:inline-block;transform:rotate(180deg);">⌄</span>
+          <span>${escHtml(t("prevPost"))}</span>
         </button>
 
         ${renderRichPreviewBox(item, state.ui)}
@@ -1677,63 +1673,91 @@ export function renderLinkDetailScreen(state) {
 
         <button type="button" class="figma-detail-reminder-pill" data-open-reminder="${escHtml(item.id)}">
           ${icons.clock(17)}
-          <span>${escHtml(item.reminder || "ยังไม่ได้ตั้งเตือน")}</span>
+          <span>${escHtml(item.reminder || t("noReminderSet"))}</span>
         </button>
 
         <div class="figma-detail-status-block">
           <div class="figma-detail-status-row">
-            <span class="figma-detail-sec-label">สถานะการรับชม</span>
-            <button
-              type="button"
-              class="figma-detail-status-toggle ${isSeen ? "seen" : "unseen"}"
-              data-toggle-seen="${escHtml(item.id)}"
-            >
-              ${
-                isSeen
-                  ? `<span class="seen-check">${icons.check(12)}</span><span>ดูแล้ว</span><span class="swap-arrows">⇄</span>`
-                  : `<span>ยังไม่ดู</span><span class="swap-arrows">⇄</span>`
-              }
-            </button>
+            <span class="figma-detail-sec-label">${escHtml(t("viewStatus"))}</span>
+            ${
+              canEdit
+                ? `<button
+                     type="button"
+                     class="figma-detail-status-toggle ${isSeen ? "seen" : "unseen"}"
+                     data-toggle-seen="${escHtml(item.id)}"
+                   >
+                     ${
+                       isSeen
+                         ? `<span class="seen-check">${icons.check(12)}</span><span>${escHtml(t("filterViewed"))}</span><span class="swap-arrows">⇄</span>`
+                         : `<span>${escHtml(t("filterUnviewed"))}</span><span class="swap-arrows">⇄</span>`
+                     }
+                   </button>`
+                : `<span class="figma-detail-status-toggle ${isSeen ? "seen" : "unseen"}" aria-readonly="true" style="cursor:default;">
+                     ${
+                       isSeen
+                         ? `<span class="seen-check">${icons.check(12)}</span><span>${escHtml(t("filterViewed"))}</span>`
+                         : `<span>${escHtml(t("filterUnviewed"))}</span>`
+                     }
+                   </span>`
+            }
           </div>
 
           <div class="figma-detail-tags-row">
             ${(item.tags || [])
               .map(
-                (tag) => `
-              <button
-                type="button"
-                class="figma-detail-tag-pill"
-                data-action="remove-tag-inline"
-                data-id="${escHtml(item.id)}"
-                data-tag="${escHtml(tag)}"
-                title="แตะเพื่อลบแท็ก"
-              >
-                ${escHtml(tag.startsWith("#") ? tag : `#${tag}`)} ×
-              </button>`
+                (tag) =>
+                  canEdit
+                    ? `<button
+                         type="button"
+                         class="figma-detail-tag-pill"
+                         data-action="remove-tag-inline"
+                         data-id="${escHtml(item.id)}"
+                         data-tag="${escHtml(tag)}"
+                         title="แตะเพื่อลบแท็ก"
+                       >
+                         ${escHtml(tag.startsWith("#") ? tag : `#${tag}`)} ×
+                       </button>`
+                    : `<span class="figma-detail-tag-pill" style="cursor:default;">
+                         ${escHtml(tag.startsWith("#") ? tag : `#${tag}`)}
+                       </span>`
               )
               .join("")}
-            <button type="button" class="figma-detail-add-tag-btn" data-action="toggle-tag-popover">
-              + เพิ่มแท็ก
-            </button>
+            ${
+              canEdit
+                ? `<button type="button" class="figma-detail-add-tag-btn" data-action="toggle-tag-popover">
+                     + เพิ่มแท็ก
+                   </button>`
+                : ""
+            }
           </div>
         </div>
 
         <div class="figma-detail-note-block">
           <div class="figma-detail-note-head">
-            <span class="figma-detail-sec-label">โน้ตของฉัน</span>
-            <button type="button" class="figma-detail-edit-pill" data-action="toggle-note-edit" data-id="${escHtml(item.id)}">
-              แก้ไข
-            </button>
+            <span class="figma-detail-sec-label">${escHtml(t("myNote"))}</span>
+            ${
+              canEdit
+                ? `<button type="button" class="figma-detail-edit-pill" data-action="toggle-note-edit" data-id="${escHtml(item.id)}">
+                     แก้ไข
+                   </button>`
+                : ""
+            }
           </div>
-          <div
-            class="figma-detail-note-box ${item.note ? "has-note" : ""}"
-            role="button"
-            tabindex="0"
-            data-action="toggle-note-edit"
-            data-id="${escHtml(item.id)}"
-          >
-            ${item.note ? escHtml(item.note) : `<span class="placeholder">เพิ่มโน้ต…</span>`}
-          </div>
+          ${
+            canEdit
+              ? `<div
+                   class="figma-detail-note-box ${item.note ? "has-note" : ""}"
+                   role="button"
+                   tabindex="0"
+                   data-action="toggle-note-edit"
+                   data-id="${escHtml(item.id)}"
+                 >
+                   ${item.note ? escHtml(item.note) : `<span class="placeholder">เพิ่มโน้ต…</span>`}
+                 </div>`
+              : `<div class="figma-detail-note-box ${item.note ? "has-note" : ""}" style="cursor:default;">
+                   ${item.note ? escHtml(item.note) : `<span class="placeholder">ยังไม่มีโน้ต</span>`}
+                 </div>`
+          }
         </div>
 
         <div class="figma-detail-ai-block" data-node-id="372:873">
@@ -1743,16 +1767,18 @@ export function renderLinkDetailScreen(state) {
             <div class="figma-detail-ai-card">
               <div class="figma-detail-ai-card-head">
                 <span class="ai-ico">${icons.bot(18)}</span>
-                <strong>สรุปจากต้นฉบับ</strong>
-                <button type="button" class="figma-detail-ai-rerun" data-action="open-ai-confirm">สรุปใหม่</button>
+                <strong>${escHtml(t("aiSourceSummary"))}</strong>
+                ${canEdit ? `<button type="button" class="figma-detail-ai-rerun" data-action="open-ai-confirm">${escHtml(pickLang("สรุปใหม่", "Re-summarize"))}</button>` : ""}
               </div>
               <p class="figma-detail-ai-card-body">${escHtml(item.aiSummary)}</p>
             </div>`
-              : `
+              : canEdit
+                ? `
             <button type="button" class="figma-detail-ai-trigger" data-action="open-ai-confirm">
               <span class="ai-ico">${icons.bot(18)}</span>
               <span>สรุปด้วย AI</span>
             </button>`
+                : ""
           }
         </div>
 
@@ -1868,7 +1894,7 @@ function renderExternalShareSheet(state, sheet) {
 
         <div class="figma-ext-link-preview">
           <div class="figma-ext-link-thumb">
-            ${previewThumb ? `<img src="${escHtml(previewThumb)}" alt="" />` : `<span>${escHtml((d.platform || "L").charAt(0))}</span>`}
+            ${previewThumb ? `<img src="${escHtml(previewThumb)}" alt="" />` : `<span>${escHtml(getAvatarInitial(d.platform || "L"))}</span>`}
           </div>
           <div class="figma-ext-link-info">
             <input
@@ -2091,6 +2117,14 @@ export function renderSaveAndReminderSheets(state) {
               >${escHtml(d.note || "")}</textarea>
             </div>
 
+            <button
+              type="button"
+              class="figma-sheet-inline-link"
+              data-action="toggle-add-link-expand"
+            >
+              ${isExpanded ? "ซ่อนตัวเลือกเพิ่มเติม" : "+ ตัวเลือกเพิ่มเติม (ชื่อโพสต์ / ตั้งเตือน)"}
+            </button>
+
             ${
               isExpanded
                 ? `
@@ -2113,7 +2147,7 @@ export function renderSaveAndReminderSheets(state) {
                   class="figma-pill-choice ${d.reminder ? "selected" : ""}"
                   data-toggle-draft-reminder="1"
                 >
-                  ${icons.clock(14)} ${escHtml(d.reminder || "เตือนพรุ่งนี้ 18:00")}
+                  ${icons.clock(14)} ${escHtml(d.reminder || "เตือนวันนี้ 18:00")}
                 </button>
               </div>`
                 : ""
@@ -2169,13 +2203,40 @@ export function renderSaveAndReminderSheets(state) {
           </div>
 
           <div class="figma-time-field">
-            <span class="figma-time-label">เวลา</span>
+            <span class="figma-time-label">${escHtml(pickLang("เวลา", "Time"))}</span>
             <input
               type="time"
+              lang="en-GB"
               class="figma-time-input"
               value="${escHtml(sheet.time || "18:00")}"
               data-bind-cal-time="1"
             />
+          </div>
+
+          <div class="figma-recurrence-row">
+            <div class="figma-recurrence-tabs" role="group" aria-label="รูปแบบการเตือน">
+              <button
+                type="button"
+                class="figma-recur-pill ${scheduleType !== "every_n_days" ? "active" : ""}"
+                data-action="set-reminder-schedule-type"
+                data-schedule-type="once"
+              >ครั้งเดียว</button>
+              <button
+                type="button"
+                class="figma-recur-pill ${scheduleType === "every_n_days" ? "active" : ""}"
+                data-action="set-reminder-schedule-type"
+                data-schedule-type="every_n_days"
+              >ซ้ำทุก N วัน</button>
+            </div>
+            ${
+              scheduleType === "every_n_days"
+                ? `<div class="figma-recur-stepper">
+                     <button type="button" class="figma-step-btn" data-action="step-reminder-repeat-days" data-delta="-1" aria-label="ลดจำนวนวัน">−</button>
+                     <span>ทุก ${repeatDays} วัน</span>
+                     <button type="button" class="figma-step-btn" data-action="step-reminder-repeat-days" data-delta="1" aria-label="เพิ่มจำนวนวัน">+</button>
+                   </div>`
+                : ""
+            }
           </div>
 
           <div class="figma-reminder-actions">

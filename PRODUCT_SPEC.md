@@ -693,8 +693,8 @@ Just-Save-It-/
 │   ├── Login/                   # ✅ สร้างแล้ว (auth_dep JWT/Dev bypass, router /me + DELETE /me + tokens)
 │   ├── Reminders/               # ✅ สร้างแล้ว (schemas, unroller <=64 DST-safe, push_adapters Expo/FCM/WebPush, service, router)
 │   └── tests/                   # ✅ test_ai_module.py, test_db_and_auth.py, test_unfurl_engine.py, test_reminders_engine.py, test_shared_comments_reactions.py
-├── supabase/                    # ✅ สร้างแล้ว (README.md + migrations 0001..0012)
-│   └── migrations/              # ✅ 0001..0012 (Storage, Realtime, pg_cron 5m, RPCs, Discord invites, Item pinning, Shared comments/reactions)
+├── supabase/                    # ✅ สร้างแล้ว (README.md + migrations 0001..0014)
+│   └── migrations/              # ✅ 0001..0014 (Storage, Realtime, pg_cron 5m, RPCs, Discord invites, Item pinning, F20 comments/reactions, Permission lifecycle & cleanup)
 ├── frontend/                    # ✅ Web App & PWA (1:1 Figma Mobile + Desktop, Realtime, Web Push, Share Target)
 ├── extension/                   # ✅ Chrome Extension MV3 (Popup E1..E10, Recent/Search, Offline Queue, Alarms, Web Connect)
 ├── mobile/                      # ✅ Expo Router React Native (Android Share Intent + Push, iOS Local Sync ≤64)

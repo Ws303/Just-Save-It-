@@ -5,7 +5,7 @@
  */
 import { AI_PROVIDER_PRESETS, COVER_CHOICES } from "../data/seed.js";
 import { safeHrefUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { store, generateUuid, inferPlatform, formatPlatformDisplayName, getFolderById, getLinkById, filterLinks, buildFolderInviteUrl } from "../state/store.js";
+import { store, generateUuid, inferPlatform, formatPlatformDisplayName, getFolderById, getLinkById, filterLinks, buildFolderInviteUrl, canEditItemContent } from "../state/store.js";
 import { getAuthMode } from "./routeGuard.js";
 import { buildAuthRedirectUrl, extractClaimsSummary, supabaseAuth } from "./supabaseAuth.js";
 import { disableWebPush } from "./pushClient.js";
@@ -241,6 +241,36 @@ function applyWorkspacePayload({ meData = null, folders = null, itemRows = null,
   store.emit();
 }
 
+function getUserTimezone() {
+  const saved = String(store.state.data.user?.timezone || "").trim();
+  if (saved) return saved;
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (resolved) return resolved;
+  } catch {}
+  return "Asia/Bangkok";
+}
+
+function getTimezoneIsoOffset(datePart, timeShort, timeZone) {
+  try {
+    const probe = new Date(`${datePart}T${timeShort}:00Z`);
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "shortOffset",
+    }).formatToParts(probe);
+    const raw = parts.find((p) => p.type === "timeZoneName")?.value || "";
+    if (raw === "GMT" || raw === "UTC") return "+00:00";
+    const m = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(raw);
+    if (m) {
+      const sign = m[1];
+      const hh = m[2].padStart(2, "0");
+      const mm = (m[3] || "00").padStart(2, "0");
+      return `${sign}${hh}:${mm}`;
+    }
+  } catch {}
+  return "+07:00";
+}
+
 function formatRemindIsoInBangkok(remIso, fallbackTime = "18:00") {
   if (!remIso) return { date: null, time: fallbackTime };
   const dt = new Date(remIso);
@@ -251,8 +281,9 @@ function formatRemindIsoInBangkok(remIso, fallbackTime = "18:00") {
       time: raw.length >= 16 ? raw.slice(11, 16) : fallbackTime,
     };
   }
+  const tz = getUserTimezone();
   const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Bangkok",
+    timeZone: tz,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -497,6 +528,22 @@ function getSupabaseConfig() {
 function clearSessionAndSdk({ clearWorkspace = false, redirectToLogin = false, authError = null, awaitSdk = false } = {}) {
   const prevAuthMode = getAuthMode(store.state);
   const supaCfg = getSupabaseConfig();
+  stopRealtimeSync();
+  if (
+    redirectToLogin &&
+    store.state?.ui &&
+    !store.state.ui.postAuthRedirect &&
+    !store.state.ui.pendingInviteToken &&
+    store.state.ui.screen &&
+    store.state.ui.screen !== "login"
+  ) {
+    store.state.ui.postAuthRedirect = {
+      screen: store.state.ui.screen,
+      viewportMode: store.state.ui.viewportMode,
+      activeFolderId: store.state.ui.activeFolderId ?? null,
+      activeLinkId: store.state.ui.activeLinkId ?? null,
+    };
+  }
   if (typeof store.clearSession === "function") {
     store.clearSession({
       ...(clearWorkspace ? { clearWorkspace: true } : {}),
@@ -614,7 +661,7 @@ async function dispatchRequest({
         if (!isAuthContextCurrent(startKey)) {
           return staleAuthResult();
         }
-      } else if (refreshed.status === 0) {
+      } else if (refreshed.status === 0 || refreshed.status === 429 || refreshed.status >= 500) {
         refreshNetworkError = true;
       }
     }
@@ -697,6 +744,9 @@ export const apiClient = {
     const startKey = getAuthContextKey();
     const item = getLinkById(itemId);
     if (!item) return { ok: false, error: "ไม่พบ item_id ที่ต้องการ" };
+    if (!canEditItemContent(item, store.state.data.folders, store.state.data.user?.id)) {
+      return { ok: false, status: 403, error: "คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้" };
+    }
 
     const forceRefresh = opts.forceRefresh ?? store.state.api.summarizeOptions.forceRefresh;
     const saveToNote = Boolean(opts.saveToNote ?? false);
@@ -805,7 +855,6 @@ export const apiClient = {
       path: "/api/ai/test",
       body: { ai_config: aiConfigBody },
       customHeaders: headers,
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: {
@@ -825,7 +874,6 @@ export const apiClient = {
       method: "POST",
       path: "/api/preview",
       body: { url: cleanUrl },
-      skipUnauthRedirect: true,
       mockHandler: () => {
         let inferredTitle = "ลิงก์ที่บันทึกใหม่";
         if (cleanUrl.toLowerCase().includes("cafe") || cleanUrl.toLowerCase().includes("coffee")) {
@@ -971,7 +1019,7 @@ export const apiClient = {
         optimisticIncrementedCount = true;
       }
       store.state.ui.highlightLinkId = optimisticItem.id;
-      noteLocalMutation();
+      noteLocalMutation("items", optimisticItem.id);
       store.emit();
     }
     const optimisticId = optimisticItem?.id || null;
@@ -980,7 +1028,6 @@ export const apiClient = {
       method: "POST",
       path: "/api/items",
       body: reqBody,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 201, data: localFallback }),
     });
     if (!isAuthContextCurrent(startKey)) {
@@ -1154,12 +1201,12 @@ export const apiClient = {
       body.tags = cleanTags;
       body.tag_names = cleanTags;
     }
+    noteLocalMutation("items", itemId);
 
     const res = await dispatchRequest({
       method: "PATCH",
       path: `/api/items/${itemId}`,
       body,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: item }),
     });
     if (!isAuthContextCurrent(startKey)) {
@@ -1244,7 +1291,6 @@ export const apiClient = {
       method: "GET",
       path: `/api/items/${encodeURIComponent(targetId)}/engagement`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: {
@@ -1412,7 +1458,6 @@ export const apiClient = {
       method: "POST",
       path: `/api/items/${encodeURIComponent(targetId)}/comments`,
       body: { body: bodyText },
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 201, data: { ...optimisticComment, id: generateUuid(), _optimistic: false } }),
     });
     if (!isAuthContextCurrent(startKey)) return staleAuthResult();
@@ -1420,6 +1465,7 @@ export const apiClient = {
     const liveBucket = this._ensureEngagementBucket(targetId);
     if (res.ok && res.data) {
       const serverId = res.data.id;
+      if (serverId) noteLocalMutation("item_comments", serverId);
       const alreadyPresent = serverId && (liveBucket.comments || []).some((c) => c.id === serverId);
       if (alreadyPresent) {
         liveBucket.comments = (liveBucket.comments || [])
@@ -1468,13 +1514,13 @@ export const apiClient = {
       ui.editingCommentId = null;
       ui.editingCommentDraft = "";
       store.emit();
+      noteLocalMutation("item_comments", commentId);
     }
 
     const res = await dispatchRequest({
       method: "PATCH",
       path: `/api/items/${encodeURIComponent(targetId)}/comments/${encodeURIComponent(commentId)}`,
       body: { body: bodyText },
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: { ...(prevComment || {}), body: bodyText, edited_at: new Date().toISOString() },
@@ -1513,13 +1559,13 @@ export const apiClient = {
       }
       this._syncLinkEngagementCounts(targetId, bucket);
       store.emit();
+      noteLocalMutation("item_comments", commentId);
     }
 
     const res = await dispatchRequest({
       method: "DELETE",
       path: `/api/items/${encodeURIComponent(targetId)}/comments/${encodeURIComponent(commentId)}`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { deleted: true, item_id: targetId, comment_id: commentId } }),
     });
     if (!isAuthContextCurrent(startKey)) return staleAuthResult();
@@ -1576,13 +1622,13 @@ export const apiClient = {
     this._syncLinkEngagementCounts(targetId, bucket);
     store.emit();
 
+    noteLocalMutation("item_reactions", targetId);
     let res;
     try {
       res = await dispatchRequest({
         method: "POST",
         path: `/api/items/${encodeURIComponent(targetId)}/reactions/toggle`,
         body: { emoji: cleanEmoji },
-        skipUnauthRedirect: true,
         mockHandler: () => ({
           status: 200,
           data: {
@@ -1629,15 +1675,15 @@ export const apiClient = {
     return res;
   },
 
-  async refreshItemPreview(itemId, { silent = false } = {}) {
+  async refreshItemPreview(itemId, { silent = false, preserveTitle = true } = {}) {
     const startKey = getAuthContextKey();
     const item = getLinkById(itemId);
     if (!item) return { ok: false, status: 404, error: "ไม่พบรายการ" };
+    const querySuffix = preserveTitle ? "?preserve_title=true" : "";
     const res = await dispatchRequest({
       method: "POST",
-      path: `/api/items/${itemId}/refresh-preview`,
+      path: `/api/items/${itemId}/refresh-preview${querySuffix}`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: {
@@ -1690,7 +1736,6 @@ export const apiClient = {
       method: "GET",
       path: `/api/items/${encodeURIComponent(itemId)}/video`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: { item_id: itemId, video_url: null },
@@ -1709,13 +1754,12 @@ export const apiClient = {
     const [removed] = store.state.data.links.splice(idx, 1);
     const folder = getFolderById(removed.folderId);
     if (folder && folder.baseExternalCount > 0) folder.baseExternalCount -= 1;
-    noteLocalMutation();
+    noteLocalMutation("items", itemId);
     store.emit();
     const res = await dispatchRequest({
       method: "DELETE",
       path: `/api/items/${itemId}`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { deleted: true, id: itemId } }),
     });
     if (!isAuthContextCurrent(startKey)) {
@@ -1758,7 +1802,6 @@ export const apiClient = {
       method: "POST",
       path: "/api/folders/cover-upload",
       body: { image_base64: imageBase64, filename },
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 201,
         data: { cover_url: imageBase64 },
@@ -1781,7 +1824,7 @@ export const apiClient = {
       if (hasCoverPatch) {
         folder.cover = nextCoverValue ?? null;
       }
-      noteLocalMutation();
+      noteLocalMutation("folders", folderId);
       store.emit();
       const patchBody = {
         name: cleanName,
@@ -1792,7 +1835,6 @@ export const apiClient = {
         method: "PATCH",
         path: `/api/folders/${folderId}`,
         body: patchBody,
-        skipUnauthRedirect: true,
         mockHandler: () => ({
           status: 200,
           data: { ...folder, cover_url: folder.cover },
@@ -1839,7 +1881,6 @@ export const apiClient = {
       method: "POST",
       path: "/api/folders",
       body: { name: cleanName, emoji: cleanEmoji, cover_url: resolvedCover },
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 201, data: { ...fallbackFolder, cover_url: resolvedCover } }),
     });
     if (!isAuthContextCurrent(startKey)) {
@@ -1876,13 +1917,12 @@ export const apiClient = {
     if (store.state.ui.activeFolderId === folderId) {
       store.state.ui.activeFolderId = store.state.data.folders[0]?.id || null;
     }
-    noteLocalMutation();
+    noteLocalMutation("folders", folderId);
     store.emit();
     const res = await dispatchRequest({
       method: "DELETE",
       path: `/api/folders/${folderId}`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { deleted: true, id: folderId } }),
     });
     if (!isAuthContextCurrent(startKey)) {
@@ -1910,7 +1950,6 @@ export const apiClient = {
       method: "GET",
       path: `/api/folders/${folderId}/members`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => {
         const folder = getFolderById(folderId);
         return {
@@ -1943,7 +1982,6 @@ export const apiClient = {
       method: "PATCH",
       path: `/api/folders/${folderId}/members/${memberUserId}`,
       body: { role },
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { user_id: memberUserId, role } }),
     });
   },
@@ -1976,7 +2014,6 @@ export const apiClient = {
       method: "DELETE",
       path: `/api/folders/${folderId}/members/${memberUserId}`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { removed: true, user_id: memberUserId } }),
     });
     if (res.ok) {
@@ -1990,7 +2027,6 @@ export const apiClient = {
       method: "DELETE",
       path: `/api/folders/${folderId}/invites/${encodeURIComponent(token)}`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { revoked: true, token } }),
     });
     if (res.ok) {
@@ -2005,24 +2041,29 @@ export const apiClient = {
   },
 
   async listReminders() {
+    const tz = getUserTimezone();
     return dispatchRequest({
       method: "GET",
       path: "/api/reminders",
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: {
           reminders: store.state.data.links
             .filter((l) => l.reminder)
-            .map((l) => ({
-              item_id: l.id,
-              schedule_type: l.scheduleType || "once",
-              remind_at: l.reminderDate ? `${l.reminderDate}T${l.reminderTime || "18:00"}:00+07:00` : null,
-              repeat_every_days: l.repeatEveryDays ?? null,
-              remind_time: `${l.reminderTime || "18:00"}:00`,
-              timezone: "Asia/Bangkok",
-            })),
+            .map((l) => {
+              const dPart = l.reminderDate || formatRemindIsoInBangkok(new Date().toISOString()).date;
+              const tPart = l.reminderTime || "18:00";
+              const off = getTimezoneIsoOffset(dPart, tPart, tz);
+              return {
+                item_id: l.id,
+                schedule_type: l.scheduleType || "once",
+                remind_at: l.reminderDate ? `${l.reminderDate}T${tPart}:00${off}` : null,
+                repeat_every_days: l.repeatEveryDays ?? null,
+                remind_time: `${tPart}:00`,
+                timezone: tz,
+              };
+            }),
         },
       }),
     });
@@ -2040,9 +2081,11 @@ export const apiClient = {
           repeatEveryDays: item.repeatEveryDays,
         }
       : null;
+    const tz = getUserTimezone();
     const timeShort = String(reminderTime || "18:00").slice(0, 5);
     const datePart = reminderDate || formatRemindIsoInBangkok(new Date().toISOString()).date;
-    const isoAt = remindAt || `${datePart}T${timeShort}:00+07:00`;
+    const offset = getTimezoneIsoOffset(datePart, timeShort, tz);
+    const isoAt = remindAt || `${datePart}T${timeShort}:00${offset}`;
     const body = {
       item_id: itemId,
       schedule_type: scheduleType,
@@ -2050,7 +2093,7 @@ export const apiClient = {
       remind_at: isoAt,
       repeat_every_days: scheduleType === "every_n_days" ? Number(repeatEveryDays || 3) : null,
       remind_time: `${timeShort}:00`,
-      timezone: "Asia/Bangkok",
+      timezone: tz,
       is_enabled: true,
     };
 
@@ -2063,7 +2106,7 @@ export const apiClient = {
         scheduleType === "every_n_days"
           ? `ทุก ${item.repeatEveryDays} วัน · ${timeShort}`
           : `${datePart} ${timeShort}`;
-      noteLocalMutation();
+      noteLocalMutation("reminders", itemId);
       store.emit();
     }
 
@@ -2071,7 +2114,6 @@ export const apiClient = {
       method: "PUT",
       path: `/api/reminders/${itemId}`,
       body,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { ...body, status: "pending" } }),
     });
     if (!isAuthContextCurrent(startKey)) {
@@ -2106,14 +2148,13 @@ export const apiClient = {
       item.reminderDate = null;
       item.scheduleType = "once";
       item.repeatEveryDays = null;
-      noteLocalMutation();
+      noteLocalMutation("reminders", itemId);
       store.emit();
     }
     const res = await dispatchRequest({
       method: "DELETE",
       path: `/api/reminders/${itemId}`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { deleted: true, item_id: itemId } }),
     });
     if (!isAuthContextCurrent(startKey)) {
@@ -2140,7 +2181,6 @@ export const apiClient = {
       method: "POST",
       path: `/api/folders/${folderId}/invites`,
       body: payload,
-      skipUnauthRedirect: true,
       mockHandler: () => {
         let expiresAt = null;
         if (!payload.never_expires) {
@@ -2523,7 +2563,6 @@ export const apiClient = {
       method: "POST",
       path: `/api/invites/${encodeURIComponent(token)}/accept`,
       body: { user_id: store.state.data.user.id },
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { joined_folder: folder?.id || token, role: "editor" } }),
     });
     if (!isAuthContextCurrent(startKey)) {
@@ -2856,7 +2895,6 @@ export const apiClient = {
       method: "PATCH",
       path: "/api/auth/profile",
       body,
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: {
@@ -2963,9 +3001,8 @@ export const apiClient = {
   async listMcpTokens() {
     const res = await dispatchRequest({
       method: "GET",
-      path: "/api/auth/tokens",
+      path: "/api/auth/tokens?active_only=true",
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: {
@@ -2991,7 +3028,6 @@ export const apiClient = {
       method: "DELETE",
       path: `/api/auth/tokens/${encodeURIComponent(tokenId)}`,
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: { revoked: true, id: tokenId, revoked_at: new Date().toISOString() },
@@ -3010,7 +3046,6 @@ export const apiClient = {
       method: "DELETE",
       path: "/api/auth/me",
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({ status: 200, data: { deleted: true } }),
     });
     if (res.ok && isAuthContextCurrent(startKey)) {
@@ -3026,7 +3061,6 @@ export const apiClient = {
       method: "GET",
       path: "/api/export",
       body: null,
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 200,
         data: {
@@ -3034,10 +3068,10 @@ export const apiClient = {
           user: {
             id: store.state.data.user?.id || null,
             email: store.state.data.user?.email || null,
-            display_name: store.state.data.user?.nickname || null,
+            display_name: store.state.data.user?.displayName || null,
           },
           folders: store.state.data.folders || [],
-          tags: store.state.data.tags || [],
+          tags: [...new Set((store.state.data.links || []).flatMap((l) => l.tags || []))].map((name) => ({ name })),
           items: store.state.data.links || [],
           reminders: (store.state.data.links || [])
             .filter((l) => l.reminder)
@@ -3251,7 +3285,6 @@ export const apiClient = {
         contact_email: contactEmail,
         allow_contact: Boolean(allowContact),
       },
-      skipUnauthRedirect: true,
       mockHandler: () => ({
         status: 201,
         data: {

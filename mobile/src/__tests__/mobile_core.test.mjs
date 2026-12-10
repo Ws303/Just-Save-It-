@@ -3662,3 +3662,103 @@ test("F20 Mobile Scoped Realtime: WebSocket phx_join, debounce coalescing, singl
   }
 });
 
+test("Wave 2 & Wave 3 Mobile: workspace realtime, token refresh reconnect, Export JSON, Pin icon parity, TH/EN i18n, and Back+Retry recovery", async () => {
+  const { subscribeWorkspaceRealtime } = await import("../realtimeWorkspace.ts");
+  const { subscribeItemEngagementRealtime } = await import("../realtimeEngagement.ts");
+  const { getAvatarInitial, translate } = await import("../i18n.ts");
+
+  // 1. i18n TH/EN & Thai getAvatarInitial (U1)
+  assert.equal(getAvatarInitial("เก้า"), "ก");
+  assert.equal(getAvatarInitial("แอม"), "อ");
+  assert.equal(getAvatarInitial("โอ๊ต"), "อ");
+  assert.equal(getAvatarInitial("alice", "a@b.com"), "A");
+  assert.equal(translate("en", "brandSlogan"), "Save what you love. Come back to it anytime.");
+  assert.equal(translate("en", "savedLinks"), "Saved links");
+  assert.equal(translate("th", "brandSlogan"), "เซฟลิงก์ที่ชอบ กลับมาดูได้ทุกเมื่อ");
+
+  // 2. Pin icon parity (MaterialCommunityIcons), Back+Retry (!item H10), Alert rollback (H12), Export JSON (F16), and clean AI presets (U3)
+  const folderSrc = readFileSync(new URL("../../app/folder/[id].tsx", import.meta.url), "utf8");
+  const itemSrc = readFileSync(new URL("../../app/item/[id].tsx", import.meta.url), "utf8");
+  const profileSrc = readFileSync(new URL("../../app/(tabs)/profile.tsx", import.meta.url), "utf8");
+  const aiSrc = readFileSync(new URL("../../app/(tabs)/ai.tsx", import.meta.url), "utf8");
+  const loginSrc = readFileSync(new URL("../../app/login.tsx", import.meta.url), "utf8");
+
+  assert.match(folderSrc, /<MaterialCommunityIcons[^>]+name=\{item\.is_pinned \? "pin" : "pin-outline"\}/);
+  assert.doesNotMatch(folderSrc, /<Ionicons[^>]+name=\{item\.is_pinned \? "pin" : "pin-outline"\}/);
+  assert.match(itemSrc, /<MaterialCommunityIcons[^>]+name=\{item\.is_pinned \? "pin" : "pin-outline"\}/);
+  assert.doesNotMatch(itemSrc, /<Ionicons[^>]+name=\{item\.is_pinned \? "pin" : "pin-outline"\}/);
+
+  assert.match(itemSrc, /itemLoadError/);
+  assert.match(itemSrc, /router\.canGoBack\(\)/);
+  assert.match(itemSrc, /Alert\.alert\("อัปเดตสถานะไม่สำเร็จ"/);
+  assert.match(itemSrc, /Alert\.alert\("อัปเดตรายการโปรดไม่สำเร็จ"/);
+  assert.match(folderSrc, /Alert\.alert\("อัปเดตรายการโปรดไม่สำเร็จ"/);
+  assert.match(profileSrc, /exportWorkspaceJson/);
+  assert.match(profileSrc, /handleExportJson/);
+  assert.doesNotMatch(aiSrc, /X-AI-Provider:\s*byok/);
+  assert.match(loginSrc, /setLang\("en"\)/);
+
+  // 3. subscribeWorkspaceRealtime joins 4 workspace tables & getAccessToken refreshes on reconnect
+  const sockets = [];
+  class MockWs {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this.sent = [];
+      this.closed = false;
+      sockets.push(this);
+    }
+    send(msg) {
+      this.sent.push(JSON.parse(msg));
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 3;
+    }
+  }
+  const origWs = globalThis.WebSocket;
+  globalThis.WebSocket = MockWs;
+  let unsubWs = () => {};
+  let unsubEng = () => {};
+  try {
+    let wsEvents = 0;
+    unsubWs = subscribeWorkspaceRealtime({
+      accessToken: "ws-jwt-1",
+      debounceMs: 50,
+      onEvent: () => {
+        wsEvents += 1;
+      },
+    });
+    assert.equal(sockets.length, 1);
+    sockets[0].onopen();
+    const joinTables = sockets[0].sent[0].payload.config.postgres_changes.map((c) => c.table);
+    assert.deepEqual(joinTables, ["items", "folders", "folder_members", "reminders"]);
+    sockets[0].onmessage({ data: JSON.stringify({ event: "postgres_changes" }) });
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(wsEvents, 1);
+
+    let tokenCalls = 0;
+    unsubEng = subscribeItemEngagementRealtime({
+      itemId: "item-rec-1",
+      accessToken: "old-tok",
+      getAccessToken: async () => {
+        tokenCalls += 1;
+        return "fresh-tok-2";
+      },
+      onEvent: () => {},
+    });
+    assert.equal(sockets.length, 2);
+    sockets[1].onopen();
+    sockets[1].onclose();
+    await new Promise((r) => setTimeout(r, 1150));
+    assert.equal(tokenCalls, 1);
+    assert.equal(sockets.length, 3);
+    sockets[2].onopen();
+    assert.equal(sockets[2].sent[1].payload.access_token, "fresh-tok-2");
+  } finally {
+    unsubWs();
+    unsubEng();
+    globalThis.WebSocket = origWs;
+  }
+});
+

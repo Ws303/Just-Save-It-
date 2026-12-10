@@ -952,7 +952,7 @@ alter table public.items enable row level security;
 drop policy if exists items_select on public.items;
 create policy items_select on public.items
   for select using (
-    owner_id = (select auth.uid())
+    (folder_id is null and owner_id = (select auth.uid()))
     or (folder_id is not null and (select private.can_access_folder(folder_id)))
   );
 drop policy if exists items_insert on public.items;
@@ -964,13 +964,13 @@ create policy items_insert on public.items
 drop policy if exists items_update on public.items;
 create policy items_update on public.items
   for update using (
-    owner_id = (select auth.uid())
+    (folder_id is null and owner_id = (select auth.uid()))
     or (folder_id is not null and (select private.can_access_folder(folder_id, 'editor')))
   )
   with check (
     (
-      owner_id = (select auth.uid())
-      and (folder_id is null or (select private.can_access_folder(folder_id, 'editor')))
+      folder_id is null
+      and owner_id = (select auth.uid())
     )
     or (
       folder_id is not null
@@ -979,7 +979,22 @@ create policy items_update on public.items
   );
 drop policy if exists items_delete on public.items;
 create policy items_delete on public.items
-  for delete using (owner_id = (select auth.uid()));
+  for delete using (
+    (folder_id is null and owner_id = (select auth.uid()))
+    or (
+      folder_id is not null
+      and (
+        exists (
+          select 1 from public.folders f
+           where f.id = folder_id and f.owner_id = (select auth.uid())
+        )
+        or (
+          owner_id = (select auth.uid())
+          and (select private.can_access_folder(folder_id, 'editor'))
+        )
+      )
+    )
+  );
 
 -- 6. tags
 alter table public.tags enable row level security;
@@ -1173,7 +1188,7 @@ as $$
   select i.*
     from public.items i
    where (
-     i.owner_id = p_user_id
+     (i.folder_id is null and i.owner_id = p_user_id)
      or (
        i.folder_id is not null
        and (
@@ -1875,5 +1890,49 @@ $$;
 
 revoke all on function public.toggle_item_reaction_atomic(uuid, uuid, text, int, int) from PUBLIC, anon, authenticated;
 grant execute on function public.toggle_item_reaction_atomic(uuid, uuid, text, int, int) to service_role;
+
+create or replace function public.delete_user_account_data(p_user_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  delete from public.reminders where user_id = p_user_id;
+  delete from public.item_comments where user_id = p_user_id;
+  delete from public.item_reactions where user_id = p_user_id;
+
+  delete from public.reminders
+   where item_id in (select id from public.items where owner_id = p_user_id);
+  delete from public.item_tags
+   where item_id in (select id from public.items where owner_id = p_user_id);
+  delete from public.item_comments
+   where item_id in (select id from public.items where owner_id = p_user_id);
+  delete from public.item_reactions
+   where item_id in (select id from public.items where owner_id = p_user_id);
+
+  delete from public.items where owner_id = p_user_id;
+  delete from public.tags where owner_id = p_user_id;
+
+  delete from public.folder_invites where created_by = p_user_id;
+  delete from public.folder_members where user_id = p_user_id;
+  delete from public.folder_invites
+   where folder_id in (select id from public.folders where owner_id = p_user_id);
+  delete from public.folder_members
+   where folder_id in (select id from public.folders where owner_id = p_user_id);
+
+  delete from public.folders where owner_id = p_user_id;
+  delete from public.devices where user_id = p_user_id;
+  delete from public.daily_ai_usage where user_id = p_user_id;
+  delete from public.api_tokens where user_id = p_user_id;
+  delete from public.beta_feedback where user_id = p_user_id;
+  delete from public.profiles where id = p_user_id;
+
+  return true;
+end;
+$$;
+
+revoke all on function public.delete_user_account_data(uuid) from PUBLIC, anon, authenticated;
+grant execute on function public.delete_user_account_data(uuid) to service_role;
 
 notify pgrst, 'reload schema';

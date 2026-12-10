@@ -2343,12 +2343,12 @@ a {
 
 .qa-floating-toggle {
   position: fixed;
-  bottom: 90px;
-  right: 12px;
-  left: auto;
+  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  left: 14px;
+  right: auto;
   z-index: 70;
-  min-height: 30px;
-  padding: 4px 10px;
+  min-height: 32px;
+  padding: 5px 11px;
   border-radius: 999px;
   border: 1px solid var(--border-card);
   background: var(--bg-surface);
@@ -2356,15 +2356,16 @@ a {
   font-size: 11px;
   font-weight: 700;
   backdrop-filter: blur(6px);
-  opacity: 0.72;
+  opacity: 0.78;
   transition: opacity 0.15s ease;
 }
 
 @media (min-width: 960px) {
   .qa-floating-toggle {
-    top: 26px;
-    right: 96px;
-    bottom: auto;
+    top: auto;
+    bottom: 20px;
+    left: 20px;
+    right: auto;
   }
 }
 
@@ -3265,16 +3266,28 @@ a {
 }
 
 .figma-section-action {
-  min-height: 28px;
+  min-height: 32px;
   border: none;
   background: transparent;
-  padding: 2px 4px;
-  font-size: 12px;
+  padding: 4px 6px;
+  font-size: 12.5px;
   font-weight: 700;
-  color: var(--ink-primary);
-  text-decoration: underline;
+  color: var(--theme-accent-text);
+  text-decoration: none;
   display: inline-flex;
   align-items: center;
+  gap: 3px;
+  border-radius: 8px;
+}
+
+.figma-link-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-secondary);
+  background: var(--bg-muted);
 }
 
 .figma-section-hint {
@@ -3761,6 +3774,16 @@ a {
   flex-direction: column;
   gap: 15px;
   scrollbar-width: none;
+}
+
+.figma-detail-scroll > * {
+  flex-shrink: 0;
+}
+
+.figma-detail-topbar .icon-btn,
+.figma-detail-topbar .cherry-btn {
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .figma-detail-scroll::-webkit-scrollbar {
@@ -4636,7 +4659,11 @@ a {
 }
 
 .figma-select-control .caret {
-  font-size: 18px;
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--ink-primary);
 }
 
@@ -5041,11 +5068,27 @@ a {
 .figma-btn-outline-48 {
   height: 48px;
   border-radius: 24px;
-  border: 1.5px solid rgba(34, 34, 34, 0.41);
+  border: 1.5px solid var(--border-card);
   background: var(--bg-surface);
   color: var(--ink-primary);
   font-size: 15px;
   font-weight: 700;
+}
+
+.advanced-filter-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border-card);
+}
+
+.advanced-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .figma-btn-outline-48.full {
@@ -5802,10 +5845,10 @@ a {
 
 .pc-main-title-wrap {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   min-width: 0;
-  flex-wrap: wrap;
 }
 
 .pc-main-title {
@@ -5859,6 +5902,7 @@ a {
 }
 
 .pc-back-link-btn {
+  align-self: flex-start;
   height: 36px;
   padding: 0 12px 0 8px;
   border-radius: 999px;
@@ -5870,6 +5914,7 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  cursor: pointer;
 }
 
 .pc-search-filter-block {
@@ -6597,27 +6642,79 @@ button.figma-detail-edge-hint:disabled {
 }
 
 
-/* Keep PC Auth Shell & Card warm Figma cream (383:9076) in both Light & Dark Mode */
-.pc-auth-shell {
-  color-scheme: light;
-  --bg-app: #ffffff;
-  --bg-surface: #ffffff;
-  --bg-muted: #f6f3f2;
-  --ink-primary: #20283e;
-  --ink-strong: #091027;
-  --ink-secondary: #575966;
-  --ink-subtle: #666e75;
-  --border-card: #dcd3cd;
-  --border-light: #e4dde0;
-  --theme-accent: #c72d2d;
-  --theme-accent-strong: #be1429;
-  --theme-accent-text: #a81c1c;
-  --bg-danger-soft: #fee2e2;
-  --border-danger-soft: #fecaca;
-  --ink-danger: #991b1b;
-  --bg-warn-soft: #fef3c7;
-  --border-warn-soft: #fde68a;
-  --ink-warn: #92400e;
+/* Auth language pill switcher (TH | EN) & Full Dark Mode PC Auth Shell (U6) */
+.figma-login-lang-bar {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 16px 0;
+}
+
+.pc-auth-lang-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -4px;
+}
+
+.auth-lang-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-card);
+  gap: 2px;
+}
+
+.auth-lang-opt {
+  min-width: 36px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-lang-opt.active {
+  background: var(--theme-accent);
+  color: #ffffff;
+}
+
+[data-sharely-theme="dark"] .pc-auth-shell {
+  background: var(--bg-app);
+}
+
+[data-sharely-theme="dark"] .pc-auth-wave-red {
+  opacity: 0.18;
+}
+
+[data-sharely-theme="dark"] .pc-auth-wave-lavender {
+  opacity: 0.22;
+}
+
+[data-sharely-theme="dark"] .pc-auth-wordmark,
+[data-sharely-theme="dark"] .pc-auth-tagline {
+  color: var(--ink-primary);
+}
+
+[data-sharely-theme="dark"] .pc-auth-card {
+  background: var(--bg-surface);
+  border-color: var(--border-card);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+}
+
+[data-sharely-theme="dark"] .pc-auth-card .pc-landing-title,
+[data-sharely-theme="dark"] .pc-auth-card .figma-auth-title {
+  color: var(--ink-primary);
+}
+
+[data-sharely-theme="dark"] .pc-auth-card .figma-auth-sub {
+  color: var(--ink-secondary);
 }
 
 [data-sharely-theme="dark"] .figma-wave-lavender-bottom {
@@ -6628,6 +6725,39 @@ button.figma-detail-edge-hint:disabled {
 .pc-auth-card .figma-password-wrap,
 .pc-auth-card .figma-password-wrap input {
   color: #091027;
+}
+
+[data-sharely-theme="dark"] .pc-auth-card .figma-input,
+[data-sharely-theme="dark"] .pc-auth-card .figma-password-wrap,
+[data-sharely-theme="dark"] .pc-auth-card .figma-password-wrap input {
+  background: var(--bg-muted);
+  border-color: var(--border-card);
+  color: var(--ink-primary);
+}
+
+[data-sharely-theme="dark"] .pc-auth-card .figma-oauth-btn.figma-google-pill {
+  background: var(--bg-muted);
+  border-color: var(--border-card);
+  color: var(--ink-primary);
+}
+
+[data-sharely-theme="dark"] .pc-auth-card .figma-auth-divider {
+  background: var(--border-divider);
+}
+
+[data-sharely-theme="dark"] .pc-auth-card .figma-auth-foot,
+[data-sharely-theme="dark"] .pc-auth-card .figma-auth-label,
+[data-sharely-theme="dark"] .pc-auth-card .figma-link-inline {
+  color: var(--ink-secondary);
+}
+
+[data-sharely-theme="dark"] .pc-auth-card .figma-verify-email-pill {
+  background: var(--bg-muted);
+  color: var(--ink-primary);
+}
+
+[data-sharely-theme="dark"] .pc-auth-card .figma-back-btn {
+  color: var(--ink-primary);
 }
 
 [data-sharely-theme="dark"] .pc-sidebar {

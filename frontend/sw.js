@@ -1,13 +1,18 @@
 /**
  * Sherlink Service Worker for PWA shell caching & RFC 8291 Web Push notifications.
  */
-const CACHE_NAME = "sherlink-shell-v2";
+const CACHE_NAME = "sherlink-shell-v3";
 const PRECACHE_URLS = [
   "/",
   "/index.html",
+  "/config.js",
   "/manifest.webmanifest",
   "/styles/tokens.css",
   "/styles/app.css",
+  "/src/main.js",
+  "/src/state/store.js",
+  "/src/services/apiClient.js",
+  "/src/screens/common.js",
   "/assets/apple-touch-icon.png",
   "/assets/sherlink-icon-192.png",
 ];
@@ -57,7 +62,15 @@ self.addEventListener("fetch", (event) => {
           return res;
         })
         .catch(() =>
-          caches.match(req).then((r) => r || (req.mode === "navigate" ? caches.match("/index.html") : undefined))
+          caches
+            .match(req)
+            .then(
+              (r) =>
+                r ||
+                (req.mode === "navigate"
+                  ? caches.match("/index.html").then((idx) => idx || new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } }))
+                  : new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } }))
+            )
         )
     );
     return;
@@ -73,7 +86,11 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => cached);
+        .catch(
+          () =>
+            cached ||
+            new Response("", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } })
+        );
       return cached || netFetch;
     })
   );

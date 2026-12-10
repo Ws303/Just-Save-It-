@@ -101,6 +101,7 @@ async def preview_url_endpoint(
 @router.post("/api/items/{item_id}/refresh-preview")
 async def refresh_preview_endpoint(
     item_id: str,
+    preserve_title: bool = Query(default=False),
     user_id: str = Depends(get_current_user_id),
     db: Any = Depends(get_db),
 ) -> Dict[str, Any]:
@@ -110,6 +111,7 @@ async def refresh_preview_endpoint(
         user_id=user_id,
         item_id=item_id,
         rate_limiter=refresh_rate_limiter,
+        preserve_title=preserve_title,
     )
 
 

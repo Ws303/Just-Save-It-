@@ -14,6 +14,7 @@ import httpx
 from pydantic import ValidationError
 
 from Login.auth_dep import get_current_user_id
+from Unfurl.security import SlidingWindowRateLimiter
 from .llm_client import UpstreamLLMError, call_byok_or_custom_llm, resolve_upstream_model_id, validate_ai_base_url
 from .schemas import AIConfig, SummarizeRequest, SummarizeResponse
 from .summarizer_service import get_supabase_client, summarize_item_once
@@ -21,6 +22,9 @@ from .summarizer_service import get_supabase_client, summarize_item_once
 logger = logging.getLogger("just_save_it.router")
 
 router = APIRouter(prefix="/api/ai", tags=["AI Summarization"])
+
+ai_summarize_rate_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60, name="ai_summarize")
+ai_test_rate_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60, name="ai_test")
 
 
 def _validate_request_ai_config(ai_config: AIConfig) -> AIConfig:
@@ -83,6 +87,7 @@ async def summarize_endpoint(
     x_ai_model: Optional[str] = Header(None, alias="X-AI-Model"),
 ) -> SummarizeResponse:
     """Execute on-demand summarization for an item."""
+    ai_summarize_rate_limiter.enforce(user_id)
     ai_config = _validate_request_ai_config(
         req.ai_config
         or AIConfig.from_headers(
@@ -118,6 +123,7 @@ async def test_ai_connection_endpoint(
     x_ai_model: Optional[str] = Header(None, alias="X-AI-Model"),
 ) -> Dict[str, Any]:
     """Verify Built-in configuration or test BYOK/Custom credentials safely without persisting state."""
+    ai_test_rate_limiter.enforce(user_id)
     if isinstance(payload, dict) and isinstance(payload.get("ai_config"), dict):
         try:
             ai_config = AIConfig.model_validate(payload["ai_config"])

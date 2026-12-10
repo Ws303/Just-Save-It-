@@ -10,7 +10,7 @@
 | Surface / Area | Layer | Status | Verification Artifact |
 | :--- | :--- | :--- | :--- |
 | Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (189 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
-| DB Migrations & Schema (`0001..0013`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced Locally | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migrations_0012_and_0013` + cursor isolation test |
+| DB Migrations & Schema (`0001..0014`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced Locally | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migrations_0012_and_0013` + `0014` lifecycle audit tests |
 | Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (54 passed) + `ui_eye.py` Light & Dark PNGs |
 | Mobile App & iOS Share Ext (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (34 passed), Scoped Realtime, Android export (1,196 modules) |
 | Browser Extension (`extension/`) | Controller / Data | `[x]` Verified | `node --check extension/*.js` (Exit 0) + pre/post duplicate warning |
@@ -38,9 +38,10 @@
 1. **Run `supabase/migrations/0011_item_pinning.sql` in Supabase Cloud SQL Editor** (adds `is_pinned`, `pinned_at`, `idx_items_folder_pinned`, and updates `search_user_items_for_user` with folder-scoped keyset cursor isolation).
 2. **Run `supabase/migrations/0012_shared_folder_comments_reactions.sql` in Supabase Cloud SQL Editor** (adds `item_comments`, `item_reactions`, `supabase_realtime` publication entries, and atomic RPCs `get_items_engagement_summary` & `toggle_item_reaction_atomic`).
 3. **Run `supabase/migrations/0013_universal_item_comments_reactions.sql` in Supabase Cloud SQL Editor** (updates `item_comments` & `item_reactions` RLS policies to allow Inbox `folder_id IS NULL AND owner_id = auth.uid()` and private/shared folders via `private.can_access_folder`, without `is_shared = true` restriction).
-4. **Merge `comment-react` into deployment branch (`feat/sherlink-figma-redesign` / `main`) & rebuild Mobile APK** if promoting F20 to live Render Web/API and mobile store builds.
-5. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
-6. **Branch & PR:** `comment-react` is pushed to `origin/comment-react` and ready for PR/merge when CEO approves.
+4. **Run `supabase/migrations/0014_permission_lifecycle_and_account_cleanup.sql` in Supabase Cloud SQL Editor** (strict folder-role item RLS, search folder parity, and atomic `delete_user_account_data` RPC).
+5. **Merge `comment-react` into deployment branch (`feat/sherlink-figma-redesign` / `main`) & rebuild Mobile APK** if promoting F20 & Wave 1–3 audit fixes to live Render Web/API and mobile store builds.
+6. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
+7. **Branch & PR:** `comment-react` is pushed to `origin/comment-react` and ready for PR/merge when CEO approves.
 
 ## AI Blind-Spots & Risks
 - **Hermes Regex `/v` Crash:** Upgrading `query-string` beyond `7.1.3` breaks Hermes (`hermesc.exe`) while `expo-router@5.1.11` requires `query-string` at runtime without declaring it.
@@ -67,3 +68,4 @@
 | 2026-12-10 | `F20` Hardening & Mobile Realtime: `check()`->`enforce()` 429, keycap normalization, latest-500 comments, Web delta rollback & Realtime storm fix, Mobile `realtimeEngagement.ts` | `L1 + L2 + L4`: Shared rate limiter enforcement, canonical emoji normalization, item-scoped WebSocket, regression tests | Active |
 | 2026-12-10 | MCP AI Full User Parity (`22` Tools): F20 comments/reactions, pin/favorite, reminders/snooze, folder members/invites, preview/refresh, account data (Auth/Tokens/Delete excluded) | `L1 + L4`: Delegates to canonical `Database.repository` / `Reminders.service` / `Unfurl.service` + `test_mcp_full_parity.py` | Active |
 | 2026-12-10 | Universal `F20` Engagement + Always-Visible Comment Box & Frosted Gray Loading Overlay (`0013`) across Backend/RLS/Web/Mobile | `L1 + L2 + L4`: Removed `is_shared` & `folder_id` gates in `repository.py`, `0013` RLS, Web/Mobile Link Detail + translucent overlay & retry | Active |
+| 2026-12-10 | Full Deep Audit Waves 1–3 (`0014`, Permission/Account Lifecycle, Auth/Extension/Mobile Offline & Realtime, MCP Tokens UI, F7 Filter, F16 Export JSON, Pin Icon Parity, TH/EN i18n, U1–U7 Polish, M1–M7 Hygiene) | `L1–L5`: Backend/Web/Mobile/iOS/Extension fixes + full Playwright PNG inspection + regression test suites | Active |

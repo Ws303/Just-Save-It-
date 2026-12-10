@@ -320,10 +320,13 @@ def _should_replace_title(
     candidate_title: Optional[str] = None,
     platform: str = "",
     canon_url: str = "",
+    preserve_title: bool = False,
 ) -> bool:
-    if force_refresh:
+    if force_refresh and not preserve_title:
         return True
     current_title = (item.get("title") or "").strip()
+    if not current_title:
+        return True
     eff_plat = (platform or str(item.get("platform") or "")).lower()
     eff_url = canon_url or str(item.get("canonical_url") or item.get("url") or "")
     if is_generic_or_noisy_title(current_title, eff_plat, eff_url):
@@ -379,6 +382,7 @@ async def enrich_item(
     force_refresh: bool = False,
     storage_uploader: Optional[StorageUploaderFn] = None,
     preloaded_item: Optional[Dict[str, Any]] = None,
+    preserve_title: bool = False,
 ) -> Dict[str, Any]:
     """Enrich an item row with 0-token metadata, 7-day cross-user cache, and Cover #1 WebP."""
     if preloaded_item is not None:
@@ -553,6 +557,7 @@ async def enrich_item(
                 candidate_title=result.title,
                 platform=effective_plat,
                 canon_url=result.canonical_url or canon_url,
+                preserve_title=preserve_title,
             )
             and result.title
         ):
@@ -599,6 +604,7 @@ async def refresh_item_preview_for_user(
     item_id: str,
     storage_uploader: Optional[StorageUploaderFn] = None,
     rate_limiter: Optional[SlidingWindowRateLimiter] = None,
+    preserve_title: bool = False,
 ) -> Dict[str, Any]:
     """Verify editor access, optionally enforce rate limit, and force-refresh item preview."""
     res = db.table("items").select("*").eq("id", item_id).execute()
@@ -615,6 +621,7 @@ async def refresh_item_preview_for_user(
         force_refresh=True,
         storage_uploader=storage_uploader,
         preloaded_item=item,
+        preserve_title=preserve_title,
     )
 
 

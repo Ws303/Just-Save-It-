@@ -12,7 +12,7 @@ supabase db push
 
 ## Apply Manually via Supabase Dashboard SQL Editor
 
-Run the files in strict numerical order (`0001` through `0009`), then reload the PostgREST schema cache (`NOTIFY pgrst, 'reload schema';`):
+Run the files in strict numerical order (`0001` through `0014`), then reload the PostgREST schema cache (`NOTIFY pgrst, 'reload schema';`):
 
 1. `supabase/migrations/0001_extensions_and_types.sql`
 2. `supabase/migrations/0002_core_tables.sql`
@@ -23,6 +23,11 @@ Run the files in strict numerical order (`0001` through `0009`), then reload the
 7. `supabase/migrations/0007_ui_parity_fixes.sql` (additive `items.is_favorite` + partial index & `folders.cover_url` parity migration)
 8. `supabase/migrations/0008_fix_private_schema_and_cron_5m.sql` (grants `private` usage/trigger functions to `authenticated`/`service_role`, sets `pg_cron` reminder sweep to `*/5 * * * *`)
 9. `supabase/migrations/0009_private_revoke_and_realtime_check.sql` (revokes `private` from `PUBLIC, anon` and ensures `items`, `folders`, `folder_members`, `reminders` are published to `supabase_realtime`)
+10. `supabase/migrations/0010_discord_invites.sql` (Discord-style expiring & max-uses folder invite links)
+11. `supabase/migrations/0011_item_pinning.sql` (folder item pinning + keyset cursor isolation)
+12. `supabase/migrations/0012_shared_folder_comments_reactions.sql` (`item_comments`, `item_reactions`, atomic RPCs & Realtime publication)
+13. `supabase/migrations/0013_universal_item_comments_reactions.sql` (universal comments/reactions RLS for Inbox & private folders while revoking removed collaborators)
+14. `supabase/migrations/0014_permission_lifecycle_and_account_cleanup.sql` (strict folder-role item RLS, search folder parity, and atomic `delete_user_account_data` RPC)
 
 All migrations are idempotent (`IF NOT EXISTS`, `CREATE OR REPLACE`, `DROP ... IF EXISTS`).
 
