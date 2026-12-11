@@ -14,15 +14,15 @@ enum ShareApiError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notAuthenticated:
-            return "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่"
+            return ShareL10n.tr("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่", "Session expired. Please sign in again.")
         case .invalidUrl:
-            return "URL ของเซิร์ฟเวอร์หรือลิงก์ไม่ถูกต้อง"
+            return ShareL10n.tr("URL ของเซิร์ฟเวอร์หรือลิงก์ไม่ถูกต้อง", "Invalid server URL or link")
         case .oauthCancelled:
-            return "ยกเลิกการเข้าสู่ระบบด้วย Google"
+            return ShareL10n.tr("ยกเลิกการเข้าสู่ระบบด้วย Google", "Google sign-in cancelled")
         case .serverError(_, let message):
             return message
         case .decodingFailed:
-            return "ไม่สามารถอ่านข้อมูลจากเซิร์ฟเวอร์ได้"
+            return ShareL10n.tr("ไม่สามารถอ่านข้อมูลจากเซิร์ฟเวอร์ได้", "Unable to read server response")
         }
     }
 }
@@ -111,7 +111,7 @@ private final class OAuthWebAuthCoordinator: NSObject, ASWebAuthenticationPresen
                 continuation.resume(
                     throwing: ShareApiError.serverError(
                         statusCode: -1,
-                        message: "ไม่สามารถเปิดหน้าต่างเข้าสู่ระบบ Google ได้"
+                        message: ShareL10n.tr("ไม่สามารถเปิดหน้าต่างเข้าสู่ระบบ Google ได้", "Unable to open Google sign-in window")
                     )
                 )
             }
@@ -170,7 +170,7 @@ actor ShareApiClient {
     func sendPasswordResetEmail(email: String) async throws {
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanEmail.isEmpty else {
-            throw ShareApiError.serverError(statusCode: 400, message: "กรุณาระบุอีเมล")
+            throw ShareApiError.serverError(statusCode: 400, message: ShareL10n.tr("กรุณาระบุอีเมล", "Please enter your email"))
         }
         let supabaseUrl = ShareKeychainStore.supabaseUrl
         guard let endpoint = URL(string: "\(supabaseUrl)/auth/v1/recover") else {
@@ -220,7 +220,7 @@ actor ShareApiClient {
         if let errMsg = params["error_description"] ?? params["error"], !errMsg.isEmpty {
             throw ShareApiError.serverError(
                 statusCode: 400,
-                message: "เข้าสู่ระบบด้วย Google ไม่สำเร็จ: \(errMsg)"
+                message: ShareL10n.tr("เข้าสู่ระบบด้วย Google ไม่สำเร็จ: \(errMsg)", "Google sign-in failed: \(errMsg)")
             )
         }
 
@@ -241,7 +241,7 @@ actor ShareApiClient {
 
         throw ShareApiError.serverError(
             statusCode: 400,
-            message: "ไม่พบ Token หรือ Code จากหน้าต่าง Google กรุณาลองใหม่อีกครั้ง"
+            message: ShareL10n.tr("ไม่พบ Token หรือ Code จากหน้าต่าง Google กรุณาลองใหม่อีกครั้ง", "Token or Code not found from Google window. Please try again.")
         )
     }
 
@@ -459,7 +459,7 @@ actor ShareApiClient {
 
     private func validateHttpResponse(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else {
-            throw ShareApiError.serverError(statusCode: -1, message: "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้")
+            throw ShareApiError.serverError(statusCode: -1, message: ShareL10n.tr("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้", "Unable to connect to server"))
         }
         guard (200...299).contains(http.statusCode) else {
             let parsed = try? JSONDecoder().decode(ApiDetailErrorBody.self, from: data)
@@ -472,8 +472,8 @@ actor ShareApiClient {
                 ?? ""
             let clean = rawMsg.trimmingCharacters(in: .whitespacesAndNewlines)
             let fallback = http.statusCode == 401
-                ? "อีเมลหรือรหัสผ่านไม่ถูกต้อง หรือเซสชันหมดอายุ"
-                : "เกิดข้อผิดพลาดจากเซิร์ฟเวอร์ (\(http.statusCode))"
+                ? ShareL10n.tr("อีเมลหรือรหัสผ่านไม่ถูกต้อง หรือเซสชันหมดอายุ", "Incorrect email/password or session expired")
+                : ShareL10n.tr("เกิดข้อผิดพลาดจากเซิร์ฟเวอร์ (\(http.statusCode))", "Server error (\(http.statusCode))")
             throw ShareApiError.serverError(statusCode: http.statusCode, message: clean.isEmpty ? fallback : clean)
         }
     }
@@ -487,7 +487,7 @@ actor ShareApiClient {
         guard status == errSecSuccess else {
             throw ShareApiError.serverError(
                 statusCode: -1,
-                message: "ไม่สามารถสร้างรหัสความปลอดภัย PKCE ได้"
+                message: ShareL10n.tr("ไม่สามารถสร้างรหัสความปลอดภัย PKCE ได้", "Unable to generate PKCE security code")
             )
         }
         return String(bytes.map { chars[Int($0) % chars.count] })

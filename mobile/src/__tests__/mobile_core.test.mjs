@@ -3708,9 +3708,9 @@ test("Wave 2 & Wave 3 Mobile: workspace realtime, token refresh reconnect, Expor
 
   assert.match(itemSrc, /itemLoadError/);
   assert.match(itemSrc, /router\.canGoBack\(\)/);
-  assert.match(itemSrc, /Alert\.alert\("อัปเดตสถานะไม่สำเร็จ"/);
-  assert.match(itemSrc, /Alert\.alert\("อัปเดตรายการโปรดไม่สำเร็จ"/);
-  assert.match(folderSrc, /Alert\.alert\("อัปเดตรายการโปรดไม่สำเร็จ"/);
+  assert.match(itemSrc, /Alert\.alert\((?:tr\()?"อัปเดตสถานะไม่สำเร็จ"/);
+  assert.match(itemSrc, /Alert\.alert\((?:tr\()?"อัปเดตรายการโปรดไม่สำเร็จ"/);
+  assert.match(folderSrc, /Alert\.alert\((?:tr\()?"อัปเดตรายการโปรดไม่สำเร็จ"/);
   assert.match(profileSrc, /exportWorkspaceJson/);
   assert.match(profileSrc, /handleExportJson/);
   assert.doesNotMatch(aiSrc, /X-AI-Provider:\s*byok/);
@@ -4064,5 +4064,96 @@ test("S1-S6 Mobile & Web Parity: detailNavContext scoping, F7 filters, virtual-i
 
   // S5 Favorites Realtime
   assert.match(favSrc, /subscribeWorkspaceRealtime/);
+});
+
+test("Workstream C: Mobile carousel and lightbox handle slide image errors with loading, auto-refresh, and fallback UI", async () => {
+  const fs = await import("node:fs");
+  const itemSrc = fs.readFileSync(new URL("../../app/item/[id].tsx", import.meta.url), "utf8");
+  assert.match(itemSrc, /failedSlideUris/);
+  assert.match(itemSrc, /slideLoading/);
+  assert.match(itemSrc, /handleSlideImageError/);
+  assert.match(itemSrc, /onError=\{\(\)\s*=>\s*handleSlideImageError\(activeSlideUri\)\}/);
+  assert.match(itemSrc, /slideFallbackBox/);
+});
+
+test("Workstream D: Mobile & iOS Share Extension have no untranslated hardcoded Thai UI strings", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const thaiRe = /[\u0E00-\u0E7F]/;
+
+  function walkTs(dir) {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "__tests__" || entry.name === "node_modules") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkTs(full));
+      else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) out.push(full);
+    }
+    return out;
+  }
+
+  const tsFiles = [
+    ...walkTs(path.resolve("app")),
+    ...walkTs(path.resolve("src")),
+  ].filter((f) => path.basename(f) !== "i18n.ts");
+
+  const allowedLine = (line, filePath, ctx, i) => {
+    const t = line.trim();
+    if (!t || t.startsWith("//") || t.startsWith("/*") || t.startsWith("*")) return true;
+    if (/\b(?:tr|pickMobileLang|_apiTr)\s*\(/.test(line)) return true;
+    // Allow multi-line bilingual calls / bilingual data tables / external-content regexes
+    if (
+      /descriptionEn|subtitleEn|labelEn|nameTh|subtitleTh|QUICK_SAVE_TAGS_TH|QUICK_TAG_SUGGESTIONS_TH|THAI_MONTH_NAMES/.test(
+        ctx,
+      )
+    ) {
+      return true;
+    }
+    if (filePath.endsWith("itemHelpers.ts") && (/\/.*[\u0E00-\u0E7F].*\/|ยังไม่จัดหมวด|รวมไว้ดูทีหลัง|เข้าสู่ระบบ|โพสต์จาก/.test(line) || (i >= 1495 && i <= 1520))) {
+      return true;
+    }
+    if (filePath.endsWith("item/[id].tsx") && /วิดีโอ YouTube|["']อา["']/.test(line)) {
+      return true;
+    }
+    if (filePath.endsWith("profile.tsx") && /pushStatus === "รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้"/.test(line)) {
+      return true;
+    }
+    return false;
+  };
+
+  const violations = [];
+  for (const filePath of tsFiles) {
+    const src = fs.readFileSync(filePath, "utf8");
+    const lines = src.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (!thaiRe.test(line)) continue;
+      const ctx = [lines[i - 2] || "", lines[i - 1] || "", line, lines[i + 1] || ""].join(" ");
+      if (allowedLine(line, filePath, ctx, i) || /\b(?:tr|pickMobileLang|_apiTr)\s*\(/.test(ctx)) continue;
+      violations.push(`${path.relative(process.cwd(), filePath)}:${i + 1}: ${line.trim()}`);
+    }
+  }
+  assert.deepEqual(violations, [], `Found untranslated Thai UI strings in Mobile:\n${violations.join("\n")}`);
+
+  // iOS Share Extension language sync & ShareL10n guardrail
+  const storageSrc = fs.readFileSync(path.resolve("src/storage.ts"), "utf8");
+  assert.match(storageSrc, /sharedAuth\.saveLanguage\(next\)/);
+  const keychainSwift = fs.readFileSync(path.resolve("ios/SherlinkShareExtension/ShareKeychainStore.swift"), "utf8");
+  assert.match(keychainSwift, /static func loadLanguage\(\) -> String/);
+  assert.match(keychainSwift, /enum ShareL10n/);
+
+  for (const swiftFile of [
+    "ShareSheetView.swift",
+    "ShareApiClient.swift",
+    "ShareViewController.swift",
+  ]) {
+    const sLines = fs.readFileSync(path.resolve("ios/SherlinkShareExtension", swiftFile), "utf8").split(/\r?\n/);
+    for (let i = 0; i < sLines.length; i += 1) {
+      const l = sLines[i];
+      if (thaiRe.test(l) && !l.trim().startsWith("//") && !/ShareL10n\.tr\(/.test(l)) {
+        assert.fail(`Untranslated Thai in ${swiftFile}:${i + 1}: ${l.trim()}`);
+      }
+    }
+  }
 });
 

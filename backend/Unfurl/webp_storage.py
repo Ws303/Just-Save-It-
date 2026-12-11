@@ -9,11 +9,12 @@ Enforces PRODUCT_SPEC.md §8.1 storage policy:
   validated `external_image_url` without failing the item save/unfurl pipeline.
 """
 
+import asyncio
 from io import BytesIO
 import logging
 import os
 import re
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import urllib.parse
 import uuid
 
@@ -33,11 +34,13 @@ DEFAULT_STORAGE_BUCKET = "thumbnails"
 StorageUploaderFn = Callable[[str, bytes, str], str]
 
 
-def build_cover_storage_path(url_hash: str) -> str:
-    """Return canonical storage object path `thumbnails/{url_hash}.webp`."""
+def build_cover_storage_path(url_hash: str, slide_index: int = 0) -> str:
+    """Return canonical storage object path `thumbnails/{url_hash}.webp` (or `_{slide_index}.webp` for slides > 0)."""
     safe_hash = "".join(ch for ch in (url_hash or "").strip().lower() if ch in "0123456789abcdef")
     if not safe_hash:
         raise ValueError("Invalid url_hash for thumbnail storage path.")
+    if slide_index and slide_index > 0:
+        return f"thumbnails/{safe_hash}_{int(slide_index)}.webp"
     return f"thumbnails/{safe_hash}.webp"
 
 
@@ -230,8 +233,9 @@ async def process_and_upload_cover(
     url_hash: str,
     db: Any = None,
     storage_uploader: Optional[StorageUploaderFn] = None,
+    slide_index: int = 0,
 ) -> Tuple[Optional[str], bool]:
-    """Download, WebP-compress, and upload Cover #1; gracefully degrade to external URL on failure.
+    """Download, WebP-compress, and upload cover/slide; gracefully degrade to external URL on failure.
 
     Returns (final_image_url, stored_in_bucket).
     """
@@ -239,7 +243,7 @@ async def process_and_upload_cover(
         return None, False
 
     def _upload_bytes(upload_bytes: bytes, upload_ct: str) -> Optional[str]:
-        storage_path = build_cover_storage_path(url_hash)
+        storage_path = build_cover_storage_path(url_hash, slide_index=slide_index)
         if storage_uploader is not None:
             return storage_uploader(storage_path, upload_bytes, upload_ct)
         return upload_webp_to_supabase_storage(
@@ -280,6 +284,69 @@ async def process_and_upload_cover(
         )
 
     return sanitize_external_url(external_image_url), False
+
+
+def _is_already_stored_slide(image_url: Optional[str], url_hash: str) -> bool:
+    if not image_url or not url_hash:
+        return False
+    safe_hash = "".join(ch for ch in (url_hash or "").strip().lower() if ch in "0123456789abcdef")
+    if not safe_hash:
+        return False
+    try:
+        parsed_path = urllib.parse.urlparse(image_url).path or ""
+    except ValueError:
+        return False
+    return bool(re.search(rf"/thumbnails/{re.escape(safe_hash)}(?:_\d+)?\.webp$", parsed_path))
+
+
+async def process_and_upload_media_gallery(
+    media_urls: List[str],
+    url_hash: str,
+    db: Any = None,
+    storage_uploader: Optional[StorageUploaderFn] = None,
+    max_items: int = 5,
+) -> Tuple[List[str], bool]:
+    """Upload up to `max_items` gallery slides concurrently (Semaphore(3)) to Supabase Storage.
+
+    Already-stored thumbnails are preserved without re-uploading. Individual slide failures
+    gracefully degrade to their sanitized external URL without failing the entire gallery.
+    """
+    capped = [u for u in (media_urls or []) if isinstance(u, str) and u.strip()][: max(1, int(max_items))]
+    if not capped:
+        return [], False
+
+    sem = asyncio.Semaphore(3)
+
+    async def _process_one(idx: int, raw_url: str) -> Tuple[Optional[str], bool]:
+        if _is_already_stored_slide(raw_url, url_hash):
+            return raw_url, False
+        async with sem:
+            try:
+                return await process_and_upload_cover(
+                    raw_url,
+                    url_hash=url_hash,
+                    db=db,
+                    storage_uploader=storage_uploader,
+                    slide_index=idx,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Slide %d WebP upload degraded for hash=%s: %s",
+                    idx,
+                    url_hash,
+                    exc,
+                )
+                return sanitize_external_url(raw_url), False
+
+    results = await asyncio.gather(*(_process_one(idx, url) for idx, url in enumerate(capped)))
+    final_urls: List[str] = []
+    any_uploaded = False
+    for resolved_url, uploaded in results:
+        if resolved_url and resolved_url not in final_urls:
+            final_urls.append(resolved_url)
+        if uploaded:
+            any_uploaded = True
+    return final_urls, any_uploaded
 
 
 _NON_RASTER_PREFIX_RE = re.compile(rb"^\s*(?:<\?xml|<svg|<!doctype|<html|<script)", re.IGNORECASE)

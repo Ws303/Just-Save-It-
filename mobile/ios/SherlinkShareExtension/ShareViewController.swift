@@ -88,7 +88,7 @@ final class ShareViewController: UIViewController {
             } else if let foundText, let extracted = ShareUrlExtractor.extract(from: foundText) {
                 viewModel.setExtractedShare(extracted)
             } else {
-                viewModel.errorMessage = "ไม่พบลิงก์ HTTP/HTTPS ในเนื้อหาที่แชร์"
+                viewModel.errorMessage = ShareL10n.tr("ไม่พบลิงก์ HTTP/HTTPS ในเนื้อหาที่แชร์", "No HTTP/HTTPS link found in shared content")
             }
         }
     }

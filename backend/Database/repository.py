@@ -34,6 +34,56 @@ from .text_hygiene import canonicalize_url, clean_text_field, compute_url_hash, 
 
 logger = logging.getLogger("just_save_it.repository")
 
+_OPTIONAL_ITEM_COLUMNS = ("is_favorite", "is_pinned", "pinned_at")
+
+
+def _log_db_warning(table: str, action: str, exc: Exception) -> None:
+    from Unfurl.security import redact_secrets_in_text
+
+    code = getattr(exc, "code", None) or getattr(exc, "pgcode", None) or ""
+    msg = redact_secrets_in_text(str(exc))
+    logger.warning("DB error on %s (%s) [code=%s]: %s", table, action, code, msg)
+
+
+def _is_unique_violation(exc: Exception) -> bool:
+    err = str(exc).lower()
+    return "23505" in err or "uniq_owner_url" in err or "duplicate key" in err
+
+
+def _is_fk_violation(exc: Exception) -> bool:
+    err = str(exc).lower()
+    return "23503" in err or "foreign key" in err
+
+
+def _execute_item_write_with_column_fallback(op_fn: Any, payload: Dict[str, Any]) -> Any:
+    """Execute an items insert/update, stripping missing optional columns on PGRST204."""
+    for _ in range(len(_OPTIONAL_ITEM_COLUMNS) + 1):
+        try:
+            return op_fn(payload)
+        except Exception as exc:
+            err_str = str(exc)
+            matched_cols = [col for col in _OPTIONAL_ITEM_COLUMNS if col in payload and col in err_str]
+            if matched_cols:
+                _log_db_warning("items", "column_fallback", exc)
+                for col in matched_cols:
+                    payload.pop(col, None)
+                    if col == "is_pinned":
+                        payload.pop("pinned_at", None)
+                continue
+            if "PGRST204" in err_str:
+                present_cols = [col for col in _OPTIONAL_ITEM_COLUMNS if col in payload]
+                if present_cols:
+                    _log_db_warning("items", "pgrst204_fallback", exc)
+                    col = present_cols[-1]
+                    payload.pop(col, None)
+                    if col == "pinned_at":
+                        payload.pop("is_pinned", None)
+                    elif col == "is_pinned":
+                        payload.pop("pinned_at", None)
+                    continue
+            raise
+    return op_fn(payload)
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -322,8 +372,24 @@ def upsert_item_reminder(
         return res.data[0] if res.data else payload
 
     payload["created_at"] = now_iso
-    res = db.table("reminders").insert(payload).execute()
-    return res.data[0] if res.data else payload
+    try:
+        res = db.table("reminders").insert(payload).execute()
+        return res.data[0] if res.data else payload
+    except Exception as exc:
+        if _is_unique_violation(exc):
+            _log_db_warning("reminders", "insert_conflict", exc)
+            existing_retry = db.table("reminders").select("id").eq("item_id", item_id).eq("user_id", user_id).execute()
+            if existing_retry.data:
+                update_payload = {k: v for k, v in payload.items() if k != "created_at"}
+                upd_res = (
+                    db.table("reminders")
+                    .update(update_payload)
+                    .eq("id", existing_retry.data[0]["id"])
+                    .execute()
+                )
+                return upd_res.data[0] if upd_res.data else update_payload
+        _log_db_warning("reminders", "insert", exc)
+        raise
 
 
 def _with_item_compat_fields(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -414,6 +480,172 @@ def _attach_engagement_summary_batch(db: Any, items: List[Dict[str, Any]]) -> No
         row["reaction_summary"] = [{"emoji": em, "count": cnt} for em, cnt in sorted_emojis]
 
 
+def _auto_provision_profile(db: Any, user_id: str) -> None:
+    """Ensure a minimal public.profiles row exists for user_id before retrying item insert."""
+    try:
+        existing = db.table("profiles").select("id").eq("id", user_id).execute()
+        if existing.data:
+            return
+    except Exception as exc:
+        _log_db_warning("profiles", "select", exc)
+    try:
+        db.table("profiles").insert({"id": user_id}).execute()
+    except Exception as exc:
+        if not _is_unique_violation(exc):
+            _log_db_warning("profiles", "auto_provision", exc)
+
+
+def _find_existing_item_for_user(
+    db: Any,
+    user_id: str,
+    url_hash: str,
+    canon_url: str,
+    raw_url: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    res = db.table("items").select("*").eq("owner_id", user_id).eq("url_hash", url_hash).execute()
+    if res.data:
+        return dict(res.data[0])
+    res_canon = db.table("items").select("*").eq("owner_id", user_id).eq("canonical_url", canon_url).execute()
+    if res_canon.data:
+        return dict(res_canon.data[0])
+    if raw_url:
+        res_raw = db.table("items").select("*").eq("owner_id", user_id).eq("url", raw_url).execute()
+        if res_raw.data:
+            return dict(res_raw.data[0])
+    return None
+
+
+def _bump_existing_item(
+    db: Any,
+    existing_item: Dict[str, Any],
+    req: ItemCreateRequest,
+    canon_url: str,
+    clean_title: Optional[str],
+    clean_desc: Optional[str],
+    clean_note: Optional[str],
+    clean_image: Optional[str],
+    clean_embed_url: Optional[str],
+    now_iso: str,
+) -> Dict[str, Any]:
+    item_id = existing_item["id"]
+    if existing_item.get("status") in ("done", "archived") and req.reminder is not None and req.status in ("done", "archived"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot set a reminder on a done or archived item.",
+        )
+    bump_updates: Dict[str, Any] = {"saved_at": now_iso, "updated_at": now_iso}
+    if clean_title is not None:
+        bump_updates["title"] = clean_title
+    if clean_desc is not None:
+        bump_updates["description"] = clean_desc
+    if clean_note is not None:
+        bump_updates["note"] = clean_note
+    if req.folder_id is not None:
+        bump_updates["folder_id"] = req.folder_id
+    if clean_image is not None:
+        bump_updates["image_url"] = clean_image
+    if clean_embed_url is not None:
+        bump_updates["embed_url"] = clean_embed_url
+    if req.media_items:
+        bump_updates["media_items"] = req.media_items
+    if req.embed_type and req.embed_type != "none":
+        bump_updates["embed_type"] = req.embed_type
+    if req.platform:
+        bump_updates["platform"] = req.platform
+    if req.content_type:
+        bump_updates["content_type"] = req.content_type
+    if req.is_favorite is not None:
+        bump_updates["is_favorite"] = bool(req.is_favorite)
+    if req.is_pinned is not None:
+        eff_folder_id = req.folder_id if req.folder_id is not None else existing_item.get("folder_id")
+        if req.is_pinned and not eff_folder_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Cannot pin an uncategorized item.",
+            )
+        bump_updates["is_pinned"] = bool(req.is_pinned)
+        bump_updates["pinned_at"] = now_iso if req.is_pinned else None
+    elif req.folder_id is not None and req.folder_id != existing_item.get("folder_id"):
+        bump_updates["is_pinned"] = False
+        bump_updates["pinned_at"] = None
+    if existing_item.get("status") in ("done", "archived") and (
+        req.reminder is not None or "status" in req.model_fields_set
+    ):
+        bump_updates["status"] = req.status
+        if req.status != "done":
+            bump_updates["done_at"] = None
+    elif "status" in req.model_fields_set:
+        bump_updates["status"] = req.status
+        if req.status != "done":
+            bump_updates["done_at"] = None
+
+    merged_after_bump = {**existing_item, **bump_updates}
+    merged_desc = str(merged_after_bump.get("description") or "").strip()
+    merged_title = str(merged_after_bump.get("title") or "").strip()
+    merged_title_clean = re.sub(r"^\(\d+\+?\)\s+", "", merged_title).strip().lower()
+    merged_plat = str(merged_after_bump.get("platform") or "").lower()
+    canon_lower = canon_url.lower()
+    canon_path = urllib.parse.urlparse(canon_lower).path or "/"
+    is_yt = merged_plat == "youtube" or "youtube.com" in canon_lower or "youtu.be" in canon_lower
+    needs_re_enrich = (
+        not merged_after_bump.get("image_url")
+        or not merged_desc
+        or merged_desc.endswith(("...", "…", '".', "”."))
+        or merged_title_clean
+        in (
+            "",
+            "instagram",
+            "log in • instagram",
+            "login • instagram",
+            "เข้าสู่ระบบ • instagram",
+            "facebook",
+            "facebook - log in or sign up",
+            "log into facebook",
+            "tiktok",
+            "tiktok - make your day",
+            "watch trending videos for you | tiktok",
+            "youtube",
+            "- youtube",
+            "x",
+            "twitter",
+            "home / x",
+            "reddit",
+        )
+        or (is_yt and merged_desc.startswith(("By ", "วิดีโอ YouTube")))
+        or (
+            is_yt
+            and "/post/" in canon_path
+            and (
+                not merged_desc
+                or not merged_after_bump.get("image_url")
+                or merged_after_bump.get("content_type") not in ("post", "video")
+            )
+        )
+        or ("tiktok.com" in canon_lower and "/photo/" in canon_path and (not merged_desc or merged_desc.startswith("@")))
+        or (
+            (
+                (is_yt and "/post/" not in canon_path and not re.search(r"/(?:@|channel/|c/|user/)", canon_path))
+                or (merged_plat == "tiktok" and "/photo/" not in canon_path and not re.match(r"^/@[^/]+/?$", canon_path))
+                or merged_plat == "vimeo"
+            )
+            and not merged_after_bump.get("embed_url")
+        )
+    )
+    if needs_re_enrich:
+        bump_updates["enrich_status"] = "pending"
+        bump_updates["enrich_attempts"] = 0
+
+    try:
+        upd_res = _execute_item_write_with_column_fallback(
+            lambda data: db.table("items").update(data).eq("id", item_id).execute(),
+            bump_updates,
+        )
+    except Exception as exc:
+        _log_db_warning("items", "update_bump", exc)
+        raise
+    return dict(upd_res.data[0]) if upd_res.data else {**existing_item, **bump_updates}
+
+
 def create_or_bump_item(db: Any, user_id: str, req: ItemCreateRequest) -> Dict[str, Any]:
     """Persist item immediately with enrich_status='pending' without waiting on live unfurling."""
     if req.folder_id:
@@ -433,133 +665,22 @@ def create_or_bump_item(db: Any, user_id: str, req: ItemCreateRequest) -> Dict[s
     clean_embed_url = req.embed_url.strip() if isinstance(req.embed_url, str) and req.embed_url.strip() else None
     now_iso = _now_iso()
 
-    existing_res = (
-        db.table("items")
-        .select("*")
-        .eq("owner_id", user_id)
-        .eq("url_hash", url_hash)
-        .execute()
-    )
+    existing_item = _find_existing_item_for_user(db, user_id, url_hash, canon_url)
 
-    if existing_res.data:
-        existing_item = existing_res.data[0]
-        item_id = existing_item["id"]
-        if existing_item.get("status") in ("done", "archived") and req.reminder is not None and req.status in ("done", "archived"):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Cannot set a reminder on a done or archived item.",
-            )
-        bump_updates: Dict[str, Any] = {"saved_at": now_iso, "updated_at": now_iso}
-        if clean_title is not None:
-            bump_updates["title"] = clean_title
-        if clean_desc is not None:
-            bump_updates["description"] = clean_desc
-        if clean_note is not None:
-            bump_updates["note"] = clean_note
-        if req.folder_id is not None:
-            bump_updates["folder_id"] = req.folder_id
-        if clean_image is not None:
-            bump_updates["image_url"] = clean_image
-        if clean_embed_url is not None:
-            bump_updates["embed_url"] = clean_embed_url
-        if req.media_items:
-            bump_updates["media_items"] = req.media_items
-        if req.embed_type and req.embed_type != "none":
-            bump_updates["embed_type"] = req.embed_type
-        if req.platform:
-            bump_updates["platform"] = req.platform
-        if req.content_type:
-            bump_updates["content_type"] = req.content_type
-        if req.is_favorite is not None:
-            bump_updates["is_favorite"] = bool(req.is_favorite)
-        if req.is_pinned is not None:
-            eff_folder_id = req.folder_id if req.folder_id is not None else existing_item.get("folder_id")
-            if req.is_pinned and not eff_folder_id:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="Cannot pin an uncategorized item.",
-                )
-            bump_updates["is_pinned"] = bool(req.is_pinned)
-            bump_updates["pinned_at"] = now_iso if req.is_pinned else None
-        elif req.folder_id is not None and req.folder_id != existing_item.get("folder_id"):
-            bump_updates["is_pinned"] = False
-            bump_updates["pinned_at"] = None
-        if existing_item.get("status") in ("done", "archived") and (
-            req.reminder is not None or "status" in req.model_fields_set
-        ):
-            bump_updates["status"] = req.status
-            if req.status != "done":
-                bump_updates["done_at"] = None
-        elif "status" in req.model_fields_set:
-            bump_updates["status"] = req.status
-            if req.status != "done":
-                bump_updates["done_at"] = None
-
-        merged_after_bump = {**existing_item, **bump_updates}
-        merged_desc = str(merged_after_bump.get("description") or "").strip()
-        merged_title = str(merged_after_bump.get("title") or "").strip()
-        merged_title_clean = re.sub(r"^\(\d+\+?\)\s+", "", merged_title).strip().lower()
-        merged_plat = str(merged_after_bump.get("platform") or "").lower()
-        canon_lower = canon_url.lower()
-        canon_path = urllib.parse.urlparse(canon_lower).path or "/"
-        is_yt = merged_plat == "youtube" or "youtube.com" in canon_lower or "youtu.be" in canon_lower
-        needs_re_enrich = (
-            not merged_after_bump.get("image_url")
-            or not merged_desc
-            or merged_desc.endswith(("...", "…", '".', "”."))
-            or merged_title_clean
-            in (
-                "",
-                "instagram",
-                "log in • instagram",
-                "login • instagram",
-                "เข้าสู่ระบบ • instagram",
-                "facebook",
-                "facebook - log in or sign up",
-                "log into facebook",
-                "tiktok",
-                "tiktok - make your day",
-                "watch trending videos for you | tiktok",
-                "youtube",
-                "- youtube",
-                "x",
-                "twitter",
-                "home / x",
-                "reddit",
-            )
-            or (is_yt and merged_desc.startswith(("By ", "วิดีโอ YouTube")))
-            or (
-                is_yt
-                and "/post/" in canon_path
-                and (
-                    not merged_desc
-                    or not merged_after_bump.get("image_url")
-                    or merged_after_bump.get("content_type") not in ("post", "video")
-                )
-            )
-            or ("tiktok.com" in canon_lower and "/photo/" in canon_path and (not merged_desc or merged_desc.startswith("@")))
-            or (
-                (
-                    (is_yt and "/post/" not in canon_path and not re.search(r"/(?:@|channel/|c/|user/)", canon_path))
-                    or (merged_plat == "tiktok" and "/photo/" not in canon_path and not re.match(r"^/@[^/]+/?$", canon_path))
-                    or merged_plat == "vimeo"
-                )
-                and not merged_after_bump.get("embed_url")
-            )
+    if existing_item:
+        item = _bump_existing_item(
+            db,
+            existing_item,
+            req,
+            canon_url,
+            clean_title,
+            clean_desc,
+            clean_note,
+            clean_image,
+            clean_embed_url,
+            now_iso,
         )
-        if needs_re_enrich:
-            bump_updates["enrich_status"] = "pending"
-            bump_updates["enrich_attempts"] = 0
-
-        try:
-            upd_res = db.table("items").update(bump_updates).eq("id", item_id).execute()
-        except Exception as exc:
-            if "is_favorite" in bump_updates and ("is_favorite" in str(exc) or "PGRST204" in str(exc)):
-                bump_updates.pop("is_favorite", None)
-                upd_res = db.table("items").update(bump_updates).eq("id", item_id).execute()
-            else:
-                raise
-        item = dict(upd_res.data[0]) if upd_res.data else {**existing_item, **bump_updates}
+        item_id = item.get("id", "")
         deduplicated = True
     else:
         if req.reminder is not None and req.status in ("done", "archived"):
@@ -598,17 +719,77 @@ def create_or_bump_item(db: Any, user_id: str, req: ItemCreateRequest) -> Dict[s
                 )
             payload["is_pinned"] = bool(req.is_pinned)
             payload["pinned_at"] = now_iso if req.is_pinned else None
-        try:
-            ins_res = db.table("items").insert(payload).execute()
-        except Exception as exc:
-            if "is_favorite" in payload and ("is_favorite" in str(exc) or "PGRST204" in str(exc)):
-                payload.pop("is_favorite", None)
-                ins_res = db.table("items").insert(payload).execute()
-            else:
-                raise
-        item = dict(ins_res.data[0]) if ins_res.data else payload
-        item_id = item.get("id", "")
+
         deduplicated = False
+        try:
+            ins_res = _execute_item_write_with_column_fallback(
+                lambda data: db.table("items").insert(data).execute(),
+                payload,
+            )
+            item = dict(ins_res.data[0]) if ins_res.data else payload
+            item_id = item.get("id", "")
+        except Exception as exc:
+            if _is_unique_violation(exc):
+                _log_db_warning("items", "insert_unique_conflict", exc)
+                conflict_item = _find_existing_item_for_user(db, user_id, url_hash, canon_url, req.url.strip())
+                if not conflict_item:
+                    raise
+                item = _bump_existing_item(
+                    db,
+                    conflict_item,
+                    req,
+                    canon_url,
+                    clean_title,
+                    clean_desc,
+                    clean_note,
+                    clean_image,
+                    clean_embed_url,
+                    now_iso,
+                )
+                item_id = item.get("id", "")
+                deduplicated = True
+            elif _is_fk_violation(exc):
+                _log_db_warning("items", "insert_fk_violation", exc)
+                err_lower = str(exc).lower()
+                if "items_folder_id_fkey" in err_lower or "folder_id" in err_lower:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Target folder not found.",
+                    ) from exc
+                _auto_provision_profile(db, user_id)
+                try:
+                    ins_res = _execute_item_write_with_column_fallback(
+                        lambda data: db.table("items").insert(data).execute(),
+                        payload,
+                    )
+                    item = dict(ins_res.data[0]) if ins_res.data else payload
+                    item_id = item.get("id", "")
+                except Exception as retry_exc:
+                    if _is_unique_violation(retry_exc):
+                        _log_db_warning("items", "insert_retry_unique_conflict", retry_exc)
+                        conflict_item = _find_existing_item_for_user(db, user_id, url_hash, canon_url, req.url.strip())
+                        if not conflict_item:
+                            raise
+                        item = _bump_existing_item(
+                            db,
+                            conflict_item,
+                            req,
+                            canon_url,
+                            clean_title,
+                            clean_desc,
+                            clean_note,
+                            clean_image,
+                            clean_embed_url,
+                            now_iso,
+                        )
+                        item_id = item.get("id", "")
+                        deduplicated = True
+                    else:
+                        _log_db_warning("items", "insert_retry", retry_exc)
+                        raise
+            else:
+                _log_db_warning("items", "insert", exc)
+                raise
 
     attached_tags: Optional[List[str]] = None
     if req.tags and item_id:

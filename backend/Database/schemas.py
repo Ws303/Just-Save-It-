@@ -1,11 +1,13 @@
 """Pydantic v2 schemas for Just-Save-It Database CRUD, Sharing, Devices, and Reminders."""
 
+import uuid
 from datetime import datetime, time, timezone
 from typing import Any, Dict, List, Literal, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .supabase_client import is_supabase_configured
 from .text_hygiene import clean_text_field, normalize_and_validate_reaction_emoji
 
 
@@ -34,6 +36,24 @@ def validate_iana_timezone(value: str) -> str:
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"Invalid IANA timezone: '{tz_name}'") from exc
     return tz_name
+
+
+def _validate_folder_id_optional(value: Optional[str]) -> Optional[str]:
+    """Normalize virtual inbox aliases to None and validate folder_id format."""
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if cleaned.lower() in ("", "virtual-inbox", "inbox"):
+        return None
+    try:
+        uuid.UUID(cleaned)
+        return cleaned
+    except ValueError:
+        if not is_supabase_configured() and all(
+            ch.isalnum() or ch in ("_", "-") for ch in cleaned
+        ) and len(cleaned) <= 64:
+            return cleaned
+        raise ValueError("Invalid folder_id.")
 
 
 def _validate_http_url_optional(value: Optional[str], field_name: str = "url") -> Optional[str]:
@@ -165,6 +185,11 @@ class ItemCreateRequest(BaseModel):
             raise ValueError("url must start with http:// or https://")
         return cleaned
 
+    @field_validator("folder_id")
+    @classmethod
+    def check_folder_id(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_folder_id_optional(value)
+
     @field_validator("image_url", "thumbnail_url", "embed_url")
     @classmethod
     def check_optional_urls(cls, value: Optional[str], info: Any) -> Optional[str]:
@@ -215,6 +240,11 @@ class ItemUpdateRequest(BaseModel):
         if value is None or not str(value).strip():
             raise ValueError("title cannot be empty.")
         return str(value)
+
+    @field_validator("folder_id")
+    @classmethod
+    def check_folder_id(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_folder_id_optional(value)
 
     @field_validator("image_url", "thumbnail_url", "embed_url")
     @classmethod

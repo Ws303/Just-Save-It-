@@ -3,7 +3,7 @@
  * Persists user workspace data in localStorage while exposing runtime QA controls.
  */
 import { AI_PROVIDER_PRESETS, createInitialSeed } from "../data/seed.js";
-import { getAvatarInitial } from "../i18n/index.js";
+import { getAvatarInitial, getLang, pickLang } from "../i18n/index.js";
 import { guardNavigation } from "../services/routeGuard.js";
 import { DEFAULT_SUPABASE_KEY, DEFAULT_SUPABASE_URL } from "../services/supabaseAuth.js";
 
@@ -80,11 +80,11 @@ function buildDefaultNotifications() {
     {
       id: "n-357-1",
       type: "reminder",
-      badgeLabel: "เตือนความจำ",
-      badgeSecondary: "เชียงใหม่",
-      title: "ถึงเวลากลับมาดูลิงก์ที่ตั้งเตือนไว้",
-      body: "5 คาเฟ่ที่อยากลองในเชียงใหม่ · ตั้งเตือนวันนี้ 18:00",
-      time: "5 นาทีที่แล้ว",
+      badgeLabel: pickLang("เตือนความจำ", "Reminder"),
+      badgeSecondary: pickLang("เชียงใหม่", "Chiang Mai"),
+      title: pickLang("ถึงเวลากลับมาดูลิงก์ที่ตั้งเตือนไว้", "Time to revisit your reminded link"),
+      body: pickLang("5 คาเฟ่ที่อยากลองในเชียงใหม่ · ตั้งเตือนวันนี้ 18:00", "5 cafes to try in Chiang Mai · Reminder today 18:00"),
+      time: pickLang("5 นาทีที่แล้ว", "5m ago"),
       section: "recent",
       unread: true,
       linkId: "22222222-2222-4222-8222-222222222002",
@@ -92,10 +92,10 @@ function buildDefaultNotifications() {
     {
       id: "n-357-2",
       type: "shared_folder",
-      badgeLabel: "โฟลเดอร์แชร์",
-      title: "มีคนเพิ่มลิงก์ใหม่ในโฟลเดอร์ที่แชร์",
-      body: 'มิน เพิ่ม "รวมร้านบรันช์ย่านอารีย์" ลงใน คาเฟ่ที่อยากไป',
-      time: "32 นาทีที่แล้ว",
+      badgeLabel: pickLang("โฟลเดอร์แชร์", "Shared folder"),
+      title: pickLang("มีคนเพิ่มลิงก์ใหม่ในโฟลเดอร์ที่แชร์", "New link added to shared folder"),
+      body: pickLang('มิน เพิ่ม "รวมร้านบรันช์ย่านอารีย์" ลงใน คาเฟ่ที่อยากไป', 'Min added "Ari Brunch Spots" to Cafes to Visit'),
+      time: pickLang("32 นาทีที่แล้ว", "32m ago"),
       section: "recent",
       unread: true,
       folderId: "f1a10001-0000-4000-8000-000000000001",
@@ -103,9 +103,9 @@ function buildDefaultNotifications() {
     {
       id: "n-357-3",
       type: "ai_summary",
-      title: "สรุปด้วย AI พร้อมอ่านแล้ว",
-      body: 'โน้ตย่อของ "เทคนิคจัดโต๊ะทำงานให้นั่งได้นาน" พร้อมใช้งาน',
-      time: "เมื่อวาน",
+      title: pickLang("สรุปด้วย AI พร้อมอ่านแล้ว", "AI summary ready"),
+      body: pickLang('โน้ตย่อของ "เทคนิคจัดโต๊ะทำงานให้นั่งได้นาน" พร้อมใช้งาน', 'Summary for "Ergonomic Desk Setup Tips" is ready'),
+      time: pickLang("เมื่อวาน", "Yesterday"),
       section: "earlier",
       unread: false,
       linkId: "22222222-2222-4222-8222-222222222012",
@@ -113,9 +113,9 @@ function buildDefaultNotifications() {
     {
       id: "n-357-4",
       type: "invite",
-      title: "ลิงก์แชร์โฟลเดอร์ถูกเปิดใช้งาน",
-      body: "โฟลเดอร์ ทริปญี่ปุ่น มีผู้เข้าร่วมผ่านลิงก์แล้ว 2 คน",
-      time: "2 วันที่แล้ว",
+      title: pickLang("ลิงก์แชร์โฟลเดอร์ถูกเปิดใช้งาน", "Folder invite link opened"),
+      body: pickLang("โฟลเดอร์ ทริปญี่ปุ่น มีผู้เข้าร่วมผ่านลิงก์แล้ว 2 คน", "2 people joined Japan Trip via invite link"),
+      time: pickLang("2 วันที่แล้ว", "2d ago"),
       section: "earlier",
       unread: false,
       folderId: "f1a10002-0000-4000-8000-000000000002",
@@ -231,6 +231,21 @@ export function createEmptyWorkspace(userPatch = {}) {
   };
 }
 
+export const EN_MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
 export const THAI_MONTH_NAMES = [
   "มกราคม",
   "กุมภาพันธ์",
@@ -270,7 +285,7 @@ export function formatThaiMonthYear(ym) {
   const [yStr, mStr] = String(ym || getCurrentBangkokMonthKey()).split("-");
   const y = Number(yStr) || new Date().getFullYear();
   const m = Math.max(1, Math.min(12, Number(mStr) || 1));
-  return `${THAI_MONTH_NAMES[m - 1]} ${y + 543}`;
+  return getLang() === "en" ? `${EN_MONTH_NAMES[m - 1]} ${y}` : `${THAI_MONTH_NAMES[m - 1]} ${y + 543}`;
 }
 
 export function getDaysInMonth(ym) {
@@ -412,7 +427,7 @@ if (explicitLoggedOut && initialWorkspace.user) {
     ...initialWorkspace.user,
     id: savedSession.user.id || "",
     email: savedSession.user.email || "",
-    displayName: savedSession.user.displayName || savedSession.user.display_name || "สมาชิก Sherlink",
+    displayName: savedSession.user.displayName || savedSession.user.display_name || pickLang("สมาชิก Sherlink", "Sherlink Member"),
     avatarInitial: getAvatarInitial(savedSession.user.displayName || savedSession.user.display_name, savedSession.user.email || "S"),
     isAuthenticated: true,
   };
@@ -666,7 +681,7 @@ export const store = {
       this.state.ui.activeDialog = null;
       this.state.ui.aiDropdown = null;
       this.state.ui.showNotifications = false;
-      this.showToast("กรุณาเข้าสู่ระบบก่อนเข้าถึงหน้านี้ (Protected Route)");
+      this.showToast(pickLang("กรุณาเข้าสู่ระบบก่อนเข้าถึงหน้านี้ (Protected Route)", "Please sign in to access this page"));
       return false;
     }
 
@@ -939,8 +954,8 @@ export const store = {
       items.push({
         id,
         type: "reminder",
-        title: `เตือนความจำ: ${link.title || link.domain || "ลิงก์ที่บันทึก"}`,
-        body: remTime ? `นัดอ่านเวลา ${remTime}` : remNote || "ถึงกำหนดอ่านลิงก์นี้แล้ว",
+        title: pickLang(`เตือนความจำ: ${link.title || link.domain || "ลิงก์ที่บันทึก"}`, `Reminder: ${link.title || link.domain || "Saved link"}`),
+        body: remTime ? pickLang(`นัดอ่านเวลา ${remTime}`, `Scheduled for ${remTime}`) : remNote || pickLang("ถึงกำหนดอ่านลิงก์นี้แล้ว", "Time to revisit this link"),
         time: remDate ? `${remDate}${remTime ? ` · ${remTime}` : ""}` : remNote,
         badgeLabel: folder ? folder.name : "",
         badgeSecondary: link.domain || link.platform || "",
@@ -955,15 +970,15 @@ export const store = {
       const isShared = Boolean(f.shared || f.isShared || mCount > 1 || (f.role && f.role !== "owner"));
       if (!isShared) return;
       const id = `notif-folder-${f.id}`;
-      const roleLabel = f.role === "editor" ? "แก้ไขได้" : f.role === "viewer" ? "ดูได้อย่างเดียว" : "เจ้าของ";
+      const roleLabel = f.role === "editor" ? pickLang("แก้ไขได้", "Editor") : f.role === "viewer" ? pickLang("ดูได้อย่างเดียว", "Viewer") : pickLang("เจ้าของ", "Owner");
       items.push({
         id,
         type: "shared_folder",
-        title: f.role && f.role !== "owner" ? `คุณอยู่ในโฟลเดอร์ "${f.name}"` : `โฟลเดอร์ "${f.name}" แชร์ร่วมกัน`,
-        body: mCount > 0 ? `สมาชิก ${mCount} คน` : "แตะเพื่อเปิดดูลิงก์ภายในโฟลเดอร์",
-        time: "โฟลเดอร์ร่วม",
+        title: f.role && f.role !== "owner" ? pickLang(`คุณอยู่ในโฟลเดอร์ "${f.name}"`, `You're in folder "${f.name}"`) : pickLang(`โฟลเดอร์ "${f.name}" แชร์ร่วมกัน`, `Folder "${f.name}" is shared`),
+        body: mCount > 0 ? pickLang(`สมาชิก ${mCount} คน`, `${mCount} members`) : pickLang("แตะเพื่อเปิดดูลิงก์ภายในโฟลเดอร์", "Tap to view links in this folder"),
+        time: pickLang("โฟลเดอร์ร่วม", "Shared folder"),
         badgeLabel: roleLabel,
-        badgeSecondary: `${Number(f.itemCount ?? f.count) || 0} ลิงก์`,
+        badgeSecondary: pickLang(`${Number(f.itemCount ?? f.count) || 0} ลิงก์`, `${Number(f.itemCount ?? f.count) || 0} links`),
         folderId: f.id,
         section: "earlier",
         unread: !readSet.has(id),
@@ -978,7 +993,7 @@ export const store = {
         items.push({
           id,
           type: "ai_summary",
-          title: `AI สรุปเนื้อหาพร้อมแล้ว`,
+          title: pickLang("AI สรุปเนื้อหาพร้อมแล้ว", "AI summary ready"),
           body: link.title || link.domain || link.url,
           time: link.date || "AI Summary",
           badgeLabel: "AI Summary",
@@ -1019,7 +1034,7 @@ export const store = {
     this.state.ui.aiTesting = false;
     this.state.ui.notificationScreenOpen = false;
     this.state.ui.showNotifications = false;
-    this.showToast("รีเซ็ตข้อมูลทดสอบทั้งหมดกลับเป็นค่าเริ่มต้นแล้ว");
+    this.showToast(pickLang("รีเซ็ตข้อมูลทดสอบทั้งหมดกลับเป็นค่าเริ่มต้นแล้ว", "Reset all demo data to defaults"));
   },
 
   selectAiProvider(providerId) {

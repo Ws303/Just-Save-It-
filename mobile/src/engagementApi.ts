@@ -1,4 +1,5 @@
 import { apiFetch, type ApiResult } from "./api";
+import { getCachedLanguage, pickMobileLang } from "./i18n";
 import type {
   ItemComment,
   ItemEngagementResponse,
@@ -74,9 +75,21 @@ export function resolveMobileEngagementRealtimeOutcome(
     return { kind: "update", data: engRes.data };
   }
   if (engRes.status === 403 || engRes.status === 404) {
-    return { kind: "revoke", error: engRes.error || "คุณไม่มีสิทธิ์เข้าถึงความคิดเห็นของโพสต์นี้แล้ว" };
+    return {
+      kind: "revoke",
+      error:
+        engRes.error ||
+        pickMobileLang(
+          getCachedLanguage(),
+          "คุณไม่มีสิทธิ์เข้าถึงความคิดเห็นของโพสต์นี้แล้ว",
+          "You no longer have access to comments on this post",
+        ),
+    };
   }
-  return { kind: "error", error: engRes.error || "โหลดความคิดเห็นไม่สำเร็จ" };
+  return {
+    kind: "error",
+    error: engRes.error || pickMobileLang(getCachedLanguage(), "โหลดความคิดเห็นไม่สำเร็จ", "Failed to load comments"),
+  };
 }
 
 export async function toggleItemReaction(

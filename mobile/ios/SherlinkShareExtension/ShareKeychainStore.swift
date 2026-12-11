@@ -7,6 +7,7 @@ enum ShareKeychainStore {
     private static let sharedServiceName = "com.chanisa.justsaveit.shared.auth"
     private static let sessionAccountKey = "session_v1"
     private static let authStateAccountKey = "auth_state_v1"
+    private static let languageAccountKey = "ui_lang_v1"
 
     // Legacy sandboxed service used prior to shared Keychain migration
     private static let legacyServiceName = "com.chanisa.justsaveit.ShareExtension.auth"
@@ -66,6 +67,21 @@ enum ShareKeychainStore {
             trimmed.removeLast()
         }
         return trimmed
+    }
+
+    static func loadLanguage() -> String {
+        if let langData = readSharedItem(account: languageAccountKey),
+           let raw = String(data: langData, encoding: .utf8)?
+               .trimmingCharacters(in: .whitespacesAndNewlines)
+               .lowercased(),
+           raw == "en" || raw == "th" {
+            return raw
+        }
+        let preferred = Locale.preferredLanguages.first?.lowercased() ?? ""
+        if preferred.hasPrefix("en") {
+            return "en"
+        }
+        return "th"
     }
 
     static func loadSession() -> ShareAuthSession? {
@@ -354,5 +370,15 @@ enum ShareKeychainStore {
 
     private static func deleteLegacySession() {
         SecItemDelete(baseQuery(account: sessionAccountKey, service: legacyServiceName, accessGroup: nil) as CFDictionary)
+    }
+}
+
+enum ShareL10n {
+    static var isEnglish: Bool {
+        ShareKeychainStore.loadLanguage() == "en"
+    }
+
+    static func tr(_ th: String, _ en: String) -> String {
+        isEnglish ? en : th
     }
 }

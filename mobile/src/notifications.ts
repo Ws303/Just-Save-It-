@@ -1,3 +1,5 @@
+import { getCachedLanguage, pickMobileLang } from "./i18n";
+
 export interface ReminderInput {
   id?: string;
   reminder_id?: string | null;
@@ -85,13 +87,21 @@ export function planIosLocalNotifications(
     if (triggerAtMs === null) continue;
 
     const itemId = String(rem.item_id || rem.id || "");
-    const title = String(rem.title || rem.item_title || rem.title_snapshot || "ถึงเวลาเปิดดูลิงก์ที่บันทึกไว้").trim();
+    const lang = getCachedLanguage();
+    const title = String(
+      rem.title ||
+        rem.item_title ||
+        rem.title_snapshot ||
+        pickMobileLang(lang, "ถึงเวลาเปิดดูลิงก์ที่บันทึกไว้", "Time to open your saved link"),
+    ).trim();
     const resolvedUrl = String(rem.item_url || rem.url || "");
     candidates.push({
       reminderId: String(rem.reminder_id || rem.id || itemId || `rem-${triggerAtMs}`),
       itemId,
-      title: `เตือนความจำ Sherlink: ${title}`,
-      body: resolvedUrl ? `แตะเพื่อเปิด ${resolvedUrl}` : "แตะเพื่อกลับไปดูลิงก์ที่คุณตั้งเตือนไว้",
+      title: pickMobileLang(lang, `เตือนความจำ Sherlink: ${title}`, `Sherlink Reminder: ${title}`),
+      body: resolvedUrl
+        ? pickMobileLang(lang, `แตะเพื่อเปิด ${resolvedUrl}`, `Tap to open ${resolvedUrl}`)
+        : pickMobileLang(lang, "แตะเพื่อกลับไปดูลิงก์ที่คุณตั้งเตือนไว้", "Tap to view your reminded link"),
       url: resolvedUrl,
       triggerAtMs,
       triggerIso: new Date(triggerAtMs).toISOString(),

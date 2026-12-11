@@ -39,6 +39,7 @@ import {
 } from "../../src/api";
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
+import { getCachedLanguage, pickMobileLang } from "../../src/i18n";
 import { useI18n } from "../../src/useI18n";
 import {
   MOBILE_CONTENT_TYPE_FILTERS,
@@ -73,7 +74,8 @@ import {
 const CHERRY_SELECTED_IMG = require("../../assets/figma/cherry-selected.png");
 const CHERRY_UNSELECTED_IMG = require("../../assets/figma/cherry-unselected.png");
 const HOME_MASCOT_IMG = require("../../assets/figma/home-cherry-mascot.png");
-const QUICK_SAVE_TAGS = ["#คาเฟ่", "#ไอเดีย", "#เที่ยว", "#อาหาร", "#อ่านทีหลัง"];
+const QUICK_SAVE_TAGS_TH = ["#คาเฟ่", "#ไอเดีย", "#เที่ยว", "#อาหาร", "#อ่านทีหลัง"];
+const QUICK_SAVE_TAGS_EN = ["#cafe", "#ideas", "#travel", "#food", "#readlater"];
 type QuickReminderPreset = "none" | "2h" | "tomorrow18" | "3d";
 
 function isReadStatus(raw?: string): boolean {
@@ -90,9 +92,9 @@ function inferDomain(url: string): string {
 }
 
 function formatReminderWhen(raw?: string | null, lang: string = "th"): string {
-  if (!raw) return "เตือนความจำตามกำหนด";
+  if (!raw) return pickMobileLang(getCachedLanguage(), "เตือนความจำตามกำหนด", "Scheduled reminder");
   const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return "เตือนความจำตามกำหนด";
+  if (Number.isNaN(d.getTime())) return pickMobileLang(getCachedLanguage(), "เตือนความจำตามกำหนด", "Scheduled reminder");
   return d.toLocaleString(lang === "en" ? "en-GB" : "th-TH", { dateStyle: "short", timeStyle: "short", hour12: false });
 }
 
@@ -425,7 +427,7 @@ export default function HomeFeedScreen() {
   async function handleInlineCreateFolder() {
     const name = inlineFolderName.trim();
     if (!name) {
-      Alert.alert("กรุณาระบุชื่อโฟลเดอร์");
+      Alert.alert(tr("กรุณาระบุชื่อโฟลเดอร์", "Please enter a folder name"));
       return;
     }
     const startGen = getAuthGeneration();
@@ -434,7 +436,7 @@ export default function HomeFeedScreen() {
       const res = await createFolder(name, "");
       if (getAuthGeneration() !== startGen) return;
       if (!res.ok || !res.data) {
-        Alert.alert("สร้างโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("สร้างโฟลเดอร์ไม่สำเร็จ", "Failed to create folder"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         return;
       }
       const created = res.data;
@@ -450,7 +452,7 @@ export default function HomeFeedScreen() {
   async function handleQuickSave() {
     const cleanUrl = saveUrl.trim();
     if (!/^https?:\/\//i.test(cleanUrl)) {
-      Alert.alert("URL ไม่ถูกต้อง", "กรุณาระบุลิงก์ที่ขึ้นต้นด้วย http:// หรือ https://");
+      Alert.alert(tr("URL ไม่ถูกต้อง", "Invalid URL"), tr("กรุณาระบุลิงก์ที่ขึ้นต้นด้วย http:// หรือ https://", "Please enter a URL starting with http:// or https://"));
       return;
     }
     await runGuardedBusyAction(saveSeqRef, setSaving, async (isStale) => {
@@ -487,7 +489,7 @@ export default function HomeFeedScreen() {
       });
       if (isStale() || getAuthGeneration() !== startGen) return;
       if (!res.ok) {
-        Alert.alert("บันทึกไม่สำเร็จ", res.error || "กรุณาลองใหม่อีกครั้ง");
+        Alert.alert(tr("บันทึกไม่สำเร็จ", "Failed to save"), res.error || tr("กรุณาลองใหม่อีกครั้ง", "Please try again"));
         return;
       }
       const createdId = typeof res.data?.id === "string" ? res.data.id : "";
@@ -513,7 +515,7 @@ export default function HomeFeedScreen() {
         });
         if (isStale() || getAuthGeneration() !== startGen) return;
         if (!remRes.ok) {
-          reminderWarning = remRes.error || "สามารถเข้าไปตั้งเตือนภายหลังได้ที่หน้ารายละเอียดลิงก์";
+          reminderWarning = remRes.error || tr("สามารถเข้าไปตั้งเตือนภายหลังได้ที่หน้ารายละเอียดลิงก์", "You can set a reminder later on the link detail screen");
         } else {
           await syncRemindersFromServer().catch(() => {});
           if (isStale() || getAuthGeneration() !== startGen) return;
@@ -522,15 +524,15 @@ export default function HomeFeedScreen() {
       closeQuickSaveModal();
       if (wasDeduplicated) {
         showPostModalAlert(
-          "ลิงก์นี้บันทึกไว้แล้ว",
+          tr("ลิงก์นี้บันทึกไว้แล้ว", "Link already saved"),
           reminderWarning
-            ? `อัปเดตรายการเดิมขึ้นมาด้านบนแล้ว แต่ตั้งเตือนไม่สำเร็จ: ${reminderWarning}`
-            : "ระบบอัปเดตรายการเดิมในคลังขึ้นมาด้านบนให้แล้ว",
+            ? tr(`อัปเดตรายการเดิมขึ้นมาด้านบนแล้ว แต่ตั้งเตือนไม่สำเร็จ: ${reminderWarning}`, `Moved existing item to top, but reminder failed: ${reminderWarning}`)
+            : tr("ระบบอัปเดตรายการเดิมในคลังขึ้นมาด้านบนให้แล้ว", "Moved your existing saved item to the top"),
         );
       } else if (reminderWarning) {
-        showPostModalAlert("บันทึกลิงก์แล้ว แต่ตั้งเตือนไม่สำเร็จ", reminderWarning);
+        showPostModalAlert(tr("บันทึกลิงก์แล้ว แต่ตั้งเตือนไม่สำเร็จ", "Link saved, but reminder failed"), reminderWarning);
       } else if (res.queued) {
-        showPostModalAlert("บันทึกเข้า Offline Queue แล้ว", "ระบบจะอัปโหลดขึ้น Cloud อัตโนมัติเมื่อออนไลน์");
+        showPostModalAlert(tr("บันทึกเข้า Offline Queue แล้ว", "Saved to Offline Queue"), tr("ระบบจะอัปโหลดขึ้น Cloud อัตโนมัติเมื่อออนไลน์", "Will upload to Cloud automatically when online"));
       }
       void loadAll();
     });
@@ -573,11 +575,11 @@ export default function HomeFeedScreen() {
     setMenuItem(null);
     const raw = String(item.url || "").trim();
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(raw)) {
-      Alert.alert("ลิงก์ไม่ปลอดภัย", "อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น");
+      Alert.alert(tr("ลิงก์ไม่ปลอดภัย", "Unsafe URL"), tr("อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น", "Only http or https links are allowed"));
       return;
     }
     void Linking.openURL(raw).catch(() => {
-      Alert.alert("ไม่สามารถเปิดลิงก์ได้", "กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง");
+      Alert.alert(tr("ไม่สามารถเปิดลิงก์ได้", "Unable to open link"), tr("กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง", "Please check your device browser"));
     });
   }
 
@@ -605,7 +607,7 @@ export default function HomeFeedScreen() {
             : it,
         ),
       );
-      Alert.alert("ย้ายโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+      Alert.alert(tr("ย้ายโฟลเดอร์ไม่สำเร็จ", "Failed to move folder"), res.error || tr("กรุณาลองใหม่", "Please try again"));
       return;
     }
     if (res.data) {
@@ -616,10 +618,10 @@ export default function HomeFeedScreen() {
   function handleDeleteFromMenu(item: MobileLinkItem) {
     const startGen = getAuthGeneration();
     setMenuItem(null);
-    Alert.alert("ลบลิงก์นี้?", "ลิงก์จะถูกลบออกจากพื้นที่ทำงานของคุณ", [
-      { text: "ยกเลิก", style: "cancel" },
+    Alert.alert(tr("ลบลิงก์นี้?", "Delete this link?"), tr("ลิงก์จะถูกลบออกจากพื้นที่ทำงานของคุณ", "This link will be removed from your workspace"), [
+      { text: tr("ยกเลิก", "Cancel"), style: "cancel" },
       {
-        text: "ลบ",
+        text: tr("ลบ", "Delete"),
         style: "destructive",
         onPress: () => {
           if (getAuthGeneration() !== startGen) return;
@@ -628,7 +630,7 @@ export default function HomeFeedScreen() {
             if (res.ok) {
               setItems((prev) => prev.filter((it) => it.id !== item.id));
             } else {
-              Alert.alert("ลบไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+              Alert.alert(tr("ลบไม่สำเร็จ", "Failed to delete"), res.error || tr("กรุณาลองใหม่", "Please try again"));
             }
           });
         },
@@ -1018,7 +1020,7 @@ export default function HomeFeedScreen() {
                 {hasActiveFilters
                   ? tr("ลองปรับคำค้นหาหรือล้างตัวกรองเพื่อดูลิงก์ทั้งหมด", "Try adjusting your search or resetting filters to view all links.")
                   : tr(
-                      'กดปุ่ม "+ เพิ่มลิงก์" ด้านบน หรือแชร์ลิงก์จากแอปอื่นมาที่ Sherlink',
+                      tr('กดปุ่ม "+ เพิ่มลิงก์" ด้านบน หรือแชร์ลิงก์จากแอปอื่นมาที่ Sherlink', 'Tap "+ Add link" above or share a link from another app to Sherlink'),
                       'Tap "+ Add link" above or share a link from another app to Sherlink.',
                     )}
               </Text>
@@ -1264,18 +1266,18 @@ export default function HomeFeedScreen() {
           <View style={styles.notifHeader}>
             <Pressable style={styles.notifBackBtn} onPress={() => setNotifOpen(false)}>
               <Ionicons name="chevron-back" size={22} color={ink.inkPrimary} />
-              <Text style={styles.notifHeaderTitle}>การแจ้งเตือน</Text>
+              <Text style={styles.notifHeaderTitle}>{tr("การแจ้งเตือน", "Notifications")}</Text>
             </Pressable>
             <Pressable hitSlop={8} onPress={() => setNotifOpen(false)}>
               <Ionicons name="close" size={22} color={ink.inkSecondary} />
             </Pressable>
           </View>
-          <Text style={styles.notifSub}>รวมแจ้งเตือนความจำที่ตั้งเวลาไว้ใน Sherlink</Text>
+          <Text style={styles.notifSub}>{tr("รวมแจ้งเตือนความจำที่ตั้งเวลาไว้ใน Sherlink", "Scheduled link reminders in Sherlink")}</Text>
           <ScrollView contentContainerStyle={styles.notifList}>
             {activeReminders.length === 0 ? (
               <View style={styles.notifEmptyCard}>
                 <Ionicons name="notifications-off-outline" size={26} color={ink.inkSecondary} />
-                <Text style={styles.notifEmptyText}>ยังไม่มีรายการแจ้งเตือนความจำที่ตั้งไว้</Text>
+                <Text style={styles.notifEmptyText}>{tr("ยังไม่มีรายการแจ้งเตือนความจำที่ตั้งไว้", "No scheduled reminders yet")}</Text>
               </View>
             ) : (
               activeReminders.map((rem, idx) => {
@@ -1308,7 +1310,7 @@ export default function HomeFeedScreen() {
                     </View>
                     <View style={styles.notifContent}>
                       <Text style={styles.notifItemTitle} numberOfLines={2}>
-                        {rem.title || (target ? formatCardDisplayTitle(target) : "") || rem.url || "ลิงก์ที่ตั้งเตือนไว้"}
+                        {rem.title || (target ? formatCardDisplayTitle(target) : "") || rem.url || tr("ลิงก์ที่ตั้งเตือนไว้", "Reminded link")}
                       </Text>
                       <Text style={styles.notifItemMeta}>{whenStr}</Text>
                     </View>
@@ -1330,14 +1332,14 @@ export default function HomeFeedScreen() {
           <View style={[styles.modalCard, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
             <View style={styles.sheetDragBar} />
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>บันทึกลิงก์</Text>
+              <Text style={styles.modalTitle}>{tr("บันทึกลิงก์", "Save Link")}</Text>
               <Pressable hitSlop={8} onPress={closeQuickSaveModal}>
                 <Ionicons name="close" size={22} color={ink.inkSecondary} />
               </Pressable>
             </View>
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               <View style={styles.urlLabelRow}>
-                <Text style={styles.label}>ลิงก์ (URL)</Text>
+                <Text style={styles.label}>{tr("ลิงก์ (URL)", "Link (URL)")}</Text>
                 <Pressable
                   style={[styles.previewBtn, previewing && { opacity: 0.6 }]}
                   disabled={previewing || !saveUrl.trim()}
@@ -1346,7 +1348,7 @@ export default function HomeFeedScreen() {
                   <View style={styles.chipInner}>
                     <Ionicons name="sparkles-outline" size={13} color={theme.accentText} />
                     <Text style={[styles.previewBtnText, { color: theme.accentText }]}>
-                      {previewing ? "กำลังดึง..." : "ดึงพรีวิว"}
+                      {previewing ? tr("กำลังดึง...", "Fetching...") : tr("ดึงพรีวิว", "Fetch preview")}
                     </Text>
                   </View>
                 </Pressable>
@@ -1368,23 +1370,23 @@ export default function HomeFeedScreen() {
                 <View style={styles.warningBox}>
                   <View style={styles.warningHeadRow}>
                     <Ionicons name="alert-circle-outline" size={15} color={isDark ? "#FCD34D" : "#92400E"} />
-                    <Text style={styles.warningTitle}>ลิงก์นี้เคยบันทึกไว้แล้ว</Text>
+                    <Text style={styles.warningTitle}>{tr("ลิงก์นี้เคยบันทึกไว้แล้ว", "Link already saved")}</Text>
                   </View>
                   <Text style={styles.warningText}>
-                    พบในคลัง: {formatCardDisplayTitle(duplicateMatch) || duplicateMatch.url} ·{" "}
-                    {folders.find((f) => f.id === duplicateMatch.folder_id)?.name || "รวมไว้ดูทีหลัง"}
+                    {tr("พบในคลัง:", "Found in library:")} {formatCardDisplayTitle(duplicateMatch) || duplicateMatch.url} ·{" "}
+                    {folders.find((f) => f.id === duplicateMatch.folder_id)?.name || tr("รวมไว้ดูทีหลัง", "Watch Later")}
                   </Text>
-                  <Text style={styles.warningHint}>หากกดบันทึก ระบบจะอัปเดตรายการเดิมขึ้นมาอยู่ด้านบน</Text>
+                  <Text style={styles.warningHint}>{tr("หากกดบันทึก ระบบจะอัปเดตรายการเดิมขึ้นมาอยู่ด้านบน", "Saving will move the existing item to the top")}</Text>
                 </View>
               ) : null}
               {socialWarning ? (
                 <View style={styles.warningBox}>
                   <View style={styles.warningHeadRow}>
                     <Ionicons name="warning-outline" size={15} color={isDark ? "#FCD34D" : "#92400E"} />
-                    <Text style={styles.warningTitle}>ลิงก์หน้าฟีด {socialWarning.platform}</Text>
+                    <Text style={styles.warningTitle}>{tr(`ลิงก์หน้าฟีด ${socialWarning.platform}`, `${socialWarning.platform} feed link`)}</Text>
                   </View>
                   <Text style={styles.warningText}>{socialWarning.message}</Text>
-                  <Text style={styles.warningHint}>ตัวอย่าง: {socialWarning.example}</Text>
+                  <Text style={styles.warningHint}>{tr("ตัวอย่าง:", "Example:")} {socialWarning.example}</Text>
                 </View>
               ) : null}
               {previewData ? (
@@ -1407,16 +1409,16 @@ export default function HomeFeedScreen() {
                 </View>
               ) : null}
 
-              <Text style={styles.label}>ชื่อเรื่อง (ไม่บังคับ)</Text>
+              <Text style={styles.label}>{tr("ชื่อเรื่อง (ไม่บังคับ)", "Title (optional)")}</Text>
               <TextInput
                 style={styles.input}
-                placeholder="ระบบจะดึงชื่อให้อัตโนมัติหากเว้นว่าง"
+                placeholder={tr("ระบบจะดึงชื่อให้อัตโนมัติหากเว้นว่าง", "Auto-fetched if left blank")}
                 placeholderTextColor={ink.inkSecondary}
                 value={saveTitle}
                 onChangeText={setSaveTitle}
               />
 
-              <Text style={styles.label}>โฟลเดอร์</Text>
+              <Text style={styles.label}>{tr("โฟลเดอร์", "Folder")}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.subStrip}>
                 <Pressable
                   style={[
@@ -1431,7 +1433,7 @@ export default function HomeFeedScreen() {
                       saveFolderId === null && { color: ink.bgApp, fontWeight: "700" },
                     ]}
                   >
-                    ไม่ใส่โฟลเดอร์
+                    {tr("ไม่ใส่โฟลเดอร์", "No folder")}
                   </Text>
                 </Pressable>
                 {folders.map((f) => {
@@ -1477,7 +1479,7 @@ export default function HomeFeedScreen() {
                       { color: theme.accentText },
                     ]}
                   >
-                    + สร้างโฟลเดอร์ใหม่
+                    {tr("+ สร้างโฟลเดอร์ใหม่", "+ New folder")}
                   </Text>
                 </Pressable>
               </ScrollView>
@@ -1487,7 +1489,7 @@ export default function HomeFeedScreen() {
                   <View style={styles.inlineFolderRow}>
                     <TextInput
                       style={[styles.input, { flex: 1 }]}
-                      placeholder="ชื่อโฟลเดอร์ใหม่ เช่น คาเฟ่"
+                      placeholder={tr("ชื่อโฟลเดอร์ใหม่ เช่น คาเฟ่", "New folder name e.g. Cafes")}
                       placeholderTextColor={ink.inkSecondary}
                       value={inlineFolderName}
                       onChangeText={setInlineFolderName}
@@ -1502,14 +1504,14 @@ export default function HomeFeedScreen() {
                       onPress={() => void handleInlineCreateFolder()}
                     >
                       <Text style={styles.inlineCreateBtnText}>
-                        {creatingFolder ? "..." : "สร้าง"}
+                        {creatingFolder ? "..." : tr("สร้าง", "Create")}
                       </Text>
                     </Pressable>
                   </View>
                 </View>
               ) : null}
 
-              <Text style={styles.label}>สถานะ</Text>
+              <Text style={styles.label}>{tr("สถานะ", "Status")}</Text>
               <View style={styles.inlinePills}>
                 {(["inbox", "done"] as const).map((st) => {
                   const active = saveStatus === st;
@@ -1528,16 +1530,16 @@ export default function HomeFeedScreen() {
                           active && { color: theme.accentText, fontWeight: "700" },
                         ]}
                       >
-                        {st === "done" ? "ดูแล้ว" : "ยังไม่ดู"}
+                        {st === "done" ? tr("ดูแล้ว", "Viewed") : tr("ยังไม่ดู", "Unviewed")}
                       </Text>
                     </Pressable>
                   );
                 })}
               </View>
 
-              <Text style={styles.label}>แท็ก</Text>
+              <Text style={styles.label}>{tr("แท็ก", "Tags")}</Text>
               <View style={[styles.inlinePills, { flexWrap: "wrap", marginBottom: 8 }]}>
-                {QUICK_SAVE_TAGS.map((qt) => {
+                {(lang === "en" ? QUICK_SAVE_TAGS_EN : QUICK_SAVE_TAGS_TH).map((qt) => {
                   const active = hasQuickTag(qt);
                   return (
                     <Pressable
@@ -1563,20 +1565,20 @@ export default function HomeFeedScreen() {
               </View>
               <TextInput
                 style={styles.input}
-                placeholder="#คาเฟ่ #ไอเดีย"
+                placeholder={tr("#คาเฟ่ #ไอเดีย", "#cafe #ideas")}
                 placeholderTextColor={ink.inkSecondary}
                 value={saveTags}
                 onChangeText={setSaveTags}
               />
 
-              <Text style={styles.label}>ตั้งเตือนด่วน</Text>
+              <Text style={styles.label}>{tr("ตั้งเตือนด่วน", "Quick reminder")}</Text>
               <View style={[styles.inlinePills, { flexWrap: "wrap" }]}>
                 {(
                   [
-                    { id: "none", label: "ไม่เตือน" },
-                    { id: "2h", label: "อีก 2 ชม." },
-                    { id: "tomorrow18", label: "พรุ่งนี้ 18:00" },
-                    { id: "3d", label: "อีก 3 วัน" },
+                    { id: "none", label: tr("ไม่เตือน", "None") },
+                    { id: "2h", label: tr("อีก 2 ชม.", "In 2 hrs") },
+                    { id: "tomorrow18", label: tr("พรุ่งนี้ 18:00", "Tomorrow 18:00") },
+                    { id: "3d", label: tr("อีก 3 วัน", "In 3 days") },
                   ] as const
                 ).map((opt) => {
                   const disabledByDone = saveStatus === "done" && opt.id !== "none";
@@ -1606,13 +1608,13 @@ export default function HomeFeedScreen() {
                 })}
               </View>
               {saveStatus === "done" ? (
-                <Text style={styles.syncHint}>สถานะ &quot;ดูแล้ว&quot; จะไม่ตั้งเตือน</Text>
+                <Text style={styles.syncHint}>{tr('สถานะ "ดูแล้ว" จะไม่ตั้งเตือน', 'Links marked "Viewed" will not set a reminder')}</Text>
               ) : null}
 
-              <Text style={styles.label}>โน้ตสั้น</Text>
+              <Text style={styles.label}>{tr("โน้ตสั้น", "Short note")}</Text>
               <TextInput
                 style={[styles.input, styles.textArea]}
-                placeholder="จดโน้ตสั้นๆ..."
+                placeholder={tr("จดโน้ตสั้นๆ...", "Add a quick note...")}
                 placeholderTextColor={ink.inkSecondary}
                 multiline
                 value={saveNote}
@@ -1627,7 +1629,7 @@ export default function HomeFeedScreen() {
                 {saving ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.saveCtaText}>บันทึก</Text>
+                  <Text style={styles.saveCtaText}>{tr("บันทึก", "Save")}</Text>
                 )}
               </Pressable>
             </ScrollView>

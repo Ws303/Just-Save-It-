@@ -3601,3 +3601,175 @@ async def test_lemon8_gallery_avoids_share_card_and_feed_pollution(hermetic_isol
     assert res_hy.image_url == hydration_img
     assert res_hy.media_items == [hydration_img]
     assert share_card_url not in res_hy.media_items
+
+
+@pytest.mark.asyncio
+async def test_workstream_b_facebook_comet_msg_does_not_steal_pinned_post_description(hermetic_isolation, mock_db):
+    """Workstream B: Facebook HTML with non-truncated og:description of post A must not be overwritten by longer pinned post B."""
+    fb_url = "https://www.facebook.com/pageA/posts/pfbid02postA"
+    html = """
+    <html>
+      <head>
+        <title>Page A - Post A | Facebook</title>
+        <meta property="og:title" content="Page A" />
+        <meta property="og:description" content="Short caption for Post A" />
+      </head>
+      <body>
+        <script>
+          {"message":{"text":"This is a much longer pinned post B from the same Facebook page that should NEVER replace Post A."}}
+        </script>
+      </body>
+    </html>
+    """
+    hermetic_isolation.set_handler(
+        lambda req: httpx.Response(200, headers={"Content-Type": "text/html; charset=utf-8"}, text=html, request=req)
+    )
+    res = await extract_unfurl_metadata(fb_url)
+    assert res.description == "Short caption for Post A"
+
+
+@pytest.mark.asyncio
+async def test_workstream_b_initial_enrich_replaces_stale_client_description(hermetic_isolation, mock_db):
+    """Workstream B: enrich_item on pending item overwrites stale client-supplied description with actual URL description."""
+    url = "https://example.com/post-b-real"
+    url_hash = compute_url_hash(url)
+    mock_db.tables["items"].append(
+        {
+            "id": "item-ws-b-stale",
+            "owner_id": "usr-ws-b",
+            "url": url,
+            "canonical_url": url,
+            "url_hash": url_hash,
+            "title": "Post B",
+            "description": "Stale description from previous SPA post A",
+            "enrich_status": "pending",
+            "enrich_attempts": 0,
+            "unfurled_at": None,
+        }
+    )
+    html = """
+    <html>
+      <head>
+        <title>Post B Real Title</title>
+        <meta property="og:description" content="Actual description of Post B from server" />
+      </head>
+      <body><p>Actual description of Post B from server</p></body>
+    </html>
+    """
+    hermetic_isolation.set_handler(
+        lambda req: httpx.Response(200, headers={"Content-Type": "text/html; charset=utf-8"}, text=html, request=req)
+    )
+    res = await enrich_item(mock_db, "item-ws-b-stale")
+    assert res["status"] == "ok"
+    assert res["item"]["description"] == "Actual description of Post B from server"
+
+
+@pytest.mark.asyncio
+async def test_workstream_c_ig_carousel_uploads_all_slides_and_degrades_on_single_403(hermetic_isolation, mock_db):
+    """Workstream C: multi-image IG carousel uploads slides 0..N-1 to Storage and gracefully degrades if one slide 403s."""
+    ig_url = "https://www.instagram.com/p/C_carousel3/"
+    ig_hash = compute_url_hash(ig_url)
+    jpeg_bytes = make_gradient_noise_jpeg_bytes(900, 900)
+    slides = [
+        "https://scontent-bkk1-1.cdninstagram.com/v/t51.29350-15/slide1.jpg",
+        "https://scontent-bkk1-1.cdninstagram.com/v/t51.29350-15/slide2.jpg",
+        "https://scontent-bkk1-1.cdninstagram.com/v/t51.29350-15/slide3.jpg",
+    ]
+    mock_db.tables["items"].append(
+        {
+            "id": "item-ws-c-ig",
+            "owner_id": "usr-ws-c",
+            "url": ig_url,
+            "canonical_url": ig_url,
+            "url_hash": ig_hash,
+            "title": "IG Carousel",
+            "image_url": slides[0],
+            "media_items": list(slides),
+            "platform": "instagram",
+            "enrich_status": "pending",
+            "enrich_attempts": 0,
+        }
+    )
+    ig_html = (
+        '<html><head><title>IG Post</title><meta property="og:description" content="Carousel test" />'
+        + f'<meta property="og:image" content="{slides[0]}" />'
+        + "</head><body>"
+        + f'<script>{{"carousel_media":[{{"image_versions2":{{"candidates":[{{"url":"{slides[0]}","width":1080,"height":1080}}]}}}},{{"image_versions2":{{"candidates":[{{"url":"{slides[1]}","width":1080,"height":1080}}]}}}},{{"image_versions2":{{"candidates":[{{"url":"{slides[2]}","width":1080,"height":1080}}]}}}}]}}</script>'
+        + "</body></html>"
+    )
+
+    def handler_all_ok(request: httpx.Request) -> httpx.Response:
+        u = str(request.url)
+        if u == ig_url:
+            return httpx.Response(200, headers={"Content-Type": "text/html; charset=utf-8"}, text=ig_html, request=request)
+        if u in slides:
+            return httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=jpeg_bytes, request=request)
+        return httpx.Response(404, request=request)
+
+    uploaded_paths = []
+
+    def custom_uploader(storage_path: str, data: bytes, content_type: str) -> str:
+        uploaded_paths.append(storage_path)
+        return f"https://storage.example.com/storage/v1/object/public/thumbnails/{storage_path}"
+
+    hermetic_isolation.set_handler(handler_all_ok)
+    res_ok = await enrich_item(mock_db, "item-ws-c-ig", storage_uploader=custom_uploader)
+    assert res_ok["status"] == "ok"
+    assert res_ok["storage_uploaded"] is True
+    assert set(uploaded_paths) == {
+        f"thumbnails/{ig_hash}.webp",
+        f"thumbnails/{ig_hash}_1.webp",
+        f"thumbnails/{ig_hash}_2.webp",
+    }
+    assert res_ok["item"]["media_items"] == [
+        f"https://storage.example.com/storage/v1/object/public/thumbnails/thumbnails/{ig_hash}.webp",
+        f"https://storage.example.com/storage/v1/object/public/thumbnails/thumbnails/{ig_hash}_1.webp",
+        f"https://storage.example.com/storage/v1/object/public/thumbnails/thumbnails/{ig_hash}_2.webp",
+    ]
+
+    # Case 2: slide 2 returns 403 -> slides 1 & 3 still upload, slide 2 degrades gracefully
+    ig_url_2 = "https://www.instagram.com/p/C_carousel403/"
+    ig_hash_2 = compute_url_hash(ig_url_2)
+    mock_db.tables["items"].append(
+        {
+            "id": "item-ws-c-ig-403",
+            "owner_id": "usr-ws-c",
+            "url": ig_url_2,
+            "canonical_url": ig_url_2,
+            "url_hash": ig_hash_2,
+            "title": "IG Carousel 403",
+            "image_url": slides[0],
+            "media_items": list(slides),
+            "platform": "instagram",
+            "enrich_status": "pending",
+            "enrich_attempts": 0,
+        }
+    )
+    uploaded_paths_2 = []
+
+    def handler_slide2_403(request: httpx.Request) -> httpx.Response:
+        u = str(request.url)
+        if u == ig_url_2:
+            return httpx.Response(200, headers={"Content-Type": "text/html; charset=utf-8"}, text=ig_html, request=request)
+        if u == slides[1]:
+            return httpx.Response(403, request=request)
+        if u in (slides[0], slides[2]):
+            return httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=jpeg_bytes, request=request)
+        return httpx.Response(404, request=request)
+
+    def custom_uploader_2(storage_path: str, data: bytes, content_type: str) -> str:
+        uploaded_paths_2.append(storage_path)
+        return f"https://storage.example.com/storage/v1/object/public/thumbnails/{storage_path}"
+
+    hermetic_isolation.set_handler(handler_slide2_403)
+    res_403 = await enrich_item(mock_db, "item-ws-c-ig-403", storage_uploader=custom_uploader_2)
+    assert res_403["status"] == "ok"
+    assert set(uploaded_paths_2) == {
+        f"thumbnails/{ig_hash_2}.webp",
+        f"thumbnails/{ig_hash_2}_2.webp",
+    }
+    assert res_403["item"]["media_items"] == [
+        f"https://storage.example.com/storage/v1/object/public/thumbnails/thumbnails/{ig_hash_2}.webp",
+        slides[1],
+        f"https://storage.example.com/storage/v1/object/public/thumbnails/thumbnails/{ig_hash_2}_2.webp",
+    ]

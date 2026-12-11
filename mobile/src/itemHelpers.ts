@@ -1,3 +1,4 @@
+import { getCachedLanguage, pickMobileLang } from "./i18n";
 import type { MobileLinkItem } from "./storage";
 
 export interface ThumbSourceLike {
@@ -1078,7 +1079,11 @@ export function getSocialPostLinkWarning(rawUrl: string | null | undefined): Soc
         platform: "Facebook",
         example: "https://www.facebook.com/share/p/...",
         message:
-          "หน้านี้ไม่ใช่ลิงก์โพสต์ Facebook โดยตรง — กรุณากดปุ่ม 'แชร์ (Share) > คัดลอกลิงก์' จากโพสต์หรือคลิป แล้วนำมาวางในช่อง URL",
+          pickMobileLang(
+            getCachedLanguage(),
+            "หน้านี้ไม่ใช่ลิงก์โพสต์ Facebook โดยตรง — กรุณากดปุ่ม 'แชร์ (Share) > คัดลอกลิงก์' จากโพสต์หรือคลิป แล้วนำมาวางในช่อง URL",
+            "This is not a direct Facebook post link — tap 'Share > Copy link' on the post or video and paste it into the URL field.",
+          ),
       };
     }
 
@@ -1095,9 +1100,16 @@ export function getSocialPostLinkWarning(rawUrl: string | null | undefined): Soc
       if (hasPostParam || !isFeedShell) return null;
       return {
         platform: "Facebook",
-        example: "https://www.facebook.com/share/p/... หรือ https://www.facebook.com/PageName",
-        message:
+        example: pickMobileLang(
+          getCachedLanguage(),
+          "https://www.facebook.com/share/p/... หรือ https://www.facebook.com/PageName",
+          "https://www.facebook.com/share/p/... or https://www.facebook.com/PageName",
+        ),
+        message: pickMobileLang(
+          getCachedLanguage(),
           "หน้านี้เป็นหน้าฟีดหลักของ Facebook ไม่ใช่ลิงก์โพสต์หรือหน้าเพจ — กรุณาเปิดหน้าเพจหรือคัดลอกลิงก์จากโพสต์/คลิป แล้วนำมาวางในช่อง URL",
+          "This is the Facebook main feed, not a post or page link — open the page or copy the link from a post/video and paste it here.",
+        ),
       };
     }
 
@@ -1113,9 +1125,16 @@ export function getSocialPostLinkWarning(rawUrl: string | null | undefined): Soc
       if (!isIgFeedShell) return null;
       return {
         platform: "Instagram",
-        example: "https://www.instagram.com/p/... หรือ https://www.instagram.com/username/",
-        message:
+        example: pickMobileLang(
+          getCachedLanguage(),
+          "https://www.instagram.com/p/... หรือ https://www.instagram.com/username/",
+          "https://www.instagram.com/p/... or https://www.instagram.com/username/",
+        ),
+        message: pickMobileLang(
+          getCachedLanguage(),
           "หน้านี้เป็นหน้าฟีดหรือหน้าหลักของ Instagram — กรุณาเข้าหน้าโปรไฟล์หรือกด 'แชร์ > คัดลอกลิงก์' จากโพสต์/Reel แล้วนำมาวางในช่อง URL",
+          "This is the Instagram main feed — open a profile or tap 'Share > Copy link' on a post/Reel and paste it here.",
+        ),
       };
     }
 
@@ -1125,7 +1144,11 @@ export function getSocialPostLinkWarning(rawUrl: string | null | undefined): Soc
         platform: "TikTok",
         example: "https://vt.tiktok.com/...",
         message:
-          "หน้านี้ไม่ใช่ลิงก์คลิป TikTok โดยตรง — กรุณากดปุ่ม 'แชร์ (Share) > คัดลอกลิงก์' จากคลิปที่ต้องการ แล้วนำมาวางในช่อง URL",
+          pickMobileLang(
+            getCachedLanguage(),
+            "หน้านี้ไม่ใช่ลิงก์คลิป TikTok โดยตรง — กรุณากดปุ่ม 'แชร์ (Share) > คัดลอกลิงก์' จากคลิปที่ต้องการ แล้วนำมาวางในช่อง URL",
+            "This is not a direct TikTok video link — tap 'Share > Copy link' on the video and paste it here.",
+          ),
       };
     }
 
@@ -1138,9 +1161,16 @@ export function getSocialPostLinkWarning(rawUrl: string | null | undefined): Soc
       if (hasTtParam || isTtSaveablePath) return null;
       return {
         platform: "TikTok",
-        example: "https://www.tiktok.com/@user/video/... หรือ https://www.tiktok.com/@user",
-        message:
+        example: pickMobileLang(
+          getCachedLanguage(),
+          "https://www.tiktok.com/@user/video/... หรือ https://www.tiktok.com/@user",
+          "https://www.tiktok.com/@user/video/... or https://www.tiktok.com/@user",
+        ),
+        message: pickMobileLang(
+          getCachedLanguage(),
           "หน้านี้เป็นหน้าฟีดหรือหน้าหลักของ TikTok — กรุณาเปิดหน้าช่อง (@user) หรือคัดลอกลิงก์จากคลิป/รูปที่ต้องการ แล้วนำมาวางในช่อง URL",
+          "This is the TikTok main feed — open a creator profile (@user) or copy the link from a video/photo and paste it here.",
+        ),
       };
     }
   } catch {
@@ -1452,6 +1482,21 @@ export function resolveOriginalDescription(item: ThumbSourceLike | null | undefi
   return rawDesc.length >= cleanedDesc.length ? rawDesc : cleanedDesc;
 }
 
+const EN_MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
 const THAI_MONTH_NAMES = [
   "มกราคม",
   "กุมภาพันธ์",
@@ -1510,10 +1555,12 @@ export function buildMobileMonthCalendar(yearMonth: string, nowInput?: Date): Mo
     const isToday = isSameMonth && day === todayDay;
     days.push({ day, isPast, isToday });
   }
-  const monthName = THAI_MONTH_NAMES[monthNum - 1] || String(monthNum);
+  const lang = getCachedLanguage();
+  const monthName =
+    (lang === "en" ? EN_MONTH_NAMES[monthNum - 1] : THAI_MONTH_NAMES[monthNum - 1]) || String(monthNum);
   return {
     yearMonth: normalizedYm,
-    monthLabel: `${monthName} ${year + 543}`,
+    monthLabel: lang === "en" ? `${monthName} ${year}` : `${monthName} ${year + 543}`,
     leadingEmpty,
     days,
   };

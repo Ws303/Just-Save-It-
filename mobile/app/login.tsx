@@ -127,7 +127,7 @@ export default function LoginScreen() {
   async function handleSubmit() {
     if (viewMode === "forgot") {
       if (!email.trim()) {
-        setErrorText("กรุณากรอกอีเมลที่ใช้สมัคร");
+        setErrorText(tr("กรุณากรอกอีเมลที่ใช้สมัคร", "Please enter your registered email"));
         return;
       }
       setBusy(true);
@@ -137,25 +137,30 @@ export default function LoginScreen() {
       if (!mountedRef.current) return;
       setBusy(false);
       if (!res.ok) {
-        setErrorText(res.error || "ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านได้");
+        setErrorText(res.error || tr("ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านได้", "Unable to send password reset link"));
         return;
       }
-      setInfoText("ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลของคุณแล้ว กรุณาตรวจสอบกล่องจดหมายหรือโฟลเดอร์สแปม");
+      setInfoText(
+        tr(
+          "ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลของคุณแล้ว กรุณาตรวจสอบกล่องจดหมายหรือโฟลเดอร์สแปม",
+          "Password reset link sent to your email. Please check your inbox or spam folder.",
+        ),
+      );
       return;
     }
 
     if (!email.trim() || !password) {
-      setErrorText("กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน");
+      setErrorText(tr("กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน", "Please enter both email and password"));
       return;
     }
 
     if (viewMode === "signup") {
       if (password.length < 8) {
-        setErrorText("รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร");
+        setErrorText(tr("รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร", "Password must be at least 8 characters"));
         return;
       }
       if (password !== confirmPassword) {
-        setErrorText("รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน");
+        setErrorText(tr("รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน", "Passwords do not match"));
         return;
       }
       setBusy(true);
@@ -165,13 +170,16 @@ export default function LoginScreen() {
       if (!mountedRef.current) return;
       setBusy(false);
       if (!res.ok) {
-        setErrorText(res.error || "สมัครสมาชิกไม่สำเร็จ");
+        setErrorText(res.error || tr("สมัครสมาชิกไม่สำเร็จ", "Sign-up failed"));
         return;
       }
       if (typeof res.data?.access_token === "string" && res.data.access_token.trim().length > 0) {
         router.replace("/(tabs)");
       } else {
-        Alert.alert("สมัครสมาชิกสำเร็จ", "กรุณายืนยันอีเมลแล้วเข้าสู่ระบบ");
+        Alert.alert(
+          tr("สมัครสมาชิกสำเร็จ", "Sign-up successful"),
+          tr("กรุณายืนยันอีเมลแล้วเข้าสู่ระบบ", "Please verify your email and sign in"),
+        );
         setViewMode("email");
       }
       return;
@@ -184,7 +192,7 @@ export default function LoginScreen() {
     if (!mountedRef.current) return;
     setBusy(false);
     if (!res.ok) {
-      setErrorText(res.error || "เข้าสู่ระบบไม่สำเร็จ");
+      setErrorText(res.error || tr("เข้าสู่ระบบไม่สำเร็จ", "Sign-in failed"));
       return;
     }
     router.replace("/(tabs)");
@@ -208,7 +216,7 @@ export default function LoginScreen() {
           const msg = parsed.errorDescription || parsed.error;
           recordAuthDebugEvent("oauth_result_error", msg);
           setBusy(false);
-          setErrorText(`เข้าสู่ระบบด้วย Google ไม่สำเร็จ: ${msg}`);
+          setErrorText(tr(`เข้าสู่ระบบด้วย Google ไม่สำเร็จ: ${msg}`, `Google sign-in failed: ${msg}`));
           return;
         }
         if (parsed.accessToken) {
@@ -218,7 +226,7 @@ export default function LoginScreen() {
           if (res.ok) {
             router.replace("/(tabs)");
           } else {
-            setErrorText(res.error || "บันทึกเซสชัน Google ไม่สำเร็จ");
+            setErrorText(res.error || tr("บันทึกเซสชัน Google ไม่สำเร็จ", "Failed to save Google session"));
           }
           return;
         }
@@ -229,12 +237,12 @@ export default function LoginScreen() {
           if (res.ok) {
             router.replace("/(tabs)");
           } else {
-            setErrorText(res.error || "แลกรหัสเข้าสู่ระบบ Google ไม่สำเร็จ (PKCE)");
+            setErrorText(res.error || tr("แลกรหัสเข้าสู่ระบบ Google ไม่สำเร็จ (PKCE)", "Failed to exchange Google sign-in code (PKCE)"));
           }
           return;
         }
         setBusy(false);
-        setErrorText("ไม่พบ Token หรือ Code จากหน้าต่าง Google กรุณาลองใหม่อีกครั้ง");
+        setErrorText(tr("ไม่พบ Token หรือ Code จากหน้าต่าง Google กรุณาลองใหม่อีกครั้ง", "Token or Code not found from Google window. Please try again."));
         return;
       }
 
@@ -257,13 +265,13 @@ export default function LoginScreen() {
 
       if (!mountedRef.current) return;
       setBusy(false);
-      setErrorText("ยกเลิกการเข้าสู่ระบบด้วย Google หรือหน้าต่างถูกปิดก่อนเสร็จสิ้น");
+      setErrorText(tr("ยกเลิกการเข้าสู่ระบบด้วย Google หรือหน้าต่างถูกปิดก่อนเสร็จสิ้น", "Google sign-in was cancelled or closed before completion"));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "unknown error";
       recordAuthDebugEvent("oauth_open_exception", msg);
       if (!mountedRef.current) return;
       setBusy(false);
-      setErrorText("ไม่สามารถเปิดหน้าต่างเข้าสู่ระบบ Google ได้");
+      setErrorText(tr("ไม่สามารถเปิดหน้าต่างเข้าสู่ระบบ Google ได้", "Unable to open Google sign-in window"));
     }
   }
 
@@ -429,10 +437,10 @@ export default function LoginScreen() {
 
         {viewMode === "signup" ? (
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>ชื่อเล่น</Text>
+            <Text style={styles.fieldLabel}>{tr("ชื่อเล่น", "Nickname")}</Text>
             <TextInput
               style={styles.inputSoft}
-              placeholder="เช่น มิน, แพรว"
+              placeholder={tr("เช่น มิน, แพรว", "e.g. Alex, Sam")}
               placeholderTextColor={ink.inkSecondary}
               value={displayName}
               onChangeText={setDisplayName}
@@ -442,7 +450,7 @@ export default function LoginScreen() {
         ) : null}
 
         <View style={styles.fieldGroup}>
-          <Text style={styles.fieldLabel}>อีเมล</Text>
+          <Text style={styles.fieldLabel}>{tr("อีเมล", "Email")}</Text>
           <TextInput
             style={styles.inputSoft}
             placeholder="name@email.com"
@@ -457,24 +465,24 @@ export default function LoginScreen() {
 
         {viewMode !== "forgot" ? (
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>รหัสผ่าน</Text>
+            <Text style={styles.fieldLabel}>{tr("รหัสผ่าน", "Password")}</Text>
             <View style={styles.passwordWrap}>
               <TextInput
                 style={styles.passwordInput}
-                placeholder={viewMode === "signup" ? "อย่างน้อย 8 ตัวอักษร" : "••••••••"}
+                placeholder={viewMode === "signup" ? tr("อย่างน้อย 8 ตัวอักษร", "At least 8 characters") : "••••••••"}
                 placeholderTextColor={ink.inkSecondary}
                 secureTextEntry={!showPw}
                 value={password}
                 onChangeText={setPassword}
               />
               <Pressable hitSlop={8} onPress={() => setShowPw((v) => !v)}>
-                <Text style={styles.pwToggleText}>{showPw ? "ซ่อน" : "แสดง"}</Text>
+                <Text style={styles.pwToggleText}>{showPw ? tr("ซ่อน", "Hide") : tr("แสดง", "Show")}</Text>
               </Pressable>
             </View>
             {viewMode === "email" ? (
               <View style={styles.forgotWrap}>
                 <Pressable onPress={() => switchView("forgot")}>
-                  <Text style={styles.forgotLink}>ลืมรหัสผ่าน?</Text>
+                  <Text style={styles.forgotLink}>{tr("ลืมรหัสผ่าน?", "Forgot password?")}</Text>
                 </Pressable>
               </View>
             ) : null}
@@ -483,11 +491,11 @@ export default function LoginScreen() {
 
         {viewMode === "signup" ? (
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>ยืนยันรหัสผ่าน</Text>
+            <Text style={styles.fieldLabel}>{tr("ยืนยันรหัสผ่าน", "Confirm password")}</Text>
             <View style={styles.passwordWrap}>
               <TextInput
                 style={styles.passwordInput}
-                placeholder="กรอกรหัสผ่านอีกครั้ง"
+                placeholder={tr("กรอกรหัสผ่านอีกครั้ง", "Re-enter password")}
                 placeholderTextColor={ink.inkSecondary}
                 secureTextEntry={!showPw}
                 value={confirmPassword}
@@ -507,10 +515,10 @@ export default function LoginScreen() {
           ) : (
             <Text style={styles.redPillText}>
               {viewMode === "signup"
-                ? "สร้างบัญชี"
+                ? tr("สร้างบัญชี", "Create account")
                 : viewMode === "forgot"
-                  ? "ส่งลิงก์รีเซ็ตรหัสผ่าน"
-                  : "เข้าสู่ระบบ"}
+                  ? tr("ส่งลิงก์รีเซ็ตรหัสผ่าน", "Send reset link")
+                  : t("signIn")}
             </Text>
           )}
         </Pressable>
@@ -518,21 +526,21 @@ export default function LoginScreen() {
         <View style={styles.footerRow}>
           {viewMode === "email" ? (
             <>
-              <Text style={styles.footerHint}>ยังไม่มีบัญชีใช่ไหม?</Text>
+              <Text style={styles.footerHint}>{t("noAccountYet")}</Text>
               <Pressable onPress={() => switchView("signup")}>
-                <Text style={styles.footerLink}>สมัครใช้งาน</Text>
+                <Text style={styles.footerLink}>{t("signUp")}</Text>
               </Pressable>
             </>
           ) : viewMode === "signup" ? (
             <>
-              <Text style={styles.footerHint}>มีบัญชีอยู่แล้ว?</Text>
+              <Text style={styles.footerHint}>{tr("มีบัญชีอยู่แล้ว?", "Already have an account?")}</Text>
               <Pressable onPress={() => switchView("email")}>
-                <Text style={styles.footerLink}>เข้าสู่ระบบ</Text>
+                <Text style={styles.footerLink}>{t("signIn")}</Text>
               </Pressable>
             </>
           ) : (
             <Pressable onPress={() => switchView("email")}>
-              <Text style={styles.footerLink}>กลับไปหน้าเข้าสู่ระบบ</Text>
+              <Text style={styles.footerLink}>{tr("กลับไปหน้าเข้าสู่ระบบ", "Back to Sign In")}</Text>
             </Pressable>
           )}
         </View>

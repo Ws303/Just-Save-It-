@@ -36,6 +36,7 @@ import {
 import type { AppInkPalette, AppTheme } from "../../src/figmaTheme";
 import { useAppColors } from "../../src/useAppColors";
 import { getAvatarInitial } from "../../src/i18n";
+import { getCachedLanguage, pickMobileLang } from "../../src/i18n";
 import { useI18n } from "../../src/useI18n";
 import {
   MOBILE_CONTENT_TYPE_FILTERS,
@@ -66,23 +67,23 @@ const CHERRY_UNSELECTED_IMG = require("../../assets/figma/cherry-unselected.png"
 
 type ExpiryPresetKey = "30m" | "1h" | "6h" | "12h" | "1d" | "7d" | "never";
 
-const EXPIRY_PRESETS: Array<{ key: ExpiryPresetKey; label: string; minutes?: number; days?: number; never?: boolean }> = [
-  { key: "30m", label: "30 นาที", minutes: 30 },
-  { key: "1h", label: "1 ชม.", minutes: 60 },
-  { key: "6h", label: "6 ชม.", minutes: 360 },
-  { key: "12h", label: "12 ชม.", minutes: 720 },
-  { key: "1d", label: "1 วัน", days: 1 },
-  { key: "7d", label: "7 วัน", days: 7 },
-  { key: "never", label: "ไม่หมดอายุ", never: true },
+const EXPIRY_PRESETS: Array<{ key: ExpiryPresetKey; label: string; labelEn: string; minutes?: number; days?: number; never?: boolean }> = [
+  { key: "30m", label: "30 นาที", labelEn: "30 min", minutes: 30 },
+  { key: "1h", label: "1 ชม.", labelEn: "1 hr", minutes: 60 },
+  { key: "6h", label: "6 ชม.", labelEn: "6 hrs", minutes: 360 },
+  { key: "12h", label: "12 ชม.", labelEn: "12 hrs", minutes: 720 },
+  { key: "1d", label: "1 วัน", labelEn: "1 day", days: 1 },
+  { key: "7d", label: "7 วัน", labelEn: "7 days", days: 7 },
+  { key: "never", label: "ไม่หมดอายุ", labelEn: "Never", never: true },
 ];
 
-const MAX_USE_PRESETS: Array<{ key: string; label: string; value: number | null }> = [
-  { key: "", label: "ไม่จำกัด", value: null },
-  { key: "1", label: "1 ครั้ง", value: 1 },
-  { key: "5", label: "5 ครั้ง", value: 5 },
-  { key: "10", label: "10 ครั้ง", value: 10 },
-  { key: "25", label: "25 ครั้ง", value: 25 },
-  { key: "50", label: "50 ครั้ง", value: 50 },
+const MAX_USE_PRESETS: Array<{ key: string; label: string; labelEn: string; value: number | null }> = [
+  { key: "", label: "ไม่จำกัด", labelEn: "Unlimited", value: null },
+  { key: "1", label: "1 ครั้ง", labelEn: "1 use", value: 1 },
+  { key: "5", label: "5 ครั้ง", labelEn: "5 uses", value: 5 },
+  { key: "10", label: "10 ครั้ง", labelEn: "10 uses", value: 10 },
+  { key: "25", label: "25 ครั้ง", labelEn: "25 uses", value: 25 },
+  { key: "50", label: "50 ครั้ง", labelEn: "50 uses", value: 50 },
 ];
 
 interface ActiveInviteRow {
@@ -116,10 +117,12 @@ function inferDomain(url: string): string {
 }
 
 function formatInviteExpiryLabel(inv: ActiveInviteRow): string {
-  if (inv.never_expires || !inv.expires_at) return "ไม่หมดอายุ";
+  const lang = getCachedLanguage();
+  if (inv.never_expires || !inv.expires_at) return pickMobileLang(lang, "ไม่หมดอายุ", "Never expires");
   const d = new Date(inv.expires_at);
-  if (Number.isNaN(d.getTime())) return "มีกำหนดเวลา";
-  return `หมดอายุ ${d.toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })}`;
+  if (Number.isNaN(d.getTime())) return pickMobileLang(lang, "มีกำหนดเวลา", "Scheduled");
+  const formatted = d.toLocaleString(lang === "en" ? "en-US" : "th-TH", { dateStyle: "short", timeStyle: "short" });
+  return pickMobileLang(lang, `หมดอายุ ${formatted}`, `Expires ${formatted}`);
 }
 
 export default function FolderDetailScreen() {
@@ -135,7 +138,7 @@ export default function FolderDetailScreen() {
 
   const [folder, setFolder] = useState<MobileFolderItem | null>(() => {
     if (!initialCache) return null;
-    if (isVirtualInbox) return { id: "virtual-inbox", name: "รวมไว้ดูทีหลัง" };
+    if (isVirtualInbox) return { id: "virtual-inbox", name: tr("รวมไว้ดูทีหลัง", "Watch Later") };
     return initialCache.folders.find((f) => f.id === id) || null;
   });
   const [items, setItems] = useState<MobileLinkItem[]>(() => {
@@ -244,7 +247,7 @@ export default function FolderDetailScreen() {
     if (cached.items.length > 0 || cached.folders.length > 0) {
       setAllFolders(cached.folders);
       if (isVirtualInbox) {
-        setFolder({ id: "virtual-inbox", name: "รวมไว้ดูทีหลัง" });
+        setFolder({ id: "virtual-inbox", name: tr("รวมไว้ดูทีหลัง", "Watch Later") });
         setItems(cached.items.filter((it) => !it.folder_id));
       } else {
         const found = cached.folders.find((f) => f.id === targetFolderId);
@@ -268,10 +271,10 @@ export default function FolderDetailScreen() {
     }
     setAllFolders(ws.folders);
     if (isVirtualInbox) {
-      setFolder({ id: "virtual-inbox", name: "รวมไว้ดูทีหลัง" });
+      setFolder({ id: "virtual-inbox", name: tr("รวมไว้ดูทีหลัง", "Watch Later") });
       setItems(ws.items.filter((it) => !it.folder_id));
     } else {
-      const found = ws.folders.find((f) => f.id === targetFolderId) || { id: String(targetFolderId), name: "โฟลเดอร์" };
+      const found = ws.folders.find((f) => f.id === targetFolderId) || { id: String(targetFolderId), name: tr("โฟลเดอร์", "Folder") };
       setFolder(found);
       const isFoundWatchLater = isOwnedWatchLaterFolder(found);
       setItems(
@@ -402,7 +405,7 @@ export default function FolderDetailScreen() {
             it.id === item.id ? { ...it, is_pinned: prevPinned, pinned_at: prevPinnedAt } : it,
           ),
         );
-        Alert.alert("ปักหมุดไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("ปักหมุดไม่สำเร็จ", "Failed to pin"), res.error || tr("กรุณาลองใหม่", "Please try again"));
       } else if (res.data) {
         setItems((prev) =>
           prev.map((it) =>
@@ -433,7 +436,7 @@ export default function FolderDetailScreen() {
       if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
       if (!res.ok) {
         setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, is_favorite: !nextFav } : it)));
-        Alert.alert("อัปเดตรายการโปรดไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("อัปเดตรายการโปรดไม่สำเร็จ", "Failed to update favorites"), res.error || tr("กรุณาลองใหม่", "Please try again"));
       }
     } finally {
       favInFlightRef.current.delete(item.id);
@@ -444,11 +447,11 @@ export default function FolderDetailScreen() {
     if (!inviteUrl) return;
     try {
       await Share.share({
-        title: `เชิญเข้าร่วมโฟลเดอร์ ${folder?.name || ""}`,
-        message: `เข้าร่วมโฟลเดอร์ "${folder?.name || ""}" บน Sherlink ได้ที่: ${inviteUrl}`,
+        title: tr(`เชิญเข้าร่วมโฟลเดอร์ ${folder?.name || ""}`, `Invite to folder ${folder?.name || ""}`),
+        message: tr(`เข้าร่วมโฟลเดอร์ "${folder?.name || ""}" บน Sherlink ได้ที่: ${inviteUrl}`, `Join folder "${folder?.name || ""}" on Sherlink: ${inviteUrl}`),
       });
     } catch {
-      Alert.alert("แชร์ลิงก์ไม่สำเร็จ", "ไม่สามารถเปิดหน้าต่างแชร์ได้");
+      Alert.alert(tr("แชร์ลิงก์ไม่สำเร็จ", "Failed to share link"), tr("ไม่สามารถเปิดหน้าต่างแชร์ได้", "Unable to open share sheet"));
     }
   }
 
@@ -470,7 +473,7 @@ export default function FolderDetailScreen() {
       if (isStale() || activeFolderIdRef.current !== targetFolderId) return;
       const inviteUrl = typeof res.data?.invite_url === "string" ? res.data.invite_url : "";
       if (!res.ok || !inviteUrl) {
-        Alert.alert("สร้างลิงก์เชิญไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("สร้างลิงก์เชิญไม่สำเร็จ", "Failed to create invite link"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         return;
       }
       setGeneratedInviteUrl(inviteUrl);
@@ -488,7 +491,7 @@ export default function FolderDetailScreen() {
       const res = await revokeFolderInvite(targetFolderId, token);
       if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
       if (!res.ok) {
-        Alert.alert("ยกเลิกลิงก์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("ยกเลิกลิงก์ไม่สำเร็จ", "Failed to revoke invite"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         return;
       }
       setActiveInvites((prev) => prev.filter((inv) => inv.token !== token));
@@ -508,7 +511,7 @@ export default function FolderDetailScreen() {
       const res = await updateFolderMemberRole(targetFolderId, memberUserId, nextRole);
       if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
       if (!res.ok) {
-        Alert.alert("เปลี่ยนสิทธิ์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("เปลี่ยนสิทธิ์ไม่สำเร็จ", "Failed to change role"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         return;
       }
       setMembers((prev) =>
@@ -523,10 +526,10 @@ export default function FolderDetailScreen() {
     if (!id || !memberUserId || memberBusyId) return;
     const targetFolderId = id;
     const startGen = getAuthGeneration();
-    Alert.alert(`นำ ${label} ออกจากโฟลเดอร์?`, "สมาชิกคนนี้จะไม่สามารถเข้าถึงโฟลเดอร์นี้ได้อีก", [
-      { text: "ยกเลิก", style: "cancel" },
+    Alert.alert(tr(`นำ ${label} ออกจากโฟลเดอร์?`, `Remove ${label} from folder?`), tr("สมาชิกคนนี้จะไม่สามารถเข้าถึงโฟลเดอร์นี้ได้อีก", "This member will no longer have access to this folder"), [
+      { text: tr("ยกเลิก", "Cancel"), style: "cancel" },
       {
-        text: "นำออก",
+        text: tr("นำออก", "Remove"),
         style: "destructive",
         onPress: () => {
           if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
@@ -535,7 +538,7 @@ export default function FolderDetailScreen() {
             .then((res) => {
               if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
               if (!res.ok) {
-                Alert.alert("นำสมาชิกออกไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+                Alert.alert(tr("นำสมาชิกออกไม่สำเร็จ", "Failed to remove member"), res.error || tr("กรุณาลองใหม่", "Please try again"));
                 return;
               }
               setMembers((prev) => prev.filter((m) => m.user_id !== memberUserId));
@@ -552,11 +555,11 @@ export default function FolderDetailScreen() {
     setMenuItem(null);
     const cleanUrl = String(target.url || "").trim();
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(cleanUrl)) {
-      Alert.alert("ลิงก์ไม่ปลอดภัย", "อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น");
+      Alert.alert(tr("ลิงก์ไม่ปลอดภัย", "Unsafe URL"), tr("อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น", "Only http or https links are allowed"));
       return;
     }
     void Linking.openURL(cleanUrl).catch(() => {
-      Alert.alert("ไม่สามารถเปิดลิงก์ได้", "กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง");
+      Alert.alert(tr("ไม่สามารถเปิดลิงก์ได้", "Unable to open link"), tr("กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง", "Please check your device browser"));
     });
   }
 
@@ -587,12 +590,12 @@ export default function FolderDetailScreen() {
     const startGen = getAuthGeneration();
     const itemId = target.id;
     Alert.alert(
-      "นำออกจากโฟลเดอร์?",
-      "ลิงก์นี้จะถูกนำออกจากโฟลเดอร์ปัจจุบัน แต่ยังคงอยู่ในคลังของคุณ",
+      tr("นำออกจากโฟลเดอร์?", "Remove from folder?"),
+      tr("ลิงก์นี้จะถูกนำออกจากโฟลเดอร์ปัจจุบัน แต่ยังคงอยู่ในคลังของคุณ", "This link will be removed from this folder but remain in your library"),
       [
-        { text: "ยกเลิก", style: "cancel" },
+        { text: tr("ยกเลิก", "Cancel"), style: "cancel" },
         {
-          text: "นำออก",
+          text: tr("นำออก", "Remove"),
           style: "destructive",
           onPress: () => {
             if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
@@ -601,7 +604,7 @@ export default function FolderDetailScreen() {
               if (res.ok) {
                 setItems((prev) => prev.filter((it) => it.id !== itemId));
               } else {
-                Alert.alert("นำออกไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+                Alert.alert(tr("นำออกไม่สำเร็จ", "Failed to remove"), res.error || tr("กรุณาลองใหม่", "Please try again"));
               }
             });
           },
@@ -630,7 +633,7 @@ export default function FolderDetailScreen() {
     if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
     if (!res.ok) {
       setItems(prevItems);
-      Alert.alert("ย้ายโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+      Alert.alert(tr("ย้ายโฟลเดอร์ไม่สำเร็จ", "Failed to move folder"), res.error || tr("กรุณาลองใหม่", "Please try again"));
     }
   }
 
@@ -640,10 +643,10 @@ export default function FolderDetailScreen() {
     const targetFolderId = id;
     const startGen = getAuthGeneration();
     const itemId = target.id;
-    Alert.alert("ลบลิงก์นี้?", "ลิงก์จะถูกลบออกจากรายการของคุณถาวร", [
-      { text: "ยกเลิก", style: "cancel" },
+    Alert.alert(tr("ลบลิงก์นี้?", "Delete this link?"), tr("ลิงก์จะถูกลบออกจากรายการของคุณถาวร", "This link will be permanently deleted"), [
+      { text: tr("ยกเลิก", "Cancel"), style: "cancel" },
       {
-        text: "ลบ",
+        text: tr("ลบ", "Delete"),
         style: "destructive",
         onPress: () => {
           if (getAuthGeneration() !== startGen || activeFolderIdRef.current !== targetFolderId) return;
@@ -652,7 +655,7 @@ export default function FolderDetailScreen() {
             if (res.ok) {
               setItems((prev) => prev.filter((it) => it.id !== itemId));
             } else {
-              Alert.alert("ลบไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+              Alert.alert(tr("ลบไม่สำเร็จ", "Failed to delete"), res.error || tr("กรุณาลองใหม่", "Please try again"));
             }
           });
         },
@@ -704,7 +707,7 @@ export default function FolderDetailScreen() {
             <Ionicons name="chevron-back" size={23} color={ink.inkPrimary} />
           </Pressable>
           <Text style={styles.title} numberOfLines={1}>
-            {isWatchLater ? tr("รวมไว้ดูทีหลัง", "Watch Later") : folder?.name || tr("โฟลเดอร์", "Folder")}
+            {isWatchLater ? tr(tr("รวมไว้ดูทีหลัง", "Watch Later"), "Watch Later") : folder?.name || tr(tr("โฟลเดอร์", "Folder"), "Folder")}
           </Text>
         </View>
         {!isWatchLater && isOwner ? (
@@ -989,7 +992,7 @@ export default function FolderDetailScreen() {
                 onPress={() => {
                   setDetailNavContext({
                     ids: visibleItems.map((it) => it.id),
-                    label: isWatchLater ? tr("รวมไว้ดูทีหลัง", "Watch Later") : folder?.name || "",
+                    label: isWatchLater ? tr(tr("รวมไว้ดูทีหลัง", "Watch Later"), "Watch Later") : folder?.name || "",
                     folderId: String(id || ""),
                     authGeneration: getAuthGeneration(),
                   });
@@ -1061,7 +1064,7 @@ export default function FolderDetailScreen() {
                         },
                       ]}
                       hitSlop={8}
-                      accessibilityLabel={item.is_pinned ? "ถอนหมุด" : "ปักหมุด"}
+                      accessibilityLabel={item.is_pinned ? t("unpin") : t("pin")}
                       onPress={(e) => {
                         e.stopPropagation?.();
                         void togglePin(item);
@@ -1122,19 +1125,19 @@ export default function FolderDetailScreen() {
             <View style={styles.modalHead}>
               <View style={styles.btnInnerRow}>
                 <Ionicons name="link-outline" size={18} color={ink.inkPrimary} />
-                <Text style={styles.modalTitle}>ตั้งค่าลิงก์เชิญโฟลเดอร์</Text>
+                <Text style={styles.modalTitle}>{tr("ตั้งค่าลิงก์เชิญโฟลเดอร์", "Folder invite settings")}</Text>
               </View>
               <Pressable hitSlop={8} onPress={() => setInviteModalOpen(false)}>
                 <Ionicons name="close" size={20} color={ink.inkSecondary} />
               </Pressable>
             </View>
             <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.modalLabel}>สิทธิ์ผู้ได้รับเชิญ (Role)</Text>
+              <Text style={styles.modalLabel}>{tr("สิทธิ์ผู้ได้รับเชิญ (Role)", "Invitee Role")}</Text>
               <View style={styles.chipRow}>
                 {(
                   [
-                    { key: "viewer", label: "Viewer (ดูอย่างเดียว)" },
-                    { key: "editor", label: "Editor (เพิ่ม/แก้ไขได้)" },
+                    { key: "viewer", label: tr("Viewer (ดูอย่างเดียว)", "Viewer (Read only)") },
+                    { key: "editor", label: tr("Editor (เพิ่ม/แก้ไขได้)", "Editor (Can add/edit)") },
                   ] as const
                 ).map((opt) => {
                   const active = inviteRole === opt.key;
@@ -1160,7 +1163,7 @@ export default function FolderDetailScreen() {
                 })}
               </View>
 
-              <Text style={styles.modalLabel}>วันหมดอายุ (Expiration)</Text>
+              <Text style={styles.modalLabel}>{tr("วันหมดอายุ (Expiration)", "Expiration")}</Text>
               <View style={styles.chipRow}>
                 {EXPIRY_PRESETS.map((opt) => {
                   const active = inviteExpiry === opt.key;
@@ -1179,14 +1182,14 @@ export default function FolderDetailScreen() {
                           active && styles.choiceChipTextActive,
                         ]}
                       >
-                        {opt.label}
+                        {tr(opt.label, opt.labelEn)}
                       </Text>
                     </Pressable>
                   );
                 })}
               </View>
 
-              <Text style={styles.modalLabel}>จำนวนครั้งที่ใช้ได้ (Max Uses)</Text>
+              <Text style={styles.modalLabel}>{tr("จำนวนครั้งที่ใช้ได้ (Max Uses)", "Max Uses")}</Text>
               <View style={styles.chipRow}>
                 {MAX_USE_PRESETS.map((opt) => {
                   const active = inviteMaxUses === opt.value;
@@ -1205,7 +1208,7 @@ export default function FolderDetailScreen() {
                           active && styles.choiceChipTextActive,
                         ]}
                       >
-                        {opt.label}
+                        {tr(opt.label, opt.labelEn)}
                       </Text>
                     </Pressable>
                   );
@@ -1218,7 +1221,7 @@ export default function FolderDetailScreen() {
                 onPress={() => void handleCreateInvite()}
               >
                 <Text style={styles.createInviteBtnText}>
-                  {inviting ? "กำลังสร้างลิงก์..." : "สร้างและแชร์ลิงก์คำเชิญ"}
+                  {inviting ? tr("กำลังสร้างลิงก์...", "Creating link...") : tr("สร้างและแชร์ลิงก์คำเชิญ", "Create & share invite link")}
                 </Text>
               </Pressable>
 
@@ -1231,7 +1234,7 @@ export default function FolderDetailScreen() {
                     style={styles.shareSmallBtn}
                     onPress={() => void shareInviteUrl(generatedInviteUrl)}
                   >
-                    <Text style={styles.shareSmallBtnText}>แชร์อีกครั้ง</Text>
+                    <Text style={styles.shareSmallBtnText}>{tr("แชร์อีกครั้ง", "Share again")}</Text>
                   </Pressable>
                 </View>
               ) : null}
@@ -1239,7 +1242,7 @@ export default function FolderDetailScreen() {
               {members.length > 0 ? (
                 <>
                   <Text style={[styles.modalLabel, { marginTop: 16 }]}>
-                    สมาชิกที่เข้าร่วม ({members.length})
+                    {tr(`สมาชิกที่เข้าร่วม (${members.length})`, `Members (${members.length})`)}
                   </Text>
                   <View style={styles.activeInvList}>
                     {members.map((m, idx) => {
@@ -1249,7 +1252,7 @@ export default function FolderDetailScreen() {
                         mRole === "owner" || (Boolean(effectiveOwnerId) && uid === effectiveOwnerId);
                       const nextRole: "viewer" | "editor" = mRole === "editor" ? "viewer" : "editor";
                       const label =
-                        m.display_name || m.email || (uid ? `สมาชิก ${uid.slice(0, 6)}` : `สมาชิก ${idx + 1}`);
+                        m.display_name || m.email || (uid ? tr(`สมาชิก ${uid.slice(0, 6)}`, `Member ${uid.slice(0, 6)}`) : tr(`สมาชิก ${idx + 1}`, `Member ${idx + 1}`));
                       const isRowBusy = Boolean(uid && memberBusyId === uid);
                       return (
                         <View key={uid || `mem-${idx}`} style={styles.activeInvRow}>
@@ -1259,10 +1262,10 @@ export default function FolderDetailScreen() {
                             </Text>
                             <Text style={styles.activeInvExp}>
                               {isMemberOwner
-                                ? "เจ้าของโฟลเดอร์"
+                                ? tr("เจ้าของโฟลเดอร์", "Owner")
                                 : mRole === "editor"
-                                  ? "ผู้แก้ไข (Editor)"
-                                  : "ผู้ดู (Viewer)"}
+                                  ? tr("ผู้แก้ไข (Editor)", "Editor")
+                                  : tr("ผู้ดู (Viewer)", "Viewer")}
                             </Text>
                           </View>
                           {isOwner && !isMemberOwner && uid ? (
@@ -1273,7 +1276,7 @@ export default function FolderDetailScreen() {
                                 onPress={() => void handleChangeMemberRole(uid, nextRole)}
                               >
                                 <Text style={styles.shareSmallBtnText}>
-                                  {nextRole === "editor" ? "สลับเป็นแก้ไข" : "สลับเป็นดู"}
+                                  {nextRole === "editor" ? tr("สลับเป็นแก้ไข", "Make Editor") : tr("สลับเป็นดู", "Make Viewer")}
                                 </Text>
                               </Pressable>
                               <Pressable
@@ -1281,7 +1284,7 @@ export default function FolderDetailScreen() {
                                 disabled={isRowBusy}
                                 onPress={() => handleRemoveMember(uid, label)}
                               >
-                                <Text style={styles.revokeBtnText}>นำออก</Text>
+                                <Text style={styles.revokeBtnText}>{tr("นำออก", "Remove")}</Text>
                               </Pressable>
                             </>
                           ) : null}
@@ -1292,18 +1295,18 @@ export default function FolderDetailScreen() {
                 </>
               ) : null}
 
-              <Text style={[styles.modalLabel, { marginTop: 14 }]}>ลิงก์คำเชิญที่ใช้งานอยู่</Text>
+              <Text style={[styles.modalLabel, { marginTop: 14 }]}>{tr("ลิงก์คำเชิญที่ใช้งานอยู่", "Active invite links")}</Text>
               {loadingInvites ? (
                 <ActivityIndicator size="small" color={theme.accent} style={{ marginVertical: 10 }} />
               ) : activeInvites.length === 0 ? (
-                <Text style={styles.noInvitesText}>ยังไม่มีลิงก์ที่เปิดใช้งานอยู่</Text>
+                <Text style={styles.noInvitesText}>{tr("ยังไม่มีลิงก์ที่เปิดใช้งานอยู่", "No active invite links")}</Text>
               ) : (
                 <View style={styles.activeInvList}>
                   {activeInvites.map((inv) => (
                     <View key={inv.token} style={styles.activeInvRow}>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.activeInvRole}>
-                          {inv.role === "editor" ? "Editor" : "Viewer"} · ใช้แล้ว {inv.use_count || 0}
+                          {inv.role === "editor" ? "Editor" : "Viewer"} · {tr("ใช้แล้ว", "Used")} {inv.use_count || 0}
                           {inv.max_uses ? `/${inv.max_uses}` : "/∞"}
                         </Text>
                         <Text style={styles.activeInvExp}>{formatInviteExpiryLabel(inv)}</Text>
@@ -1313,7 +1316,7 @@ export default function FolderDetailScreen() {
                           style={styles.shareSmallBtn}
                           onPress={() => void shareInviteUrl(inv.invite_url)}
                         >
-                          <Text style={styles.shareSmallBtnText}>แชร์</Text>
+                          <Text style={styles.shareSmallBtnText}>{tr("แชร์", "Share")}</Text>
                         </Pressable>
                       ) : null}
                       <Pressable
@@ -1321,7 +1324,7 @@ export default function FolderDetailScreen() {
                         disabled={revokingToken === inv.token}
                         onPress={() => void handleRevokeInvite(inv.token)}
                       >
-                        <Text style={styles.revokeBtnText}>ยกเลิก</Text>
+                        <Text style={styles.revokeBtnText}>{tr("ยกเลิก", "Revoke")}</Text>
                       </Pressable>
                     </View>
                   ))}

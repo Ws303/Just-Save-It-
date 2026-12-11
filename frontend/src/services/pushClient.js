@@ -1,6 +1,7 @@
 /**
  * Browser Web Push (Service Worker + PushManager VAPID) client helpers.
  */
+import { pickLang } from "../i18n/index.js";
 
 export function urlBase64ToUint8Array(base64Url) {
   const clean = String(base64Url || "").trim();
@@ -37,7 +38,7 @@ async function getRegisteredWorker() {
 
 export async function enableWebPush({ fetchPushConfig, registerDevice }) {
   if (!isWebPushSupported()) {
-    return { ok: false, reason: "unsupported", message: "เบราว์เซอร์นี้ไม่รองรับ Web Push" };
+    return { ok: false, reason: "unsupported", message: pickLang("เบราว์เซอร์นี้ไม่รองรับ Web Push", "This browser does not support Web Push") };
   }
 
   let permission = Notification.permission;
@@ -48,7 +49,7 @@ export async function enableWebPush({ fetchPushConfig, registerDevice }) {
     return {
       ok: false,
       reason: "permission_denied",
-      message: "กรุณาอนุญาตการแจ้งเตือนในเบราว์เซอร์ก่อนเปิดใช้งาน",
+      message: pickLang("กรุณาอนุญาตการแจ้งเตือนในเบราว์เซอร์ก่อนเปิดใช้งาน", "Please allow browser notifications before enabling"),
     };
   }
 
@@ -57,7 +58,7 @@ export async function enableWebPush({ fetchPushConfig, registerDevice }) {
     return {
       ok: false,
       reason: "server_not_configured",
-      message: "บันทึกการตั้งค่าแล้ว (เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า VAPID Key)",
+      message: pickLang("บันทึกการตั้งค่าแล้ว (เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า VAPID Key)", "Settings saved (server VAPID Key is not configured)"),
     };
   }
 
@@ -84,7 +85,7 @@ export async function enableWebPush({ fetchPushConfig, registerDevice }) {
     return {
       ok: false,
       reason: "register_failed",
-      message: regRes?.error || "ลงทะเบียนอุปกรณ์ Web Push ไม่สำเร็จ",
+      message: regRes?.error || pickLang("ลงทะเบียนอุปกรณ์ Web Push ไม่สำเร็จ", "Failed to register Web Push device"),
     };
   }
   return { ok: true, endpoint: payload.push_token, subscription: subJson };

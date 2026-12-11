@@ -15,6 +15,8 @@ if (!globalWithCrypto.crypto) {
 }
 import * as Linking from "expo-linking";
 import { StatusBar } from "expo-status-bar";
+import { getCachedLanguage, pickMobileLang } from "../src/i18n";
+import { useI18n } from "../src/useI18n";
 import {
   acceptFolderInvite,
   completeOAuthWithTokens,
@@ -60,7 +62,10 @@ class RootErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBo
   }
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
-    const msg = error instanceof Error ? error.message : String(error || "เกิดข้อผิดพลาดที่ไม่คาดคิด");
+    const msg =
+      error instanceof Error
+        ? error.message
+        : String(error || pickMobileLang(getCachedLanguage(), "เกิดข้อผิดพลาดที่ไม่คาดคิด", "An unexpected error occurred"));
     return { hasError: true, message: msg };
   }
 
@@ -71,16 +76,21 @@ class RootErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBo
 
   render() {
     if (this.state.hasError) {
+      const lang = getCachedLanguage();
       return (
         <View style={debugStyles.crashRoot}>
           <View style={debugStyles.crashCard}>
-            <Text style={debugStyles.crashTitle}>แอปพบข้อผิดพลาดชั่วคราว</Text>
+            <Text style={debugStyles.crashTitle}>
+              {pickMobileLang(lang, "แอปพบข้อผิดพลาดชั่วคราว", "Temporary app error")}
+            </Text>
             <Text style={debugStyles.crashMsg}>{this.state.message}</Text>
             <Pressable
               style={debugStyles.crashBtn}
               onPress={() => this.setState({ hasError: false, message: "" })}
             >
-              <Text style={debugStyles.crashBtnText}>ลองเปิดหน้าจออีกครั้ง</Text>
+              <Text style={debugStyles.crashBtnText}>
+                {pickMobileLang(lang, "ลองเปิดหน้าจออีกครั้ง", "Try reloading screen")}
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -91,6 +101,7 @@ class RootErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBo
 }
 
 function RootLayoutContent() {
+  const { tr } = useI18n();
   const router = useRouter();
   const rootNavState = useRootNavigationState();
   const segments = useSegments();
@@ -211,7 +222,10 @@ function RootLayoutContent() {
           const invRes = await acceptFolderInvite(inviteToken);
           if (!active) return;
           if (!invRes.ok) {
-            Alert.alert("เข้าร่วมโฟลเดอร์ไม่สำเร็จ", invRes.error || "ลิงก์เชิญอาจหมดอายุหรือถูกยกเลิกแล้ว");
+            Alert.alert(
+              tr("เข้าร่วมโฟลเดอร์ไม่สำเร็จ", "Failed to join folder"),
+              invRes.error || tr("ลิงก์เชิญอาจหมดอายุหรือถูกยกเลิกแล้ว", "The invite link may have expired or been revoked"),
+            );
           }
           router.replace("/(tabs)/folders");
           return;
@@ -325,7 +339,10 @@ function RootLayoutContent() {
                 if (existing?.access_token) {
                   router.replace("/(tabs)");
                 } else {
-                  router.replace({ pathname: "/login", params: { oauthError: res.error || "OAuth ล้มเหลว" } });
+                  router.replace({
+                    pathname: "/login",
+                    params: { oauthError: res.error || tr("OAuth ล้มเหลว", "OAuth failed") },
+                  });
                 }
               }
             }
@@ -341,7 +358,10 @@ function RootLayoutContent() {
                 if (existing?.access_token) {
                   router.replace("/(tabs)");
                 } else {
-                  router.replace({ pathname: "/login", params: { oauthError: res.error || "PKCE ล้มเหลว" } });
+                  router.replace({
+                    pathname: "/login",
+                    params: { oauthError: res.error || tr("PKCE ล้มเหลว", "PKCE failed") },
+                  });
                 }
               }
             }
@@ -372,7 +392,10 @@ function RootLayoutContent() {
           const invRes = await acceptFolderInvite(inviteToken);
           if (!active) return;
           if (!invRes.ok) {
-            Alert.alert("เข้าร่วมโฟลเดอร์ไม่สำเร็จ", invRes.error || "ลิงก์เชิญอาจหมดอายุหรือถูกยกเลิกแล้ว");
+            Alert.alert(
+              tr("เข้าร่วมโฟลเดอร์ไม่สำเร็จ", "Failed to join folder"),
+              invRes.error || tr("ลิงก์เชิญอาจหมดอายุหรือถูกยกเลิกแล้ว", "The invite link may have expired or been revoked"),
+            );
           }
           router.replace("/(tabs)/folders");
           return;
@@ -452,7 +475,9 @@ function RootLayoutContent() {
       <View style={[debugStyles.bootGate, { backgroundColor: bgColor }]}>
         <StatusBar style={statusBarStyle} backgroundColor={bgColor} />
         <ActivityIndicator size="large" color="#C72D2D" />
-        <Text style={[debugStyles.bootText, isDark && { color: "#F4F6FA" }]}>กำลังเตรียม Sherlink...</Text>
+        <Text style={[debugStyles.bootText, isDark && { color: "#F4F6FA" }]}>
+          {tr("กำลังเตรียม Sherlink...", "Preparing Sherlink...")}
+        </Text>
       </View>
     );
   }
@@ -477,7 +502,9 @@ function RootLayoutContent() {
       {showWebAuthGuard ? (
         <View style={[StyleSheet.absoluteFill, debugStyles.bootGate, { backgroundColor: bgColor }]}>
           <ActivityIndicator size="large" color="#C72D2D" />
-          <Text style={[debugStyles.bootText, isDark && { color: "#F4F6FA" }]}>กำลังพาไปหน้าเข้าสู่ระบบ...</Text>
+          <Text style={[debugStyles.bootText, isDark && { color: "#F4F6FA" }]}>
+            {tr("กำลังพาไปหน้าเข้าสู่ระบบ...", "Redirecting to Sign In...")}
+          </Text>
         </View>
       ) : null}
 
@@ -490,10 +517,10 @@ function RootLayoutContent() {
               </Text>
               <View style={debugStyles.bannerActions}>
                 <Pressable onPress={() => clearAuthDebugEvents()} style={debugStyles.bannerBtn}>
-                  <Text style={debugStyles.bannerBtnText}>ล้าง</Text>
+                  <Text style={debugStyles.bannerBtnText}>{tr("ล้าง", "Clear")}</Text>
                 </Pressable>
                 <Pressable onPress={() => setDebugBannerEnabled(false)} style={debugStyles.bannerBtn}>
-                  <Text style={debugStyles.bannerBtnText}>ปิด</Text>
+                  <Text style={debugStyles.bannerBtnText}>{tr("ปิด", "Close")}</Text>
                 </Pressable>
               </View>
             </View>

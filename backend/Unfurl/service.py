@@ -29,7 +29,13 @@ from .security import (
     sanitize_external_url,
     validate_embed_url,
 )
-from .webp_storage import StorageUploaderFn, build_cover_storage_path, process_and_upload_cover
+from .webp_storage import (
+    StorageUploaderFn,
+    _is_already_stored_slide,
+    build_cover_storage_path,
+    process_and_upload_cover,
+    process_and_upload_media_gallery,
+)
 
 logger = logging.getLogger("just_save_it.unfurl.service")
 
@@ -154,14 +160,7 @@ def _extract_clean_media(
 
 
 def _is_already_stored_cover(image_url: Optional[str], url_hash: str) -> bool:
-    if not image_url or not url_hash:
-        return False
-    try:
-        target_suffix = f"/{build_cover_storage_path(url_hash)}"
-        parsed = urllib.parse.urlparse(image_url)
-        return (parsed.path or "").endswith(target_suffix)
-    except ValueError:
-        return False
+    return _is_already_stored_slide(image_url, url_hash)
 
 
 def _resolve_media_with_existing(
@@ -358,12 +357,28 @@ def _should_replace_description(
     platform: str,
     *,
     force_refresh: bool = False,
+    is_initial_enrich: bool = False,
 ) -> bool:
     candidate = str(candidate_desc or "").strip()
     if not candidate:
         return False
     if force_refresh or not old_desc:
         return True
+    if is_initial_enrich:
+        is_placeholder = (
+            candidate.startswith(("By ", "วิดีโอ YouTube", "@", "ช่อง TikTok ", "โพสต์จาก "))
+            or candidate.lower()
+            in (
+                "instagram",
+                "facebook",
+                "tiktok",
+                "youtube",
+                "log in to facebook",
+                "log in • instagram",
+            )
+        )
+        if not is_placeholder:
+            return True
     if platform == "youtube" and old_desc.startswith(("By ", "วิดีโอ YouTube")) and not candidate.startswith(("By ", "วิดีโอ YouTube")):
         return True
     if platform in ("instagram", "facebook", "tiktok"):
@@ -497,35 +512,40 @@ async def enrich_item(
             force_refresh=force_refresh,
         )
 
-        if preserved_from_existing and _is_already_stored_cover(cover_source, dedup_hash):
-            final_cover, uploaded_to_storage = cover_source, False
-        else:
-            final_cover, uploaded_to_storage = await process_and_upload_cover(
-                cover_source,
+        candidate_gallery: List[str] = []
+        seen_urls = set()
+        seen_asset_keys = set()
+        for raw_u in ([cover_source] if cover_source else []) + list(media_source or []):
+            if not raw_u or raw_u in seen_urls:
+                continue
+            asset_key = _image_asset_dedup_key(raw_u)
+            if asset_key[0] != "exact" and asset_key in seen_asset_keys:
+                continue
+            seen_urls.add(raw_u)
+            if asset_key[0] != "exact":
+                seen_asset_keys.add(asset_key)
+            candidate_gallery.append(raw_u)
+            if len(candidate_gallery) >= MAX_MEDIA_ITEMS:
+                break
+
+        if preserved_from_existing and candidate_gallery and all(
+            _is_already_stored_cover(u, dedup_hash) for u in candidate_gallery
+        ):
+            final_media = candidate_gallery
+            uploaded_to_storage = False
+        elif candidate_gallery:
+            final_media, uploaded_to_storage = await process_and_upload_media_gallery(
+                candidate_gallery,
                 url_hash=dedup_hash,
                 db=db,
                 storage_uploader=storage_uploader,
+                max_items=MAX_MEDIA_ITEMS,
             )
+        else:
+            final_media = []
+            uploaded_to_storage = False
 
-        final_media = list(media_source)
-        if final_cover:
-            exclude_urls = {final_cover}
-            exclude_asset_keys = set()
-            if uploaded_to_storage and cover_source:
-                exclude_urls.add(cover_source)
-                source_key = _image_asset_dedup_key(cover_source)
-                if source_key[0] != "exact":
-                    exclude_asset_keys.add(source_key)
-            final_media = [
-                final_cover,
-                *[
-                    u
-                    for u in final_media
-                    if u not in exclude_urls and _image_asset_dedup_key(u) not in exclude_asset_keys
-                ],
-            ][:MAX_MEDIA_ITEMS]
-        elif final_media:
-            final_cover = final_media[0]
+        final_cover = final_media[0] if final_media else None
 
         safe_embed_url = validate_embed_url(result.embed_type, result.embed_url)
         safe_embed_type = result.embed_type if safe_embed_url else "none"
@@ -562,8 +582,13 @@ async def enrich_item(
             and result.title
         ):
             updates["title"] = result.title
+        is_initial_enrich = item.get("enrich_status") == "pending" and not item.get("unfurled_at")
         if _should_replace_description(
-            old_desc, result.description, effective_plat, force_refresh=force_refresh
+            old_desc,
+            result.description,
+            effective_plat,
+            force_refresh=force_refresh,
+            is_initial_enrich=is_initial_enrich,
         ):
             updates["description"] = result.description
 

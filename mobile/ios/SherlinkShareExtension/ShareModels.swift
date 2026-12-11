@@ -32,13 +32,18 @@ extension Color {
     }
 }
 
-let kQuickSaveTags: [String] = [
-    "#คาเฟ่",
-    "#ไอเดีย",
-    "#เที่ยว",
-    "#อาหาร",
-    "#อ่านทีหลัง",
-]
+var kQuickSaveTags: [String] {
+    if ShareL10n.isEnglish {
+        return ["#cafe", "#ideas", "#travel", "#food", "#readlater"]
+    }
+    return [
+        "#คาเฟ่",
+        "#ไอเดีย",
+        "#เที่ยว",
+        "#อาหาร",
+        "#อ่านทีหลัง",
+    ]
+}
 
 struct ShareAuthSession: Codable, Equatable {
     var accessToken: String
@@ -203,11 +208,11 @@ enum ShareReminderPreset: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .none: return "ไม่เตือน"
-        case .tonight: return "คืนนี้ 20:00"
-        case .tomorrowMorning: return "พรุ่งนี้ 09:00"
-        case .weekend: return "เสาร์ 10:00"
-        case .custom: return "กำหนดเอง"
+        case .none: return ShareL10n.tr("ไม่เตือน", "None")
+        case .tonight: return ShareL10n.tr("คืนนี้ 20:00", "Tonight 20:00")
+        case .tomorrowMorning: return ShareL10n.tr("พรุ่งนี้ 09:00", "Tomorrow 09:00")
+        case .weekend: return ShareL10n.tr("เสาร์ 10:00", "Sat 10:00")
+        case .custom: return ShareL10n.tr("กำหนดเอง", "Custom")
         }
     }
 

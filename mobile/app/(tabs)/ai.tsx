@@ -175,15 +175,18 @@ export default function AiSettingsScreen() {
 
   async function handleSaveAndTest() {
     if (provider === "byok" && !apiKey.trim()) {
-      Alert.alert("กรุณาใส่ API Key", "สำหรับการเชื่อมต่อแบบ BYOK ต้องระบุ API Key");
+      Alert.alert(tr("กรุณาใส่ API Key", "Please enter API Key"), tr("สำหรับการเชื่อมต่อแบบ BYOK ต้องระบุ API Key", "An API Key is required for BYOK"));
       return;
     }
     if (provider === "custom" && !baseUrl.trim()) {
-      Alert.alert("กรุณาใส่ Endpoint URL", "กรุณาระบุ URL ของ Custom Endpoint");
+      Alert.alert(tr("กรุณาใส่ Endpoint URL", "Please enter Endpoint URL"), tr("กรุณาระบุ URL ของ Custom Endpoint", "Please enter the Custom Endpoint URL"));
       return;
     }
     if (provider === "custom" && !keyless && !apiKey.trim()) {
-      Alert.alert("กรุณาใส่ API Key หรือเลือก Keyless", "ระบุ Key หรือติ๊ก Keyless หาก Endpoint ไม่ต้องใช้คีย์");
+      Alert.alert(
+        tr("กรุณาใส่ API Key หรือเลือก Keyless", "Enter API Key or enable Keyless"),
+        tr("ระบุ Key หรือติ๊ก Keyless หาก Endpoint ไม่ต้องใช้คีย์", "Provide a key or check Keyless if your endpoint doesn't require one"),
+      );
       return;
     }
 
@@ -202,11 +205,11 @@ export default function AiSettingsScreen() {
       const testRes = await testAiConnection(nextCfg);
       if (isStale()) return;
       if (testRes.ok) {
-        setTestResult({ ok: true, message: "เชื่อมต่อ AI พร้อมใช้งาน" });
+        setTestResult({ ok: true, message: tr("เชื่อมต่อ AI พร้อมใช้งาน", "AI connection ready") });
       } else {
         setTestResult({
           ok: false,
-          message: testRes.error || "บันทึกการตั้งค่าแล้ว แต่ทดสอบการเชื่อมต่อไม่สำเร็จ",
+          message: testRes.error || tr("บันทึกการตั้งค่าแล้ว แต่ทดสอบการเชื่อมต่อไม่สำเร็จ", "Settings saved, but connection test failed"),
         });
       }
     });
@@ -263,7 +266,7 @@ export default function AiSettingsScreen() {
                 !model && { color: ink.inkSecondary },
               ]}
             >
-              {model || "เลือกโมเดล"}
+              {model || tr("เลือกโมเดล", "Select model")}
             </Text>
             <Ionicons name="chevron-down" size={18} color={ink.inkPrimary} />
           </Pressable>
@@ -272,7 +275,7 @@ export default function AiSettingsScreen() {
               style={[styles.input, { marginTop: 8 }]}
               value={model}
               onChangeText={setModel}
-              placeholder="ระบุชื่อโมเดล เช่น llama3.2"
+              placeholder={tr("ระบุชื่อโมเดล เช่น llama3.2", "Enter model name e.g. llama3.2")}
               placeholderTextColor={ink.inkSecondary}
               autoCapitalize="none"
             />
@@ -305,7 +308,7 @@ export default function AiSettingsScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.keylessTitle}>Keyless</Text>
-                <Text style={styles.tinyHint}>Endpoint นี้ไม่ต้องใช้ API Key</Text>
+                <Text style={styles.tinyHint}>{tr("Endpoint นี้ไม่ต้องใช้ API Key", "This endpoint does not require an API Key")}</Text>
               </View>
             </Pressable>
           </>
@@ -319,7 +322,7 @@ export default function AiSettingsScreen() {
               value={isCustom && keyless ? "" : apiKey}
               onChangeText={setApiKey}
               placeholder={
-                isCustom && keyless ? "ไม่จำเป็นสำหรับโหมด Keyless" : "กรอก API Key ของคุณ"
+                isCustom && keyless ? tr("ไม่จำเป็นสำหรับโหมด Keyless", "Not required for Keyless mode") : tr("กรอก API Key ของคุณ", "Enter your API Key")
               }
               placeholderTextColor={ink.inkSecondary}
               editable={!(isCustom && keyless)}
@@ -366,7 +369,10 @@ export default function AiSettingsScreen() {
 
         {!isBuiltIn && !isCustom ? (
           <Text style={styles.tinyHint}>
-            การทดสอบสำหรับ BYOK จะเรียกโมเดล 1 ครั้งสั้น ๆ เพื่อตรวจสอบ Key (อาจมีค่าใช้จ่ายเล็กน้อยจากผู้ให้บริการ)
+            {tr(
+              "การทดสอบสำหรับ BYOK จะเรียกโมเดล 1 ครั้งสั้น ๆ เพื่อตรวจสอบ Key (อาจมีค่าใช้จ่ายเล็กน้อยจากผู้ให้บริการ)",
+              "Testing BYOK makes one short model call to verify your key (minor provider usage charges may apply).",
+            )}
           </Text>
         ) : null}
 
@@ -426,7 +432,7 @@ export default function AiSettingsScreen() {
         <Pressable style={styles.pickerBackdrop} onPress={() => setPickerOpen(null)}>
           <View style={styles.pickerCard}>
             <Text style={styles.pickerTitle}>
-              {pickerOpen === "provider" ? "เลือกผู้ให้บริการ AI" : "เลือกโมเดล"}
+              {pickerOpen === "provider" ? tr("เลือกผู้ให้บริการ AI", "Select AI provider") : tr("เลือกโมเดล", "Select model")}
             </Text>
             {pickerOpen === "provider"
               ? VENDOR_PRESETS.map((p) => {

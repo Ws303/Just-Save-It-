@@ -330,7 +330,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
         kebabStyle: "width:30px;height:30px;color:var(--ink-secondary);",
         kebabSize: 16,
         menuFolderAttr: ` data-menu-folder="${escHtml(folderContextId || "")}"`,
-        kebabTitle: "เมนูโพสต์",
+        kebabTitle: pickLang("เมนูโพสต์", "Post menu"),
       })}
     </div>
   `;
@@ -350,7 +350,7 @@ export function renderPostMenuAndDialog(ui, links, folders = [], currentUserId =
         <div class="bottom-sheet">
           <div class="sheet-handle"></div>
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">เมนูโพสต์</strong>
+            <strong style="font-size:17px;">${escHtml(pickLang("เมนูโพสต์", "Post menu"))}</strong>
             <button class="icon-btn" data-close-sheet="1">${icons.close(17)}</button>
           </div>
           <p class="tiny-hint" style="margin:0;">${escHtml(item.title)}</p>
@@ -358,15 +358,15 @@ export function renderPostMenuAndDialog(ui, links, folders = [], currentUserId =
             ${
               allowDeleteOrMove
                 ? `<button class="settings-row" data-open-move-folder="${escHtml(item.id)}">
-                     <span>ย้ายไปโฟลเดอร์อื่น</span>
+                     <span>${escHtml(pickLang("ย้ายไปโฟลเดอร์อื่น", "Move to another folder"))}</span>
                      ${icons.chevronRight(16)}
                    </button>
                    <button class="settings-row" style="color:var(--theme-accent-text);font-weight:700;" data-confirm-delete-post="${escHtml(item.id)}" data-delete-mode="delete" data-folder-id="${escHtml(sheet.folderContextId || "")}">
-                     <span>ลบโพสต์</span>
+                     <span>${escHtml(pickLang("ลบโพสต์", "Delete post"))}</span>
                      ${icons.close(16)}
                    </button>`
                 : `<div class="settings-row" style="cursor:default;color:var(--ink-secondary);font-size:13px;">
-                     <span>${allowEdit ? "เฉพาะเจ้าของโพสต์หรือเจ้าของโฟลเดอร์ที่ย้ายหรือลบได้" : "คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้"}</span>
+                     <span>${escHtml(allowEdit ? pickLang("เฉพาะเจ้าของโพสต์หรือเจ้าของโฟลเดอร์ที่ย้ายหรือลบได้", "Only the post or folder owner can move or delete") : pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"))}</span>
                    </div>`
             }
           </div>
@@ -383,7 +383,7 @@ export function renderPostMenuAndDialog(ui, links, folders = [], currentUserId =
         <div class="bottom-sheet figma-white-sheet">
           <div class="figma-sheet-handle" data-close-sheet="1"></div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <h3 class="figma-picker-title" style="margin:0;">ย้ายไปโฟลเดอร์อื่น</h3>
+            <h3 class="figma-picker-title" style="margin:0;">${escHtml(pickLang("ย้ายไปโฟลเดอร์อื่น", "Move to another folder"))}</h3>
             <button class="icon-btn" data-close-sheet="1">${icons.close(17)}</button>
           </div>
           <p class="tiny-hint" style="margin:0 0 12px 0;">${escHtml(item.title)}</p>
@@ -392,11 +392,11 @@ export function renderPostMenuAndDialog(ui, links, folders = [], currentUserId =
               type="button"
               class="figma-picker-option ${!item.folderId ? "selected" : ""}"
               data-move-post-folder="__none__"
-            >ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)</button>
+            >${escHtml(pickLang("ไม่ใส่โฟลเดอร์ (รวมไว้ดูทีหลัง)", "No folder (Watch Later)"))}</button>
             ${(folders || [])
               .map((f) => {
                 const active = item.folderId === f.id;
-                const label = f.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : f.name;
+                const label = f.name === "ยังไม่จัดหมวด" ? pickLang("รวมไว้ดูทีหลัง", "Watch Later") : f.name;
                 return `
                   <button
                     type="button"
@@ -419,20 +419,20 @@ export function renderPostMenuAndDialog(ui, links, folders = [], currentUserId =
       <div class="modal-backdrop center" data-close-sheet="1">
         <div class="center-dialog">
           <h3 style="margin:0;font-size:19px;color:var(--ink-primary);">
-            ${isRemove ? "นำออกจากโฟลเดอร์?" : "ลบโพสต์นี้ไหม?"}
+            ${escHtml(isRemove ? pickLang("นำออกจากโฟลเดอร์?", "Remove from folder?") : pickLang("ลบโพสต์นี้ไหม?", "Delete this post?"))}
           </h3>
           <p style="margin:0;font-size:14px;font-weight:600;color:var(--ink-primary);">${escHtml(item.title)}</p>
           <p style="margin:0;font-size:13px;color:var(--ink-secondary);">
             ${
               isRemove
-                ? "โพสต์นี้จะถูกนำออกจากโฟลเดอร์ปัจจุบัน"
-                : "โพสต์นี้จะถูกลบออกจากรายการที่บันทึกไว้อย่างถาวร"
+                ? pickLang("โพสต์นี้จะถูกนำออกจากโฟลเดอร์ปัจจุบัน", "This post will be removed from the current folder")
+                : pickLang("โพสต์นี้จะถูกลบออกจากรายการที่บันทึกไว้อย่างถาวร", "This post will be permanently deleted from your saved items")
             }
           </p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;">
-            <button class="btn-outline-pill" data-close-sheet="1">ยกเลิก</button>
+            <button class="btn-outline-pill" data-close-sheet="1">${escHtml(t("cancel"))}</button>
             <button class="btn-accent-pill lg" data-execute-delete-post="${escHtml(item.id)}" data-delete-mode="${escHtml(sheet.mode)}">
-              ${isRemove ? "นำออก" : "ลบโพสต์"}
+              ${escHtml(isRemove ? pickLang("นำออก", "Remove") : pickLang("ลบโพสต์", "Delete post"))}
             </button>
           </div>
         </div>

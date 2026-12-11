@@ -337,7 +337,10 @@ export function renderHelpBody() {
           <strong style="font-size:14.5px;display:block;margin-bottom:4px;">${escHtml(pickLang("ติดตั้ง Sherlink บน iPhone / iPad (iOS Web App)", "Install Sherlink on iPhone / iPad (iOS Web App)"))}</strong>
           <p class="tiny-hint" style="margin:0;line-height:1.6;">
             ${pickLang(
-              "1. เปิดหน้าเว็บนี้ด้วย <strong>Safari</strong><br />2. แตะปุ่ม <strong>แชร์ (Share)</strong> ที่แถบด้านล่าง<br />3. เลือก <strong>เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)</strong> เพื่อใช้งานแบบเต็มจอเหมือนแอป",
+              pickLang(
+                "1. เปิดหน้าเว็บนี้ด้วย <strong>Safari</strong><br />2. แตะปุ่ม <strong>แชร์ (Share)</strong> ที่แถบด้านล่าง<br />3. เลือก <strong>เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)</strong> เพื่อใช้งานแบบเต็มจอเหมือนแอป",
+                "1. Open this site in <strong>Safari</strong><br />2. Tap the <strong>Share</strong> button at the bottom<br />3. Choose <strong>Add to Home Screen</strong> to use it full-screen like an app",
+              ),
               "1. Open this page in <strong>Safari</strong><br />2. Tap the <strong>Share</strong> button at the bottom<br />3. Choose <strong>Add to Home Screen</strong> for the full-screen app experience"
             )}
           </p>
@@ -347,7 +350,10 @@ export function renderHelpBody() {
           <strong style="font-size:14.5px;display:block;margin-bottom:4px;">${escHtml(pickLang("เปิดโพสต์ต้นฉบับไม่ได้ทำอย่างไร?", "Can’t open an original post?"))}</strong>
           <p class="tiny-hint" style="margin:0;line-height:1.55;">
             ${pickLang(
-              "ลองเปิดจากลิงก์ต้นฉบับอีกครั้ง<br />หากโพสต์ถูกลบหรือเปลี่ยนเป็นส่วนตัว อาจเปิดดูไม่ได้",
+              pickLang(
+                "ลองเปิดจากลิงก์ต้นฉบับอีกครั้ง<br />หากโพสต์ถูกลบหรือเปลี่ยนเป็นส่วนตัว อาจเปิดดูไม่ได้",
+                "Try opening the original link again.<br />If the post was deleted or made private, it may not be viewable.",
+              ),
               "Try opening the original link again.<br />If the post was deleted or made private, the preview may be unavailable."
             )}
           </p>
@@ -395,14 +401,14 @@ export function renderProfileSheets(state) {
     return `
       <div class="modal-backdrop" data-close-sheet="1">
         <div class="bottom-sheet">
-          <h3 style="margin:0;font-size:20px;">แก้ไขชื่อเล่น</h3>
+          <h3 style="margin:0;font-size:20px;">${escHtml(pickLang("แก้ไขชื่อเล่น", "Edit nickname"))}</h3>
           <div class="field-group">
-            <label class="field-label">ชื่อเล่น</label>
+            <label class="field-label">${escHtml(pickLang("ชื่อเล่น", "Nickname"))}</label>
             <input class="field-input" type="text" value="${escHtml(sheet.value)}" data-bind-nickname="1" />
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-            <button class="btn-outline-pill" data-close-sheet="1">ยกเลิก</button>
-            <button class="btn-accent-pill lg" data-save-nickname="1">บันทึก</button>
+            <button class="btn-outline-pill" data-close-sheet="1">${escHtml(t("cancel"))}</button>
+            <button class="btn-accent-pill lg" data-save-nickname="1">${escHtml(t("save"))}</button>
           </div>
         </div>
       </div>
@@ -422,11 +428,11 @@ export function renderProfileSheets(state) {
     return `
       <div class="modal-backdrop" data-close-sheet="1">
         <div class="bottom-sheet">
-          <h3 style="margin:0;font-size:20px;">ส่งออกข้อมูลที่บันทึกไว้</h3>
+          <h3 style="margin:0;font-size:20px;">${escHtml(pickLang("ส่งออกข้อมูลที่บันทึกไว้", "Export saved data"))}</h3>
           <div class="field-group">
-            <label class="field-label">เลือกโฟลเดอร์</label>
+            <label class="field-label">${escHtml(pickLang("เลือกโฟลเดอร์", "Select folder"))}</label>
             <select class="field-input" data-csv-folder="1">
-              <option value="all" ${selectedFolderId === "all" ? "selected" : ""}>ทุกโฟลเดอร์</option>
+              <option value="all" ${selectedFolderId === "all" ? "selected" : ""}>${escHtml(pickLang("ทุกโฟลเดอร์", "All folders"))}</option>
               ${(state.data.folders || [])
                 .map(
                   (f) => `<option value="${escHtml(f.id)}" ${selectedFolderId === f.id ? "selected" : ""}>${escHtml(f.name)}</option>`
@@ -436,16 +442,16 @@ export function renderProfileSheets(state) {
           </div>
           <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink-primary);cursor:pointer;">
             <input type="checkbox" data-csv-unread-only="1" ${unreadOnly ? "checked" : ""} />
-            <span>เฉพาะรายการที่ยังไม่ได้ดู</span>
+            <span>${escHtml(pickLang("เฉพาะรายการที่ยังไม่ได้ดู", "Unviewed items only"))}</span>
           </label>
           <div>
-            <strong style="font-size:15px;">จำนวนที่จะส่งออก (${matchingLinks.length} รายการ)</strong>
-            <p class="tiny-hint" style="margin:4px 0 0;">ไฟล์ CSV หรือ JSON รวมชื่อโพสต์ URL โฟลเดอร์ แท็ก โน้ต และสรุป</p>
+            <strong style="font-size:15px;">${escHtml(pickLang(`จำนวนที่จะส่งออก (${matchingLinks.length} รายการ)`, `Items to export (${matchingLinks.length})`))}</strong>
+            <p class="tiny-hint" style="margin:4px 0 0;">${escHtml(pickLang("ไฟล์ CSV หรือ JSON รวมชื่อโพสต์ URL โฟลเดอร์ แท็ก โน้ต และสรุป", "CSV or JSON includes title, URL, folder, tags, note, and summary"))}</p>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
-            <button class="btn-outline-pill" data-close-sheet="1">ยกเลิก</button>
-            <button class="btn-outline-pill" data-download-json="1">ส่งออก JSON</button>
-            <button class="btn-accent-pill lg" data-download-csv="1">ส่งออก CSV</button>
+            <button class="btn-outline-pill" data-close-sheet="1">${escHtml(t("cancel"))}</button>
+            <button class="btn-outline-pill" data-download-json="1">${escHtml(pickLang("ส่งออก JSON", "Export JSON"))}</button>
+            <button class="btn-accent-pill lg" data-download-csv="1">${escHtml(pickLang("ส่งออก CSV", "Export CSV"))}</button>
           </div>
         </div>
       </div>
@@ -456,14 +462,17 @@ export function renderProfileSheets(state) {
     return `
       <div class="modal-backdrop center" data-close-sheet="1">
         <div class="center-dialog">
-          <h3 style="margin:0;font-size:20px;color:var(--theme-accent-text);">ลบบัญชีผู้ใช้ถาวร?</h3>
+          <h3 style="margin:0;font-size:20px;color:var(--theme-accent-text);">${escHtml(pickLang("ลบบัญชีผู้ใช้ถาวร?", "Permanently delete account?"))}</h3>
           <p style="margin:0;font-size:13.5px;color:var(--ink-secondary);line-height:1.5;">
-            ข้อมูลลิงก์ โฟลเดอร์ แท็ก และการเตือนทั้งหมดใน Sherlink จะถูกลบถาวรและกู้คืนไม่ได้ พิมพ์ <strong>DELETE</strong> เพื่อยืนยัน
+            ${pickLang(
+              "ข้อมูลลิงก์ โฟลเดอร์ แท็ก และการเตือนทั้งหมดใน Sherlink จะถูกลบถาวรและกู้คืนไม่ได้ พิมพ์ <strong>DELETE</strong> เพื่อยืนยัน",
+              "All links, folders, tags, and reminders in Sherlink will be permanently deleted and cannot be recovered. Type <strong>DELETE</strong> to confirm.",
+            )}
           </p>
-          <input class="field-input" type="text" placeholder="พิมพ์ DELETE" id="deleteAccountConfirmInput" autocomplete="off" />
+          <input class="field-input" type="text" placeholder="${escHtml(pickLang("พิมพ์ DELETE", "Type DELETE"))}" id="deleteAccountConfirmInput" autocomplete="off" />
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;">
-            <button type="button" class="btn-outline-pill" data-close-sheet="1">ยกเลิก</button>
-            <button type="button" class="btn-accent-pill lg" data-action="confirm-delete-account">ยืนยันลบบัญชี</button>
+            <button type="button" class="btn-outline-pill" data-close-sheet="1">${escHtml(t("cancel"))}</button>
+            <button type="button" class="btn-accent-pill lg" data-action="confirm-delete-account">${escHtml(pickLang("ยืนยันลบบัญชี", "Confirm delete account"))}</button>
           </div>
         </div>
       </div>
@@ -475,13 +484,16 @@ export function renderProfileSheets(state) {
     return `
       <div class="modal-backdrop center" data-close-sheet="1">
         <div class="center-dialog">
-          <h3 style="margin:0;font-size:20px;">ออกจากระบบใช่ไหม?</h3>
+          <h3 style="margin:0;font-size:20px;">${escHtml(pickLang("ออกจากระบบใช่ไหม?", "Sign out?"))}</h3>
           <p style="margin:0;font-size:13.5px;color:var(--ink-secondary);">
-            คุณสามารถเข้าสู่ระบบใหม่ด้วย ${escHtml(state.data.user.email)} ได้ทุกเมื่อ
+            ${pickLang(
+              `คุณสามารถเข้าสู่ระบบใหม่ด้วย ${escHtml(state.data.user.email)} ได้ทุกเมื่อ`,
+              `You can sign back in anytime with ${escHtml(state.data.user.email)}`,
+            )}
           </p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;">
-            <button class="btn-outline-pill" data-close-sheet="1">ยกเลิก</button>
-            <button class="btn-accent-pill lg" data-confirm-logout="1">ออกจากระบบ</button>
+            <button class="btn-outline-pill" data-close-sheet="1">${escHtml(t("cancel"))}</button>
+            <button class="btn-accent-pill lg" data-confirm-logout="1">${escHtml(t("signOut"))}</button>
           </div>
         </div>
       </div>

@@ -102,7 +102,8 @@ import {
 const CHERRY_SELECTED_IMG = require("../../assets/figma/cherry-selected.png");
 const CHERRY_UNSELECTED_IMG = require("../../assets/figma/cherry-unselected.png");
 
-const QUICK_TAG_SUGGESTIONS = ["#อ่านทีหลัง", "#คาเฟ่", "#เที่ยว", "#ไอเดีย", "#อาหาร"];
+const QUICK_TAG_SUGGESTIONS_TH = ["#อ่านทีหลัง", "#คาเฟ่", "#เที่ยว", "#ไอเดีย", "#อาหาร"];
+const QUICK_TAG_SUGGESTIONS_EN = ["#readlater", "#cafe", "#travel", "#ideas", "#food"];
 
 const PULL_EDGE_HINT_PX = 16;
 const PULL_EDGE_TRIGGER_PX = 56;
@@ -215,7 +216,8 @@ export default function ItemDetailScreen() {
   const [inlinePlayer, setInlinePlayer] = useState<InlinePlayerSource | null>(null);
   const [webViewLoading, setWebViewLoading] = useState(false);
   const [webViewError, setWebViewError] = useState(false);
-  const [failedCoverUri, setFailedCoverUri] = useState("");
+  const [failedSlideUris, setFailedSlideUris] = useState<Record<string, boolean>>({});
+  const [slideLoading, setSlideLoading] = useState(false);
   const [imageRatios, setImageRatios] = useState<Record<string, number>>({});
   const [diskWs, setDiskWs] = useState<CachedWorkspace | null>(null);
   const [sessionUserId, setSessionUserId] = useState<string>("");
@@ -394,7 +396,7 @@ export default function ItemDetailScreen() {
     setInlinePlayer(null);
     setWebViewLoading(false);
     setWebViewError(false);
-    setFailedCoverUri("");
+    setFailedSlideUris({});
     isDraggingScrollRef.current = false;
     androidPanActiveRef.current = false;
     androidDragStartEdgeRef.current = { atTop: false, atBottom: false };
@@ -498,7 +500,7 @@ export default function ItemDetailScreen() {
             void upsertCachedLinkItem(syncedItem).catch(() => {});
           }
         } else {
-          setEngagementError(engRes.error || "โหลดความคิดเห็นไม่สำเร็จ");
+          setEngagementError(engRes.error || tr("โหลดความคิดเห็นไม่สำเร็จ", "Failed to load comments"));
         }
       } catch {
         if (
@@ -506,7 +508,7 @@ export default function ItemDetailScreen() {
           activeIdRef.current === cleanId &&
           engagementSeqByItemRef.current[cleanId] === reqSeq
         ) {
-          setEngagementError("โหลดความคิดเห็นไม่สำเร็จ");
+          setEngagementError(tr("โหลดความคิดเห็นไม่สำเร็จ", "Failed to load comments"));
         }
       } finally {
         if (
@@ -580,8 +582,8 @@ export default function ItemDetailScreen() {
           .catch(() => {});
       }
     } else if (!res.ok) {
-      setItemLoadError(res.error || "ไม่สามารถโหลดรายละเอียดลิงก์ได้");
-      setEngagementError(res.error || "โหลดความคิดเห็นไม่สำเร็จ");
+      setItemLoadError(res.error || tr("ไม่สามารถโหลดรายละเอียดลิงก์ได้", "Unable to load link details"));
+      setEngagementError(res.error || tr("โหลดความคิดเห็นไม่สำเร็จ", "Failed to load comments"));
       setEngagementLoading(false);
     }
     if (activeIdRef.current === targetId) setLoading(false);
@@ -722,7 +724,7 @@ export default function ItemDetailScreen() {
   const mediaImages = useMemo(() => getPreviewMediaImages(item), [item]);
   const derivedVideo = useMemo(() => deriveVideoEmbedInfo(item), [item]);
   const rawCoverUri = resolveMobileThumbUrl(item) || mediaImages[0] || derivedVideo.thumbUrl || "";
-  const coverUri = rawCoverUri && rawCoverUri !== failedCoverUri ? rawCoverUri : "";
+  const coverUri = rawCoverUri && !failedSlideUris[rawCoverUri] ? rawCoverUri : "";
   const itemTargetUrl = String(item?.canonical_url || item?.url || "");
   const isUnresolvedTikTokVideo = Boolean(
     item && !derivedVideo.embedUrl && isTikTokVideoTarget(itemTargetUrl, item.platform),
@@ -734,7 +736,13 @@ export default function ItemDetailScreen() {
 
   useEffect(() => {
     setCarouselIdx(0);
+    setFailedSlideUris({});
+    setSlideLoading(false);
   }, [item?.id]);
+
+  useEffect(() => {
+    setSlideLoading(Boolean(activeSlideUri && !failedSlideUris[activeSlideUri]));
+  }, [activeSlideUri]);
 
   useEffect(() => {
     if (!activeSlideUri || imageRatios[activeSlideUri]) return;
@@ -756,7 +764,7 @@ export default function ItemDetailScreen() {
   function openInSafariSheetDirect(rawInput?: string | null) {
     const rawUrl = String(rawInput ?? item?.url ?? "").trim();
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(rawUrl)) {
-      Alert.alert("ลิงก์ไม่ปลอดภัย", "อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น");
+      Alert.alert(tr("ลิงก์ไม่ปลอดภัย", "Unsafe URL"), tr("อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น", "Only http or https links are allowed"));
       return;
     }
     void WebBrowser.openBrowserAsync(rawUrl, {
@@ -764,7 +772,7 @@ export default function ItemDetailScreen() {
       controlsColor: theme.accent,
     }).catch(() => {
       void Linking.openURL(rawUrl).catch(() => {
-        Alert.alert("ไม่สามารถเปิดลิงก์ได้", "กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง");
+        Alert.alert(tr("ไม่สามารถเปิดลิงก์ได้", "Unable to open link"), tr("กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง", "Please check your device browser"));
       });
     });
   }
@@ -772,7 +780,7 @@ export default function ItemDetailScreen() {
   function openExternalUrlSafe(rawInput?: string | null, options?: { forceExternal?: boolean }) {
     const rawUrl = String(rawInput ?? item?.url ?? "").trim();
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(rawUrl)) {
-      Alert.alert("ลิงก์ไม่ปลอดภัย", "อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น");
+      Alert.alert(tr("ลิงก์ไม่ปลอดภัย", "Unsafe URL"), tr("อนุญาตเปิดเฉพาะลิงก์ http หรือ https เท่านั้น", "Only http or https links are allowed"));
       return;
     }
     if (videoPreviewMode === "sheet" && !options?.forceExternal) {
@@ -780,13 +788,14 @@ export default function ItemDetailScreen() {
       return;
     }
     void Linking.openURL(rawUrl).catch(() => {
-      Alert.alert("ไม่สามารถเปิดลิงก์ได้", "กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง");
+      Alert.alert(tr("ไม่สามารถเปิดลิงก์ได้", "Unable to open link"), tr("กรุณาตรวจสอบแอปเบราว์เซอร์ในเครื่อง", "Please check your device browser"));
     });
   }
 
-  function handleCoverImageError(brokenUri: string) {
+  function handleSlideImageError(brokenUri: string) {
+    setSlideLoading(false);
     if (brokenUri) {
-      setFailedCoverUri(brokenUri);
+      setFailedSlideUris((prev) => (prev[brokenUri] ? prev : { ...prev, [brokenUri]: true }));
     }
     const targetId = item?.id;
     if (!item || !targetId || isPrivateOrRestrictedItem(item)) return;
@@ -799,6 +808,7 @@ export default function ItemDetailScreen() {
         const st = String(pvRes.data?.status || "").toLowerCase();
         if (pvRes.ok && st !== "failed" && pvRes.data) {
           const rawNext = (pvRes.data.item ?? pvRes.data) as MobileLinkItem;
+          setFailedSlideUris({});
           setItem((cur) => {
             if (!cur || cur.id !== targetId) return cur;
             const merged: MobileLinkItem = { ...cur, ...rawNext, id: targetId };
@@ -935,17 +945,17 @@ export default function ItemDetailScreen() {
   }
 
   function formatMobileRelativeTime(iso?: string | null): string {
-    if (!iso) return "เมื่อสักครู่";
+    if (!iso) return tr("เมื่อสักครู่", "Just now");
     const dt = new Date(iso);
-    if (Number.isNaN(dt.getTime())) return "เมื่อสักครู่";
+    if (Number.isNaN(dt.getTime())) return tr("เมื่อสักครู่", "Just now");
     const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
-    if (diffSec < 60) return "เมื่อสักครู่";
+    if (diffSec < 60) return tr("เมื่อสักครู่", "Just now");
     const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin} นาทีที่แล้ว`;
+    if (diffMin < 60) return tr(`${diffMin} นาทีที่แล้ว`, `${diffMin}m ago`);
     const diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return `${diffHr} ชม.ที่แล้ว`;
+    if (diffHr < 24) return tr(`${diffHr} ชม.ที่แล้ว`, `${diffHr}h ago`);
     const diffDay = Math.floor(diffHr / 24);
-    if (diffDay < 30) return `${diffDay} วันที่แล้ว`;
+    if (diffDay < 30) return tr(`${diffDay} วันที่แล้ว`, `${diffDay}d ago`);
     return String(iso).slice(0, 10);
   }
 
@@ -969,7 +979,7 @@ export default function ItemDetailScreen() {
           emoji,
           count: 1,
           reacted_by_me: true,
-          reactors: [{ user_id: sessionUserId || "", display_name: "ฉัน" }],
+          reactors: [{ user_id: sessionUserId || "", display_name: tr("ฉัน", "Me") }],
         },
       ];
     }
@@ -1033,7 +1043,7 @@ export default function ItemDetailScreen() {
             reactions: applySingleReactionDelta(cur.reactions, emoji, rollbackDelta),
           };
         });
-        Alert.alert("กดปฏิกิริยาไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("กดปฏิกิริยาไม่สำเร็จ", "Failed to react"), res.error || tr("กรุณาลองใหม่", "Please try again"));
       }
     } finally {
       reactionInFlightDeltasRef.current.delete(lockKey);
@@ -1045,7 +1055,7 @@ export default function ItemDetailScreen() {
     if (!item || !engagement?.can_comment) return;
     const trimmed = commentDraft.trim();
     if (!trimmed) {
-      Alert.alert("กรุณาพิมพ์ข้อความ", "ข้อความความคิดเห็นห้ามว่าง");
+      Alert.alert(tr("กรุณาพิมพ์ข้อความ", "Please enter a message"), tr("ข้อความความคิดเห็นห้ามว่าง", "Comment cannot be empty"));
       return;
     }
     const targetId = item.id;
@@ -1076,7 +1086,7 @@ export default function ItemDetailScreen() {
             };
           });
         } else {
-          Alert.alert("ส่งความคิดเห็นไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("ส่งความคิดเห็นไม่สำเร็จ", "Failed to post comment"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         }
       },
     );
@@ -1086,7 +1096,7 @@ export default function ItemDetailScreen() {
     if (!item || !editCommentTarget) return;
     const trimmed = editCommentDraft.trim();
     if (!trimmed) {
-      Alert.alert("กรุณาพิมพ์ข้อความ", "ข้อความความคิดเห็นห้ามว่าง");
+      Alert.alert(tr("กรุณาพิมพ์ข้อความ", "Please enter a message"), tr("ข้อความความคิดเห็นห้ามว่าง", "Comment cannot be empty"));
       return;
     }
     const targetId = item.id;
@@ -1109,7 +1119,7 @@ export default function ItemDetailScreen() {
               : cur,
           );
         } else {
-          Alert.alert("แก้ไขความคิดเห็นไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("แก้ไขความคิดเห็นไม่สำเร็จ", "Failed to edit comment"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         }
       },
     );
@@ -1121,10 +1131,10 @@ export default function ItemDetailScreen() {
     const targetId = item.id;
     const commentId = comment.id;
     const startGen = getAuthGeneration();
-    Alert.alert("ลบความคิดเห็น?", "ข้อความนี้จะถูกลบออกจากโพสต์ถาวร", [
-      { text: "ยกเลิก", style: "cancel" },
+    Alert.alert(tr("ลบความคิดเห็น?", "Delete comment?"), tr("ข้อความนี้จะถูกลบออกจากโพสต์ถาวร", "This comment will be permanently removed"), [
+      { text: tr("ยกเลิก", "Cancel"), style: "cancel" },
       {
-        text: "ลบ",
+        text: tr("ลบ", "Delete"),
         style: "destructive",
         onPress: () => {
           if (commentDeleteInFlightRef.current.has(commentId)) return;
@@ -1147,7 +1157,7 @@ export default function ItemDetailScreen() {
                   };
                 });
               } else {
-                Alert.alert("ลบความคิดเห็นไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+                Alert.alert(tr("ลบความคิดเห็นไม่สำเร็จ", "Failed to delete comment"), res.error || tr("กรุณาลองใหม่", "Please try again"));
               }
             })
             .finally(() => {
@@ -1171,7 +1181,7 @@ export default function ItemDetailScreen() {
     if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
     if (!res.ok) {
       setItem((cur) => (cur && cur.id === targetId ? { ...cur, status: prevStatus } : cur));
-      Alert.alert("อัปเดตสถานะไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+      Alert.alert(tr("อัปเดตสถานะไม่สำเร็จ", "Failed to update status"), res.error || tr("กรุณาลองใหม่", "Please try again"));
       return;
     }
     setItem((cur) => {
@@ -1203,7 +1213,7 @@ export default function ItemDetailScreen() {
         setItem((cur) =>
           cur && cur.id === targetId ? { ...cur, is_pinned: prevPinned, pinned_at: prevPinnedAt } : cur,
         );
-        Alert.alert("ปักหมุดไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("ปักหมุดไม่สำเร็จ", "Failed to pin"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         return;
       }
       setItem((cur) => {
@@ -1229,7 +1239,7 @@ export default function ItemDetailScreen() {
     if (!item) return;
     const trimmed = titleDraft.trim();
     if (!trimmed) {
-      Alert.alert("กรุณากรอกชื่อลิงก์");
+      Alert.alert(tr("กรุณากรอกชื่อลิงก์", "Please enter link title"));
       return;
     }
     const targetId = item.id;
@@ -1252,7 +1262,7 @@ export default function ItemDetailScreen() {
           });
         } else {
           setItem((cur) => (cur && cur.id === targetId ? { ...cur, title: prevTitle } : cur));
-          Alert.alert("อัปเดตชื่อลิงก์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("อัปเดตชื่อลิงก์ไม่สำเร็จ", "Failed to update title"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         }
       },
     );
@@ -1269,7 +1279,7 @@ export default function ItemDetailScreen() {
     if (getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
     if (!res.ok) {
       setItem((cur) => (cur && cur.id === targetId ? { ...cur, is_favorite: prevFav } : cur));
-      Alert.alert("อัปเดตรายการโปรดไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+      Alert.alert(tr("อัปเดตรายการโปรดไม่สำเร็จ", "Failed to update favorites"), res.error || tr("กรุณาลองใหม่", "Please try again"));
       return;
     }
     setItem((cur) => {
@@ -1312,7 +1322,7 @@ export default function ItemDetailScreen() {
             return nextItem;
           });
         } else {
-          Alert.alert("สรุปด้วย AI ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("สรุปด้วย AI ไม่สำเร็จ", "AI summary failed"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         }
       },
     );
@@ -1352,7 +1362,7 @@ export default function ItemDetailScreen() {
             return updated;
           });
         } else {
-          Alert.alert("บันทึกไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("บันทึกไม่สำเร็จ", "Failed to save"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         }
       },
     );
@@ -1416,8 +1426,8 @@ export default function ItemDetailScreen() {
   ) {
     if (itemStatus === "done" || itemStatus === "read" || itemStatus === "archived") {
       Alert.alert(
-        "ตั้งเตือนไม่ได้",
-        "ลิงก์นี้อยู่ในสถานะอ่านแล้วหรือเก็บถาวร กรุณาเปลี่ยนสถานะเป็นยังไม่ดูก่อนตั้งเตือน",
+        tr("ตั้งเตือนไม่ได้", "Cannot set reminder"),
+        tr("ลิงก์นี้อยู่ในสถานะอ่านแล้วหรือเก็บถาวร กรุณาเปลี่ยนสถานะเป็นยังไม่ดูก่อนตั้งเตือน", "This link is marked Viewed or Archived. Switch to Unviewed before setting a reminder."),
       );
       return;
     }
@@ -1434,11 +1444,11 @@ export default function ItemDetailScreen() {
     if (!res.ok) {
       if (res.status === 409) {
         Alert.alert(
-          "ตั้งเตือนไม่ได้",
-          "ไม่สามารถตั้งเตือนให้ลิงก์ที่อ่านแล้วหรือเก็บถาวรได้",
+          tr("ตั้งเตือนไม่ได้", "Cannot set reminder"),
+          tr("ไม่สามารถตั้งเตือนให้ลิงก์ที่อ่านแล้วหรือเก็บถาวรได้", "Cannot set a reminder for a Viewed or Archived link"),
         );
       } else {
-        Alert.alert("ตั้งเตือนไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("ตั้งเตือนไม่สำเร็จ", "Failed to set reminder"), res.error || tr("กรุณาลองใหม่", "Please try again"));
       }
       return;
     }
@@ -1454,7 +1464,7 @@ export default function ItemDetailScreen() {
       : formatted;
     setReminderLabelOverride(fullLabel);
     setReminderModalOpen(false);
-    Alert.alert("ตั้งเวลาเตือนความจำแล้ว", `แจ้งเตือนเมื่อ ${fullLabel}`);
+    Alert.alert(tr("ตั้งเวลาเตือนความจำแล้ว", "Reminder scheduled"), tr(`แจ้งเตือนเมื่อ ${fullLabel}`, `Scheduled for ${fullLabel}`));
   }
 
   async function handleQuickReminder(hoursAhead: number, repeatDays: number | null) {
@@ -1496,7 +1506,7 @@ export default function ItemDetailScreen() {
     const activeDay = Math.min(remDay, buildMobileMonthCalendar(remYearMonth).days.length);
     const dt = buildCustomReminderDate(remYearMonth, activeDay, hh, mm);
     if (!dt || dt.getTime() <= Date.now()) {
-      Alert.alert("กรุณาเลือกเวลาในอนาคต", "วันและเวลาที่ตั้งเตือนต้องอยู่หลังจากเวลาปัจจุบัน");
+      Alert.alert(tr("กรุณาเลือกเวลาในอนาคต", "Please select a future time"), tr("วันและเวลาที่ตั้งเตือนต้องอยู่หลังจากเวลาปัจจุบัน", "Reminder date and time must be in the future"));
       return;
     }
     await runGuardedBusyAction(
@@ -1520,14 +1530,14 @@ export default function ItemDetailScreen() {
         const res = await deleteReminder(targetId);
         if (isStale() || getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
         if (!res.ok) {
-          Alert.alert("ปิดการเตือนไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("ปิดการเตือนไม่สำเร็จ", "Failed to remove reminder"), res.error || tr("กรุณาลองใหม่", "Please try again"));
           return;
         }
         await syncRemindersFromServer();
         if (isStale() || getAuthGeneration() !== startGen || activeIdRef.current !== targetId) return;
         setReminderLabelOverride("");
         setReminderModalOpen(false);
-        Alert.alert("ลบการแจ้งเตือนแล้ว");
+        Alert.alert(tr("ลบการแจ้งเตือนแล้ว", "Reminder removed"));
       },
     );
   }
@@ -1536,10 +1546,10 @@ export default function ItemDetailScreen() {
     if (!item) return;
     const targetId = item.id;
     const modalGen = getAuthGeneration();
-    Alert.alert("ลบลิงก์นี้?", "ลิงก์จะถูกลบออกจากพื้นที่ทำงานของคุณ", [
-      { text: "ยกเลิก", style: "cancel" },
+    Alert.alert(tr("ลบลิงก์นี้?", "Delete this link?"), tr("ลิงก์จะถูกลบออกจากพื้นที่ทำงานของคุณ", "This link will be removed from your workspace"), [
+      { text: tr("ยกเลิก", "Cancel"), style: "cancel" },
       {
-        text: "ลบ",
+        text: tr("ลบ", "Delete"),
         style: "destructive",
         onPress: () => {
           if (getAuthGeneration() !== modalGen || activeIdRef.current !== targetId) return;
@@ -1549,7 +1559,7 @@ export default function ItemDetailScreen() {
               if (router.canGoBack()) router.back();
               else router.replace("/(tabs)");
             } else {
-              Alert.alert("ลบไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+              Alert.alert(tr("ลบไม่สำเร็จ", "Failed to delete"), res.error || tr("กรุณาลองใหม่", "Please try again"));
             }
           });
         },
@@ -1572,7 +1582,7 @@ export default function ItemDetailScreen() {
           <Pressable
             style={styles.topbarIconBtn}
             hitSlop={8}
-            accessibilityLabel="กลับ"
+            accessibilityLabel={t("back")}
             onPress={() => {
               if (router.canGoBack()) {
                 router.back();
@@ -1936,7 +1946,7 @@ export default function ItemDetailScreen() {
                 },
               ]}
               hitSlop={6}
-              accessibilityLabel={item.is_pinned ? "ถอนหมุด" : "ปักหมุด"}
+              accessibilityLabel={item.is_pinned ? t("unpin") : t("pin")}
               onPress={() => void handleTogglePin()}
             >
               <MaterialCommunityIcons
@@ -2068,7 +2078,7 @@ export default function ItemDetailScreen() {
               ) : null}
               {webViewError ? (
                 <View style={styles.webViewErrorOverlay}>
-                  <Text style={styles.webViewErrorText}>ไม่สามารถเล่นวิดีโอในแอปได้</Text>
+                  <Text style={styles.webViewErrorText}>{tr("ไม่สามารถเล่นวิดีโอในแอปได้", "Unable to play video in-app")}</Text>
                   <View style={styles.webViewErrorBtnRow}>
                     <Pressable
                       style={styles.webViewFallbackBtn}
@@ -2077,7 +2087,7 @@ export default function ItemDetailScreen() {
                         void openVideoInSafariSheet(item, derivedVideo.embedUrl);
                       }}
                     >
-                      <Text style={styles.webViewFallbackBtnText}>เปิดด้วย Safari Sheet</Text>
+                      <Text style={styles.webViewFallbackBtnText}>{tr("เปิดด้วย Safari Sheet", "Open in Safari Sheet")}</Text>
                     </Pressable>
                     <Pressable
                       style={styles.webViewFallbackBtnSecondary}
@@ -2095,13 +2105,13 @@ export default function ItemDetailScreen() {
               >
                 <View style={styles.inlineIconRow}>
                   <Ionicons name="open-outline" size={12} color="#FFFFFF" />
-                  <Text style={styles.zoomBtnText}>เปิดต้นฉบับ</Text>
+                  <Text style={styles.zoomBtnText}>{tr("เปิดต้นฉบับ", "Open original")}</Text>
                 </View>
               </Pressable>
               <Pressable style={styles.zoomBtn} onPress={() => setInlinePlayer(null)} hitSlop={8}>
                 <View style={styles.inlineIconRow}>
                   <Ionicons name="close" size={12} color="#FFFFFF" />
-                  <Text style={styles.zoomBtnText}>ปิด</Text>
+                  <Text style={styles.zoomBtnText}>{tr("ปิด", "Close")}</Text>
                 </View>
               </Pressable>
             </View>
@@ -2115,7 +2125,7 @@ export default function ItemDetailScreen() {
                   source={{ uri: coverUri }}
                   style={styles.mediaFill}
                   resizeMode="cover"
-                  onError={() => handleCoverImageError(coverUri)}
+                  onError={() => handleSlideImageError(coverUri)}
                 />
               ) : (
                 <View style={styles.videoFallbackPoster} />
@@ -2131,19 +2141,50 @@ export default function ItemDetailScreen() {
                 <Text style={styles.mediaBadgeText}>
                   {derivedVideo.platform || platBadge} ·{" "}
                   {videoLoading
-                    ? "กำลังเตรียมคลิป..."
+                    ? tr("กำลังเตรียมคลิป...", "Preparing video...")
                     : videoPreviewMode === "sheet"
-                      ? "แตะเพื่อเปิด Safari Sheet"
-                      : "แตะเพื่อเล่น"}
+                      ? tr("แตะเพื่อเปิด Safari Sheet", "Tap to open Safari Sheet")
+                      : tr("แตะเพื่อเล่น", "Tap to play")}
                 </Text>
               </View>
             </Pressable>
           )
         ) : totalSlides >= 2 ? (
           <View style={[styles.mediaContainer, { height: computedMediaHeight }]}>
-            <Pressable style={styles.mediaFill} onPress={() => setLightboxOpen(true)}>
-              <Image source={{ uri: activeSlideUri }} style={styles.mediaFill} resizeMode="cover" />
-            </Pressable>
+            {activeSlideUri && !failedSlideUris[activeSlideUri] ? (
+              <Pressable style={styles.mediaFill} onPress={() => setLightboxOpen(true)}>
+                <Image
+                  key={activeSlideUri}
+                  source={{ uri: activeSlideUri }}
+                  style={styles.mediaFill}
+                  resizeMode="cover"
+                  onLoadStart={() => setSlideLoading(true)}
+                  onLoadEnd={() => setSlideLoading(false)}
+                  onError={() => handleSlideImageError(activeSlideUri)}
+                />
+                {slideLoading ? (
+                  <View style={styles.slideLoadingOverlay}>
+                    <ActivityIndicator size="small" color={theme.accent} />
+                  </View>
+                ) : null}
+              </Pressable>
+            ) : (
+              <View style={styles.slideFallbackBox}>
+                <Ionicons name="image-outline" size={28} color={ink.inkSubtle} />
+                <Text style={styles.slideFallbackText}>
+                  {tr("ไม่สามารถโหลดรูปภาพนี้ได้", "Unable to load this image")}
+                </Text>
+                <Pressable
+                  style={[styles.slideFallbackBtn, { backgroundColor: theme.accent }]}
+                  onPress={() => openExternalUrlSafe(item.url)}
+                >
+                  <Text style={styles.slideFallbackBtnText}>
+                    {tr("เปิดดูในโพสต์ต้นฉบับ", "Open in original post")}
+                  </Text>
+                  <Ionicons name="open-outline" size={13} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            )}
             <Pressable
               style={[styles.carouselArrow, styles.carouselArrowLeft]}
               hitSlop={8}
@@ -2166,7 +2207,7 @@ export default function ItemDetailScreen() {
             <Pressable style={styles.zoomBtn} onPress={() => setLightboxOpen(true)}>
               <View style={styles.inlineIconRow}>
                 <Ionicons name="expand-outline" size={12} color="#FFFFFF" />
-                <Text style={styles.zoomBtnText}>ขยาย</Text>
+                <Text style={styles.zoomBtnText}>{tr("ขยาย", "Expand")}</Text>
               </View>
             </Pressable>
             {isLastSlide ? (
@@ -2175,7 +2216,7 @@ export default function ItemDetailScreen() {
                 onPress={() => openExternalUrlSafe(item.url)}
               >
                 <View style={styles.inlineIconRow}>
-                  <Text style={styles.moreInPostText}>ดูรูปทั้งหมดในโพสต์ต้นฉบับ</Text>
+                  <Text style={styles.moreInPostText}>{tr("ดูรูปทั้งหมดในโพสต์ต้นฉบับ", "View all photos in original post")}</Text>
                   <Ionicons name="open-outline" size={12} color="#FFFFFF" />
                 </View>
               </Pressable>
@@ -2195,31 +2236,34 @@ export default function ItemDetailScreen() {
           <View style={[styles.mediaContainer, { height: computedMediaHeight }]}>
             <Pressable style={styles.mediaFill} onPress={() => setLightboxOpen(true)}>
               <Image
+                key={coverUri}
                 source={{ uri: coverUri }}
                 style={styles.mediaFill}
                 resizeMode="cover"
-                onError={() => handleCoverImageError(coverUri)}
+                onLoadStart={() => setSlideLoading(true)}
+                onLoadEnd={() => setSlideLoading(false)}
+                onError={() => handleSlideImageError(coverUri)}
               />
             </Pressable>
             <Pressable style={styles.zoomBtn} onPress={() => setLightboxOpen(true)}>
               <View style={styles.inlineIconRow}>
                 <Ionicons name="expand-outline" size={12} color="#FFFFFF" />
-                <Text style={styles.zoomBtnText}>ขยาย</Text>
+                <Text style={styles.zoomBtnText}>{tr("ขยาย", "Expand")}</Text>
               </View>
             </Pressable>
           </View>
         ) : isPrivate ? (
           <View style={styles.privateBox}>
-            <Text style={styles.privateTitle}>ไม่สามารถแสดงตัวอย่างได้</Text>
+            <Text style={styles.privateTitle}>{tr("ไม่สามารถแสดงตัวอย่างได้", "Preview unavailable")}</Text>
             <Text style={styles.privateSub}>
-              โพสต์นี้เป็นแบบส่วนตัว (Private) หรือถูกจำกัดสิทธิ์การเข้าถึง กรุณากดเปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา
+              {tr("โพสต์นี้เป็นแบบส่วนตัว (Private) หรือถูกจำกัดสิทธิ์การเข้าถึง กรุณากดเปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา", "This post is private or restricted. Please open the original link to view it.")}
             </Text>
             <Pressable
               style={[styles.privateSheetBtn, { backgroundColor: theme.accent }]}
               onPress={() => openInSafariSheetDirect(item.url)}
             >
               <Ionicons name="browsers-outline" size={14} color="#FFFFFF" />
-              <Text style={styles.privateSheetBtnText}>เปิดด้วย Safari Sheet</Text>
+              <Text style={styles.privateSheetBtnText}>{tr("เปิดด้วย Safari Sheet", "Open in Safari Sheet")}</Text>
             </Pressable>
           </View>
         ) : null}
@@ -2248,7 +2292,7 @@ export default function ItemDetailScreen() {
                 videoPreviewMode === "sheet" && { color: theme.accentText, fontWeight: "700" },
               ]}
             >
-              {videoPreviewMode === "sheet" ? "โหมด: Safari Sheet (แตะเพื่อสลับ)" : "โหมด: เล่นในแอป (แตะเพื่อสลับ)"}
+              {videoPreviewMode === "sheet" ? tr("โหมด: Safari Sheet (แตะเพื่อสลับ)", "Mode: Safari Sheet (Tap to switch)") : tr("โหมด: เล่นในแอป (แตะเพื่อสลับ)", "Mode: In-app player (Tap to switch)")}
             </Text>
           </Pressable>
         </View>
@@ -2266,7 +2310,7 @@ export default function ItemDetailScreen() {
               <Pressable
                 style={styles.titleEditIconBtn}
                 hitSlop={8}
-                accessibilityLabel="แก้ไขชื่อลิงก์"
+                accessibilityLabel={tr("แก้ไขชื่อลิงก์", "Edit link title")}
                 onPress={() => {
                   setTitleDraft(displayTitle || item.title || "");
                   setTitleModalOpen(true);
@@ -2277,7 +2321,7 @@ export default function ItemDetailScreen() {
             ) : null}
           </View>
           <Text style={styles.postMeta}>
-            {platBadge} · {matchedFolderName || "ทั่วไป"}{item.is_pinned ? " · ปักหมุดแล้ว" : ""}
+            {platBadge} · {matchedFolderName || tr("ทั่วไป", "General")}{item.is_pinned ? tr(" · ปักหมุดแล้ว", " · Pinned") : ""}
           </Text>
         </View>
 
@@ -2334,7 +2378,7 @@ export default function ItemDetailScreen() {
                     { color: isSeen ? ink.successText : theme.accentText },
                   ]}
                 >
-                  {isSeen ? "ดูแล้ว" : "ยังไม่ดู"}
+                  {isSeen ? tr("ดูแล้ว", "Viewed") : tr("ยังไม่ดู", "Unviewed")}
                 </Text>
                 <Ionicons
                   name="swap-horizontal"
@@ -2358,7 +2402,7 @@ export default function ItemDetailScreen() {
                     { color: isSeen ? ink.successText : theme.accentText },
                   ]}
                 >
-                  {isSeen ? "ดูแล้ว" : "ยังไม่ดู"}
+                  {isSeen ? tr("ดูแล้ว", "Viewed") : tr("ยังไม่ดู", "Unviewed")}
                 </Text>
               </View>
             )}
@@ -2473,14 +2517,14 @@ export default function ItemDetailScreen() {
             <View style={styles.rowBetween}>
               <View style={styles.inlineIconRow}>
                 <Ionicons name="chatbubble-ellipses-outline" size={17} color={theme.accentText} />
-                <Text style={styles.engagementTitle}>ความคิดเห็นและปฏิกิริยา</Text>
+                <Text style={styles.engagementTitle}>{tr("ความคิดเห็นและปฏิกิริยา", "Comments & Reactions")}</Text>
                 <View style={styles.engagementCountBadge}>
                   <Text style={styles.engagementCountText}>{engCommentCount}</Text>
                 </View>
               </View>
               {engIsViewer ? (
                 <View style={styles.viewerBadgePill}>
-                  <Text style={styles.viewerBadgeText}>สิทธิ์ดูอย่างเดียว</Text>
+                  <Text style={styles.viewerBadgeText}>{tr("สิทธิ์ดูอย่างเดียว", "View only")}</Text>
                 </View>
               ) : null}
             </View>
@@ -2493,7 +2537,7 @@ export default function ItemDetailScreen() {
                   hitSlop={6}
                   onPress={() => item?.id && void loadItemEngagement(item.id, item)}
                 >
-                  <Text style={styles.engagementRetryBtnText}>ลองใหม่</Text>
+                  <Text style={styles.engagementRetryBtnText}>{tr("ลองใหม่", "Retry")}</Text>
                 </Pressable>
               </View>
             ) : null}
@@ -2543,7 +2587,7 @@ export default function ItemDetailScreen() {
                 <Pressable
                   disabled={engControlsDisabled}
                   style={styles.reactionAddBtn}
-                  accessibilityLabel="เลือกอิโมจิเพิ่มเติม"
+                  accessibilityLabel={tr("เลือกอิโมจิเพิ่มเติม", "Choose more emoji")}
                   onPress={() => setEmojiPickerOpen(true)}
                 >
                   <Ionicons name="add" size={18} color={ink.inkSecondary} />
@@ -2554,16 +2598,16 @@ export default function ItemDetailScreen() {
             {/* Comment List */}
             {engHasMoreComments ? (
               <Text style={styles.engagementHint}>
-                แสดง 500 ความคิดเห็นล่าสุดจากทั้งหมด {engCommentCount} รายการ
+                {tr(`แสดง 500 ความคิดเห็นล่าสุดจากทั้งหมด ${engCommentCount} รายการ`, `Showing latest 500 of ${engCommentCount} comments`)}
               </Text>
             ) : null}
             {engComments.length === 0 ? (
               <Text style={styles.engagementHint}>
                 {engCanComment
                   ? engIsShared
-                    ? "ยังไม่มีความคิดเห็น · เริ่มคุยกับเพื่อนในโฟลเดอร์ได้เลย"
-                    : "ยังไม่มีความคิดเห็น · เขียนโน้ตหรือความคิดเห็นบนโพสต์นี้ได้เลย"
-                  : "ยังไม่มีความคิดเห็น"}
+                    ? tr("ยังไม่มีความคิดเห็น · เริ่มคุยกับเพื่อนในโฟลเดอร์ได้เลย", "No comments yet · Start a conversation in this folder")
+                    : tr("ยังไม่มีความคิดเห็น · เขียนโน้ตหรือความคิดเห็นบนโพสต์นี้ได้เลย", "No comments yet · Write a note or comment on this post")
+                  : tr("ยังไม่มีความคิดเห็น", "No comments yet")}
               </Text>
             ) : (
               <View style={styles.commentListWrap}>
@@ -2579,11 +2623,11 @@ export default function ItemDetailScreen() {
                       <View style={styles.commentBubble}>
                         <View style={styles.commentHeadRow}>
                           <Text style={styles.commentAuthor} numberOfLines={1}>
-                            {c.author_name || "สมาชิก"}
+                            {c.author_name || tr("สมาชิก", "Member")}
                           </Text>
                           <Text style={styles.commentTime}>
                             {formatMobileRelativeTime(c.created_at)}
-                            {c.edited_at ? " · แก้ไขแล้ว" : ""}
+                            {c.edited_at ? tr(" · แก้ไขแล้ว", " · Edited") : ""}
                           </Text>
                           <View style={styles.commentActions}>
                             {c.can_edit ? (
@@ -2591,7 +2635,7 @@ export default function ItemDetailScreen() {
                                 disabled={isEngLoading}
                                 style={styles.commentIconBtn}
                                 hitSlop={8}
-                                accessibilityLabel="แก้ไขความคิดเห็น"
+                                accessibilityLabel={tr("แก้ไขความคิดเห็น", "Edit comment")}
                                 onPress={() => {
                                   setEditCommentTarget(c);
                                   setEditCommentDraft(c.body);
@@ -2605,7 +2649,7 @@ export default function ItemDetailScreen() {
                                 disabled={isEngLoading}
                                 style={styles.commentIconBtn}
                                 hitSlop={8}
-                                accessibilityLabel="ลบความคิดเห็น"
+                                accessibilityLabel={tr("ลบความคิดเห็น", "Delete comment")}
                                 onPress={() => handleDeleteComment(c)}
                               >
                                 <Ionicons name="trash-outline" size={14} color={ink.dangerText} />
@@ -2626,7 +2670,7 @@ export default function ItemDetailScreen() {
               <View style={styles.commentComposerRow}>
                 <TextInput
                   style={styles.commentComposerInput}
-                  placeholder={engIsShared ? "แสดงความคิดเห็นในโฟลเดอร์แชร์..." : "เขียนความคิดเห็นบนโพสต์นี้..."}
+                  placeholder={engIsShared ? tr("แสดงความคิดเห็นในโฟลเดอร์แชร์...", "Comment in shared folder...") : tr("เขียนความคิดเห็นบนโพสต์นี้...", "Write a comment on this post...")}
                   placeholderTextColor={ink.inkSecondary}
                   editable={!engControlsDisabled}
                   multiline
@@ -2644,24 +2688,24 @@ export default function ItemDetailScreen() {
                   onPress={() => void handleSubmitComment()}
                 >
                   <Text style={styles.commentSendBtnText}>
-                    {busy === "comment" ? "..." : "ส่ง"}
+                    {busy === "comment" ? "..." : tr("ส่ง", "Send")}
                   </Text>
                 </Pressable>
               </View>
             ) : (
               <View style={styles.commentReadonlyBanner}>
                 <Text style={styles.commentReadonlyText}>
-                  คุณมีสิทธิ์ดูอย่างเดียว · ไม่สามารถแสดงความคิดเห็นหรือกดปฏิกิริยาได้
+                  {tr("คุณมีสิทธิ์ดูอย่างเดียว · ไม่สามารถแสดงความคิดเห็นหรือกดปฏิกิริยาได้", "You have view-only access · You cannot comment or react")}
                 </Text>
               </View>
             )}
           </View>
 
           {isEngLoading ? (
-            <View style={styles.engagementLoadingOverlay} accessibilityLabel="กำลังโหลดความคิดเห็น">
+            <View style={styles.engagementLoadingOverlay} accessibilityLabel={tr("กำลังโหลดความคิดเห็น", "Loading comments")}>
               <View style={styles.engagementLoadingPill}>
                 <ActivityIndicator size="small" color={theme.accent} />
-                <Text style={styles.engagementLoadingText}>กำลังโหลดความคิดเห็น...</Text>
+                <Text style={styles.engagementLoadingText}>{tr("กำลังโหลดความคิดเห็น...", "Loading comments...")}</Text>
               </View>
             </View>
           ) : null}
@@ -2678,7 +2722,7 @@ export default function ItemDetailScreen() {
           onPress={() => openExternalUrlSafe(item.url)}
         >
           <Text style={styles.stickyOpenBtnText}>
-            {videoPreviewMode === "sheet" ? "เปิดลิงก์ใน Safari Sheet" : "เปิดลิงก์ต้นฉบับ"}
+            {videoPreviewMode === "sheet" ? tr("เปิดลิงก์ใน Safari Sheet", "Open link in Safari Sheet") : tr("เปิดลิงก์ต้นฉบับ", "Open original link")}
           </Text>
         </Pressable>
       </View>
@@ -2697,10 +2741,10 @@ export default function ItemDetailScreen() {
         >
           <View style={styles.dialogCard}>
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.dialogTitle}>แก้ไขความคิดเห็น</Text>
+              <Text style={styles.dialogTitle}>{tr("แก้ไขความคิดเห็น", "Edit comment")}</Text>
               <TextInput
                 style={[styles.dialogTextArea, { marginTop: 12 }]}
-                placeholder="พิมพ์ความคิดเห็น..."
+                placeholder={tr("พิมพ์ความคิดเห็น...", "Type a comment...")}
                 placeholderTextColor={ink.inkSecondary}
                 multiline
                 maxLength={1000}
@@ -2712,7 +2756,7 @@ export default function ItemDetailScreen() {
                   style={styles.dialogOutlineBtn}
                   onPress={() => setEditCommentTarget(null)}
                 >
-                  <Text style={styles.dialogOutlineBtnText}>ยกเลิก</Text>
+                  <Text style={styles.dialogOutlineBtnText}>{tr("ยกเลิก", "Cancel")}</Text>
                 </Pressable>
                 <Pressable
                   style={[styles.dialogRedBtn, { backgroundColor: theme.accent }]}
@@ -2720,7 +2764,7 @@ export default function ItemDetailScreen() {
                   onPress={() => void handleSaveEditedComment()}
                 >
                   <Text style={styles.dialogRedBtnText}>
-                    {busy === "editComment" ? "กำลังบันทึก..." : "บันทึก"}
+                    {busy === "editComment" ? tr("กำลังบันทึก...", "Saving...") : tr("บันทึก", "Save")}
                   </Text>
                 </Pressable>
               </View>
@@ -2744,7 +2788,7 @@ export default function ItemDetailScreen() {
           <View style={[styles.sheetCard, { paddingBottom: Math.max(20, insets.bottom + 12) }]}>
             <View style={styles.sheetDragBar} />
             <View style={styles.rowBetween}>
-              <Text style={styles.dialogTitle}>เลือกอิโมจิ</Text>
+              <Text style={styles.dialogTitle}>{tr("เลือกอิโมจิ", "Choose emoji")}</Text>
               <Pressable style={styles.closeRoundBtn} onPress={() => setEmojiPickerOpen(false)}>
                 <Ionicons name="close" size={20} color={ink.inkSecondary} />
               </Pressable>
@@ -2806,7 +2850,7 @@ export default function ItemDetailScreen() {
             <View style={styles.emojiCustomRow}>
               <TextInput
                 style={styles.emojiCustomInput}
-                placeholder="หรือพิมพ์อิโมจิจากคีย์บอร์ด เช่น 🧋"
+                placeholder={tr("หรือพิมพ์อิโมจิจากคีย์บอร์ด เช่น 🧋", "Or type an emoji from keyboard e.g. 🧋")}
                 placeholderTextColor={ink.inkSecondary}
                 maxLength={16}
                 value={customEmojiInput}
@@ -2817,13 +2861,13 @@ export default function ItemDetailScreen() {
                 onPress={() => {
                   const picked = extractFirstStandardEmoji(customEmojiInput);
                   if (!picked) {
-                    Alert.alert("อิโมจิไม่ถูกต้อง", "กรุณาใส่อิโมจิมาตรฐาน 1 ตัว");
+                    Alert.alert(tr("อิโมจิไม่ถูกต้อง", "Invalid emoji"), tr("กรุณาใส่อิโมจิมาตรฐาน 1 ตัว", "Please enter 1 standard emoji"));
                     return;
                   }
                   void handleToggleReaction(picked);
                 }}
               >
-                <Text style={styles.emojiCustomSubmitText}>เพิ่ม</Text>
+                <Text style={styles.emojiCustomSubmitText}>{tr("เพิ่ม", "Add")}</Text>
               </Pressable>
             </View>
           </View>
@@ -2843,17 +2887,17 @@ export default function ItemDetailScreen() {
         >
           <View style={styles.dialogCard}>
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.dialogTitle}>แก้ไขชื่อลิงก์</Text>
+              <Text style={styles.dialogTitle}>{tr("แก้ไขชื่อลิงก์", "Edit link title")}</Text>
               <TextInput
                 style={[styles.dialogInput, { marginTop: 12 }]}
-                placeholder="กรอกชื่อลิงก์..."
+                placeholder={tr("กรอกชื่อลิงก์...", "Enter link title...")}
                 placeholderTextColor={ink.inkSecondary}
                 value={titleDraft}
                 onChangeText={setTitleDraft}
               />
               <View style={[styles.dialogActions, { marginTop: 12 }]}>
                 <Pressable style={styles.dialogOutlineBtn} onPress={() => setTitleModalOpen(false)}>
-                  <Text style={styles.dialogOutlineBtnText}>ยกเลิก</Text>
+                  <Text style={styles.dialogOutlineBtnText}>{tr("ยกเลิก", "Cancel")}</Text>
                 </Pressable>
                 <Pressable
                   style={[styles.dialogRedBtn, { backgroundColor: theme.accent }]}
@@ -2861,7 +2905,7 @@ export default function ItemDetailScreen() {
                   onPress={() => void handleSaveTitle()}
                 >
                   <Text style={styles.dialogRedBtnText}>
-                    {busy === "title" ? "กำลังบันทึก..." : "บันทึก"}
+                    {busy === "title" ? tr("กำลังบันทึก...", "Saving...") : tr("บันทึก", "Save")}
                   </Text>
                 </Pressable>
               </View>
@@ -2883,10 +2927,10 @@ export default function ItemDetailScreen() {
         >
           <View style={styles.dialogCard}>
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.dialogTitle}>แก้ไขโน้ต</Text>
+              <Text style={styles.dialogTitle}>{tr("แก้ไขโน้ต", "Edit note")}</Text>
               <TextInput
                 style={[styles.dialogTextArea, { marginTop: 12 }]}
-                placeholder="กลับมาเปิดลิงก์นี้ช่วงวันหยุด..."
+                placeholder={tr("กลับมาเปิดลิงก์นี้ช่วงวันหยุด...", "Revisit this link on the weekend...")}
                 placeholderTextColor={ink.inkSecondary}
                 multiline
                 value={noteDraft}
@@ -2894,7 +2938,7 @@ export default function ItemDetailScreen() {
               />
               <View style={[styles.dialogActions, { marginTop: 12 }]}>
                 <Pressable style={styles.dialogOutlineBtn} onPress={() => setNoteModalOpen(false)}>
-                  <Text style={styles.dialogOutlineBtnText}>ยกเลิก</Text>
+                  <Text style={styles.dialogOutlineBtnText}>{tr("ยกเลิก", "Cancel")}</Text>
                 </Pressable>
                 <Pressable
                   style={[styles.dialogRedBtn, { backgroundColor: theme.accent }]}
@@ -2902,7 +2946,7 @@ export default function ItemDetailScreen() {
                   onPress={() => void handleSaveEdits(noteDraft, activeTags)}
                 >
                   <Text style={styles.dialogRedBtnText}>
-                    {busy === "save" ? "กำลังบันทึก..." : "บันทึก"}
+                    {busy === "save" ? tr("กำลังบันทึก...", "Saving...") : tr("บันทึก", "Save")}
                   </Text>
                 </Pressable>
               </View>
@@ -2924,16 +2968,16 @@ export default function ItemDetailScreen() {
         >
           <View style={styles.dialogCard}>
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.dialogTitle}>เพิ่มแท็ก</Text>
+              <Text style={styles.dialogTitle}>{tr("เพิ่มแท็ก", "Add tag")}</Text>
               <TextInput
                 style={[styles.dialogInput, { marginTop: 12 }]}
-                placeholder="เช่น อ่านทีหลัง"
+                placeholder={tr("เช่น อ่านทีหลัง", "e.g. readlater")}
                 placeholderTextColor={ink.inkSecondary}
                 value={tagDraft}
                 onChangeText={setTagDraft}
               />
               <View style={[styles.quickTagsRow, { marginTop: 12 }]}>
-                {QUICK_TAG_SUGGESTIONS.map((qt) => (
+                {(lang === "en" ? QUICK_TAG_SUGGESTIONS_EN : QUICK_TAG_SUGGESTIONS_TH).map((qt) => (
                   <Pressable
                     key={qt}
                     style={styles.quickTagChip}
@@ -2949,7 +2993,7 @@ export default function ItemDetailScreen() {
               </View>
               <View style={[styles.dialogActions, { marginTop: 12 }]}>
                 <Pressable style={styles.dialogOutlineBtn} onPress={() => setTagModalOpen(false)}>
-                  <Text style={styles.dialogOutlineBtnText}>ยกเลิก</Text>
+                  <Text style={styles.dialogOutlineBtnText}>{tr("ยกเลิก", "Cancel")}</Text>
                 </Pressable>
                 <Pressable
                   style={[styles.dialogRedBtn, { backgroundColor: theme.accent }]}
@@ -2964,7 +3008,7 @@ export default function ItemDetailScreen() {
                     void handleSaveEdits(note, merged);
                   }}
                 >
-                  <Text style={styles.dialogRedBtnText}>เพิ่มแท็ก</Text>
+                  <Text style={styles.dialogRedBtnText}>{tr("เพิ่มแท็ก", "Add tag")}</Text>
                 </Pressable>
               </View>
             </ScrollView>
@@ -2981,15 +3025,15 @@ export default function ItemDetailScreen() {
       >
         <View style={styles.dialogBackdrop}>
           <View style={styles.dialogCard}>
-            <Text style={styles.dialogTitle}>ยืนยันการสรุปด้วย AI</Text>
+            <Text style={styles.dialogTitle}>{tr("ยืนยันการสรุปด้วย AI", "Confirm AI Summary")}</Text>
             <View style={styles.aiNoticeBox}>
               <Text style={styles.aiNoticeText}>
-                ผู้ให้บริการ AI ที่คุณเชื่อมต่อจะประมวลผลเนื้อหาต้นฉบับ โดยใช้โควตาหรือ Token ของคุณ (คำอธิบายต้นฉบับจะยังคงแสดงครบเหมือนเดิม)
+                {tr("ผู้ให้บริการ AI ที่คุณเชื่อมต่อจะประมวลผลเนื้อหาต้นฉบับ โดยใช้โควตาหรือ Token ของคุณ (คำอธิบายต้นฉบับจะยังคงแสดงครบเหมือนเดิม)", "Your connected AI provider will process the original content using your quota or token (the original description will remain intact).")}
               </Text>
             </View>
             <View style={styles.dialogActions}>
               <Pressable style={styles.dialogOutlineBtn} onPress={() => setAiConfirmOpen(false)}>
-                <Text style={styles.dialogOutlineBtnText}>ยกเลิก</Text>
+                <Text style={styles.dialogOutlineBtnText}>{tr("ยกเลิก", "Cancel")}</Text>
               </Pressable>
               <Pressable
                 style={[styles.dialogRedBtn, { backgroundColor: theme.accent }]}
@@ -2999,7 +3043,7 @@ export default function ItemDetailScreen() {
                   void handleAiSummarize();
                 }}
               >
-                <Text style={styles.dialogRedBtnText}>ยืนยัน</Text>
+                <Text style={styles.dialogRedBtnText}>{tr("ยืนยัน", "Confirm")}</Text>
               </Pressable>
             </View>
           </View>
@@ -3023,7 +3067,7 @@ export default function ItemDetailScreen() {
             <View style={styles.rowBetween}>
               <View style={styles.inlineIconRow}>
                 <Ionicons name="time-outline" size={18} color={ink.inkPrimary} />
-                <Text style={styles.dialogTitle}>ตั้งเตือน</Text>
+                <Text style={styles.dialogTitle}>{tr("ตั้งเตือน", "Set Reminder")}</Text>
               </View>
               <Pressable hitSlop={8} onPress={() => setReminderModalOpen(false)}>
                 <Ionicons name="close" size={20} color={ink.inkSecondary} />
@@ -3032,28 +3076,28 @@ export default function ItemDetailScreen() {
 
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               {/* 1-Tap Quick Presets */}
-              <Text style={styles.remSectionMiniLabel}>ทางลัดด่วน</Text>
+              <Text style={styles.remSectionMiniLabel}>{tr("ทางลัดด่วน", "Quick presets")}</Text>
               <View style={styles.reminderGrid}>
                 <Pressable
                   style={styles.remOptionChip}
                   disabled={busy === "rem"}
                   onPress={() => void handleQuickReminder(2, null)}
                 >
-                  <Text style={styles.remOptionText}>อีก 2 ชม.</Text>
+                  <Text style={styles.remOptionText}>{tr("อีก 2 ชม.", "In 2 hrs")}</Text>
                 </Pressable>
                 <Pressable
                   style={styles.remOptionChip}
                   disabled={busy === "rem"}
                   onPress={() => void handleQuickReminder(24, null)}
                 >
-                  <Text style={styles.remOptionText}>พรุ่งนี้เวลานี้</Text>
+                  <Text style={styles.remOptionText}>{tr("พรุ่งนี้เวลานี้", "Tomorrow same time")}</Text>
                 </Pressable>
                 <Pressable
                   style={styles.remOptionChip}
                   disabled={busy === "rem"}
                   onPress={() => void handleQuickReminder(72, null)}
                 >
-                  <Text style={styles.remOptionText}>อีก 3 วัน</Text>
+                  <Text style={styles.remOptionText}>{tr("อีก 3 วัน", "In 3 days")}</Text>
                 </Pressable>
               </View>
 
@@ -3076,7 +3120,7 @@ export default function ItemDetailScreen() {
 
               {/* Day-of-Week Header + Day Cells */}
               <View style={styles.calGrid}>
-                {["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"].map((dow) => (
+                {(lang === "en" ? ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] : ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"]).map((dow) => (
                   <View key={dow} style={styles.calDowCell}>
                     <Text style={styles.calDowText}>{dow}</Text>
                   </View>
@@ -3112,7 +3156,7 @@ export default function ItemDetailScreen() {
               </View>
 
               {/* Time HH:MM Selector */}
-              <Text style={styles.remSectionMiniLabel}>เลือกเวลา (HH:MM)</Text>
+              <Text style={styles.remSectionMiniLabel}>{tr("เลือกเวลา (HH:MM)", "Select time (HH:MM)")}</Text>
               <View style={styles.timePresetRow}>
                 {[
                   { h: "09", m: "00" },
@@ -3191,14 +3235,14 @@ export default function ItemDetailScreen() {
               </View>
 
               {/* Repeat Interval */}
-              <Text style={styles.remSectionMiniLabel}>ทำซ้ำ</Text>
+              <Text style={styles.remSectionMiniLabel}>{tr("ทำซ้ำ", "Repeat")}</Text>
               <View style={styles.reminderGrid}>
                 {(
                   [
-                    { label: "ครั้งเดียว", days: null },
-                    { label: "ทุกวัน", days: 1 },
-                    { label: "ทุก 3 วัน", days: 3 },
-                    { label: "ทุก 7 วัน", days: 7 },
+                    { label: tr("ครั้งเดียว", "Once"), days: null },
+                    { label: tr("ทุกวัน", "Every day"), days: 1 },
+                    { label: tr("ทุก 3 วัน", "Every 3 days"), days: 3 },
+                    { label: tr("ทุก 7 วัน", "Every 7 days"), days: 7 },
                   ] as const
                 ).map((opt) => {
                   const active = remRepeatDays === opt.days;
@@ -3231,7 +3275,7 @@ export default function ItemDetailScreen() {
                   disabled={busy === "rem"}
                   onPress={() => void handleClearReminder()}
                 >
-                  <Text style={styles.remDeleteBtnText}>ลบเตือน</Text>
+                  <Text style={styles.remDeleteBtnText}>{tr("ลบเตือน", "Delete")}</Text>
                 </Pressable>
                 <Pressable
                   style={[styles.remSaveBtn, { backgroundColor: theme.accent }, busy === "rem" && { opacity: 0.7 }]}
@@ -3239,7 +3283,7 @@ export default function ItemDetailScreen() {
                   onPress={() => void handleSaveCustomReminder()}
                 >
                   <Text style={styles.remSaveBtnText}>
-                    {busy === "rem" ? "กำลังบันทึก..." : "ตั้งเตือน"}
+                    {busy === "rem" ? tr("กำลังบันทึก...", "Saving...") : tr("ตั้งเตือน", "Set reminder")}
                   </Text>
                 </Pressable>
               </View>
@@ -3263,18 +3307,45 @@ export default function ItemDetailScreen() {
             <Pressable style={styles.lightboxCloseBtn} onPress={() => setLightboxOpen(false)}>
               <View style={styles.inlineIconRow}>
                 <Ionicons name="close" size={15} color="#FFFFFF" />
-                <Text style={styles.lightboxCloseText}>ปิด</Text>
+                <Text style={styles.lightboxCloseText}>{tr("ปิด", "Close")}</Text>
               </View>
             </Pressable>
           </View>
 
           <View style={styles.lightboxStage}>
-            {activeSlideUri ? (
-              <Image
-                source={{ uri: activeSlideUri }}
-                style={styles.lightboxImage}
-                resizeMode="contain"
-              />
+            {activeSlideUri && !failedSlideUris[activeSlideUri] ? (
+              <>
+                <Image
+                  key={activeSlideUri}
+                  source={{ uri: activeSlideUri }}
+                  style={styles.lightboxImage}
+                  resizeMode="contain"
+                  onLoadStart={() => setSlideLoading(true)}
+                  onLoadEnd={() => setSlideLoading(false)}
+                  onError={() => handleSlideImageError(activeSlideUri)}
+                />
+                {slideLoading ? (
+                  <View style={styles.slideLoadingOverlay}>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  </View>
+                ) : null}
+              </>
+            ) : activeSlideUri ? (
+              <View style={styles.slideFallbackBox}>
+                <Ionicons name="image-outline" size={32} color="#CBD5E1" />
+                <Text style={[styles.slideFallbackText, { color: "#E2E8F0" }]}>
+                  {tr("ไม่สามารถโหลดรูปภาพนี้ได้", "Unable to load this image")}
+                </Text>
+                <Pressable
+                  style={[styles.slideFallbackBtn, { backgroundColor: theme.accent }]}
+                  onPress={() => openExternalUrlSafe(item.url)}
+                >
+                  <Text style={styles.slideFallbackBtnText}>
+                    {tr("เปิดดูในโพสต์ต้นฉบับ", "Open in original post")}
+                  </Text>
+                  <Ionicons name="open-outline" size={13} color="#FFFFFF" />
+                </Pressable>
+              </View>
             ) : null}
             {totalSlides > 1 ? (
               <>
@@ -3403,6 +3474,38 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
     mediaFill: {
       width: "100%",
       height: "100%",
+    },
+    slideLoadingOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "rgba(15, 23, 42, 0.14)",
+    },
+    slideFallbackBox: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 20,
+      gap: 10,
+    },
+    slideFallbackText: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: ink.inkSecondary,
+      textAlign: "center",
+    },
+    slideFallbackBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+    },
+    slideFallbackBtnText: {
+      color: "#FFFFFF",
+      fontSize: 12,
+      fontWeight: "700",
     },
     videoFallbackPoster: {
       width: "100%",

@@ -8,6 +8,9 @@ import {
   syncLocalRemindersWithOs,
   type ReminderInput,
 } from "./notifications";
+import { getCachedLanguage, pickMobileLang } from "./i18n";
+
+const _apiTr = (th: string, en: string) => pickMobileLang(getCachedLanguage(), th, en);
 import {
   classifyQueueFlushStatus,
   beginAuthLogin,
@@ -332,7 +335,7 @@ export async function loginWithPassword(email: string, password: string): Promis
       const errDesc =
         (typeof data?.error_description === "string" && data.error_description) ||
         (typeof data?.msg === "string" && data.msg) ||
-        "อีเมลหรือรหัสผ่านไม่ถูกต้อง";
+        _apiTr("อีเมลหรือรหัสผ่านไม่ถูกต้อง", "Incorrect email or password");
       return { ok: false, status: resp.status, data: null, error: errDesc };
     }
     const rawUser = data?.user as JsonRecord | undefined;
@@ -350,15 +353,15 @@ export async function loginWithPassword(email: string, password: string): Promis
         : null,
     };
     if (isAuthEpochStale(authEpoch)) {
-      return { ok: false, status: 409, data: null, error: "ออกจากระบบหรือสลับบัญชีระหว่างเข้าสู่ระบบ" };
+      return { ok: false, status: 409, data: null, error: _apiTr("ออกจากระบบหรือสลับบัญชีระหว่างเข้าสู่ระบบ", "Signed out or switched account during sign-in") };
     }
     const saved = await saveSession(session, authEpoch);
     if (!saved) {
-      return { ok: false, status: 409, data: null, error: "ออกจากระบบหรือสลับบัญชีระหว่างบันทึกเซสชัน" };
+      return { ok: false, status: 409, data: null, error: _apiTr("ออกจากระบบหรือสลับบัญชีระหว่างบันทึกเซสชัน", "Signed out or switched account while saving session") };
     }
     return { ok: true, status: resp.status, data: session };
   } catch (err: unknown) {
-    return { ok: false, status: 0, data: null, error: getErrorMessage(err, "เชื่อมต่อไม่ได้") };
+    return { ok: false, status: 0, data: null, error: getErrorMessage(err, _apiTr("เชื่อมต่อไม่ได้", "Connection failed")) };
   }
 }
 
@@ -386,13 +389,13 @@ export async function signupWithPassword(
       const errMsg =
         (typeof data?.msg === "string" && data.msg) ||
         (typeof data?.error_description === "string" && data.error_description) ||
-        "สมัครสมาชิกไม่สำเร็จ";
+        _apiTr("สมัครสมาชิกไม่สำเร็จ", "Sign-up failed");
       return { ok: false, status: resp.status, data, error: errMsg };
     }
     const accessToken = typeof data?.access_token === "string" ? data.access_token : "";
     if (accessToken) {
       if (isAuthEpochStale(authEpoch)) {
-        return { ok: false, status: 409, data: null, error: "ออกจากระบบหรือสลับบัญชีระหว่างสมัครสมาชิก" };
+        return { ok: false, status: 409, data: null, error: _apiTr("ออกจากระบบหรือสลับบัญชีระหว่างสมัครสมาชิก", "Signed out or switched account during sign-up") };
       }
       const rawUser = data?.user as JsonRecord | undefined;
       const saved = await saveSession(
@@ -409,12 +412,12 @@ export async function signupWithPassword(
         authEpoch,
       );
       if (!saved) {
-        return { ok: false, status: 409, data: null, error: "ออกจากระบบหรือสลับบัญชีระหว่างบันทึกเซสชัน" };
+        return { ok: false, status: 409, data: null, error: _apiTr("ออกจากระบบหรือสลับบัญชีระหว่างบันทึกเซสชัน", "Signed out or switched account while saving session") };
       }
     }
     return { ok: true, status: resp.status, data };
   } catch (err: unknown) {
-    return { ok: false, status: 0, data: null, error: getErrorMessage(err, "เชื่อมต่อไม่ได้") };
+    return { ok: false, status: 0, data: null, error: getErrorMessage(err, _apiTr("เชื่อมต่อไม่ได้", "Connection failed")) };
   }
 }
 
@@ -437,7 +440,7 @@ export async function completeOAuthWithTokens(
   const cleanAccess = String(accessToken || "").trim();
   const cleanRefresh = String(refreshToken || "").trim();
   if (!cleanAccess) {
-    return { ok: false, status: 400, data: null, error: "ไม่พบ Access Token จาก Google" };
+    return { ok: false, status: 400, data: null, error: _apiTr("ไม่พบ Access Token จาก Google", "Google Access Token not found") };
   }
 
   const cached = _tokenCompletionResults.get(cleanAccess);
@@ -481,7 +484,7 @@ export async function completeOAuthWithTokens(
       // Non-fatal: save token session and let /api/workspace hydrate profile
     }
     if (isAuthEpochStale(authEpoch)) {
-      return { ok: false, status: 409, data: null, error: "ออกจากระบบหรือสลับบัญชีระหว่างยืนยันตัวตน" };
+      return { ok: false, status: 409, data: null, error: _apiTr("ออกจากระบบหรือสลับบัญชีระหว่างยืนยันตัวตน", "Signed out or switched account during authentication") };
     }
     const session: StoredSession = {
       access_token: cleanAccess,
@@ -490,7 +493,7 @@ export async function completeOAuthWithTokens(
     };
     const saved = await saveSession(session, authEpoch);
     if (!saved) {
-      return { ok: false, status: 409, data: null, error: "ออกจากระบบหรือสลับบัญชีระหว่างบันทึกเซสชัน" };
+      return { ok: false, status: 409, data: null, error: _apiTr("ออกจากระบบหรือสลับบัญชีระหว่างบันทึกเซสชัน", "Signed out or switched account while saving session") };
     }
     recordAuthDebugEvent("oauth_session_saved", userObj?.email || "token_ready");
     const res: ApiResult<StoredSession> = { ok: true, status: 200, data: session };
@@ -511,7 +514,7 @@ export async function completeOAuthWithTokens(
 export async function exchangeOAuthCode(code: string): Promise<ApiResult<StoredSession>> {
   const cleanCode = String(code || "").trim();
   if (!cleanCode) {
-    return { ok: false, status: 400, data: null, error: "ไม่พบ Authorization Code จาก Google" };
+    return { ok: false, status: 400, data: null, error: _apiTr("ไม่พบ Authorization Code จาก Google", "Google Authorization Code not found") };
   }
 
   const cached = _codeExchangeResults.get(cleanCode);
@@ -552,12 +555,12 @@ export async function exchangeOAuthCode(code: string): Promise<ApiResult<StoredS
           (typeof data?.error_description === "string" && data.error_description) ||
           (typeof data?.msg === "string" && data.msg) ||
           (typeof data?.error === "string" && data.error) ||
-          "แลกรหัสยืนยันตัวตน Google ไม่สำเร็จ";
+          _apiTr("แลกรหัสยืนยันตัวตน Google ไม่สำเร็จ", "Failed to exchange Google authorization code");
         recordAuthDebugEvent("pkce_exchange_fail", `HTTP ${resp.status}: ${errMsg}`);
         return { ok: false, status: resp.status, data: null, error: errMsg };
       }
       if (isAuthEpochStale(authEpoch)) {
-        return { ok: false, status: 409, data: null, error: "ออกจากระบบหรือสลับบัญชีระหว่างแลกรหัส Google" };
+        return { ok: false, status: 409, data: null, error: _apiTr("ออกจากระบบหรือสลับบัญชีระหว่างแลกรหัส Google", "Signed out or switched account while exchanging Google code") };
       }
       const rawUser = data?.user as JsonRecord | undefined;
       const rawMeta = rawUser?.user_metadata as JsonRecord | undefined;
@@ -577,14 +580,14 @@ export async function exchangeOAuthCode(code: string): Promise<ApiResult<StoredS
       };
       const saved = await saveSession(session, authEpoch);
       if (!saved) {
-        return { ok: false, status: 409, data: null, error: "ออกจากระบบหรือสลับบัญชีระหว่างบันทึกเซสชัน" };
+        return { ok: false, status: 409, data: null, error: _apiTr("ออกจากระบบหรือสลับบัญชีระหว่างบันทึกเซสชัน", "Signed out or switched account while saving session") };
       }
       recordAuthDebugEvent("pkce_exchange_ok", session.user?.email || "authenticated");
       const res: ApiResult<StoredSession> = { ok: true, status: resp.status, data: session };
       _codeExchangeResults.set(cleanCode, { res, at: Date.now() });
       return res;
     } catch (err: unknown) {
-      const msg = getErrorMessage(err, "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ยืนยันตัวตนได้");
+      const msg = getErrorMessage(err, _apiTr("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ยืนยันตัวตนได้", "Unable to connect to authentication server"));
       recordAuthDebugEvent("pkce_exchange_error", msg);
       return { ok: false, status: 0, data: null, error: msg };
     }
@@ -1272,7 +1275,7 @@ export async function testAiConnection(cfgOverride?: MobileAiConfig): Promise<Ap
 export async function updateProfileDisplayName(displayName: string): Promise<ApiResult<JsonRecord>> {
   const cleanName = displayName.trim();
   if (!cleanName) {
-    return { ok: false, status: 400, data: null, error: "กรุณาระบุชื่อที่ต้องการ" };
+    return { ok: false, status: 400, data: null, error: _apiTr("กรุณาระบุชื่อที่ต้องการ", "Please enter a display name") };
   }
   return apiFetch<JsonRecord>("/api/auth/me", {
     method: "PATCH",
@@ -1283,7 +1286,7 @@ export async function updateProfileDisplayName(displayName: string): Promise<Api
 export async function sendPasswordResetEmail(email: string): Promise<ApiResult<JsonRecord>> {
   const cleanEmail = email.trim();
   if (!cleanEmail) {
-    return { ok: false, status: 400, data: null, error: "กรุณาระบุอีเมล" };
+    return { ok: false, status: 400, data: null, error: _apiTr("กรุณาระบุอีเมล", "Please enter an email") };
   }
   try {
     const resp = await fetch(`${SUPABASE_URL}/auth/v1/recover`, {
@@ -1299,19 +1302,19 @@ export async function sendPasswordResetEmail(email: string): Promise<ApiResult<J
       const errDesc =
         (typeof data?.error_description === "string" && data.error_description) ||
         (typeof data?.msg === "string" && data.msg) ||
-        "ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านได้";
+        _apiTr("ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านได้", "Unable to send password reset link");
       return { ok: false, status: resp.status, data: null, error: errDesc };
     }
     return { ok: true, status: resp.status, data: data ?? {} };
   } catch (err: unknown) {
-    return { ok: false, status: 0, data: null, error: getErrorMessage(err, "เชื่อมต่อไม่ได้") };
+    return { ok: false, status: 0, data: null, error: getErrorMessage(err, _apiTr("เชื่อมต่อไม่ได้", "Connection failed")) };
   }
 }
 
 export async function updateAccountEmail(newEmail: string): Promise<ApiResult<JsonRecord>> {
   const cleanEmail = String(newEmail || "").trim();
   if (!cleanEmail || !cleanEmail.includes("@")) {
-    return { ok: false, status: 400, data: null, error: "กรุณาระบุอีเมลที่ถูกต้อง" };
+    return { ok: false, status: 400, data: null, error: _apiTr("กรุณาระบุอีเมลที่ถูกต้อง", "Please enter a valid email") };
   }
   const startGen = getAuthGeneration();
   const startEpoch = getClearEpoch();
@@ -1319,11 +1322,11 @@ export async function updateAccountEmail(newEmail: string): Promise<ApiResult<Js
     getAuthGeneration() !== startGen || isAuthEpochStale({ expectedClearEpoch: startEpoch });
   await ensureFreshSession(60);
   if (isStaleAuth()) {
-    return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+    return { ok: false, status: 401, data: null, error: _apiTr("สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่", "Account session changed, please try again") };
   }
   let sess = await loadSession().catch(() => null);
   if (isStaleAuth() || !sess?.access_token) {
-    return { ok: false, status: 401, data: null, error: "กรุณาเข้าสู่ระบบใหม่อีกครั้ง" };
+    return { ok: false, status: 401, data: null, error: _apiTr("กรุณาเข้าสู่ระบบใหม่อีกครั้ง", "Please sign in again") };
   }
   try {
     const sendPut = (token: string) =>
@@ -1339,39 +1342,39 @@ export async function updateAccountEmail(newEmail: string): Promise<ApiResult<Js
 
     let resp = await sendPut(sess.access_token);
     if (isStaleAuth()) {
-      return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+      return { ok: false, status: 401, data: null, error: _apiTr("สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่", "Account session changed, please try again") };
     }
     if (resp.status === 401) {
       const outcome = await refreshSessionDetailed();
       if (isStaleAuth()) {
-        return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+        return { ok: false, status: 401, data: null, error: _apiTr("สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่", "Account session changed, please try again") };
       }
       if (outcome === "ok") {
         sess = await loadSession().catch(() => null);
         if (isStaleAuth() || !sess?.access_token) {
-          return { ok: false, status: 401, data: null, error: "กรุณาเข้าสู่ระบบใหม่อีกครั้ง" };
+          return { ok: false, status: 401, data: null, error: _apiTr("กรุณาเข้าสู่ระบบใหม่อีกครั้ง", "Please sign in again") };
         }
         resp = await sendPut(sess.access_token);
         if (isStaleAuth()) {
-          return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+          return { ok: false, status: 401, data: null, error: _apiTr("สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่", "Account session changed, please try again") };
         }
       }
     }
     const data = await parseJsonSafe(resp);
     if (isStaleAuth()) {
-      return { ok: false, status: 401, data: null, error: "สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่" };
+      return { ok: false, status: 401, data: null, error: _apiTr("สถานะผู้ใช้เปลี่ยนไปแล้ว กรุณาลองใหม่", "Account session changed, please try again") };
     }
     if (!resp.ok) {
       const errDesc =
         (typeof data?.error_description === "string" && data.error_description) ||
         (typeof data?.msg === "string" && data.msg) ||
         (typeof data?.message === "string" && data.message) ||
-        "ไม่สามารถอัปเดตอีเมลได้";
+        _apiTr("ไม่สามารถอัปเดตอีเมลได้", "Unable to update email");
       return { ok: false, status: resp.status, data: null, error: errDesc };
     }
     return { ok: true, status: resp.status, data: data ?? { email: cleanEmail } };
   } catch (err: unknown) {
-    return { ok: false, status: 0, data: null, error: getErrorMessage(err, "เชื่อมต่อไม่ได้") };
+    return { ok: false, status: 0, data: null, error: getErrorMessage(err, _apiTr("เชื่อมต่อไม่ได้", "Connection failed")) };
   }
 }
 
@@ -1848,7 +1851,7 @@ export async function submitBetaFeedback(payload: {
   const detail = String(payload.detail || "").trim();
   const combined = [topic, detail].filter(Boolean).join(" — ").trim();
   if (combined.length < 3) {
-    return { ok: false, status: 400, data: null, error: "กรุณาระบุหัวข้อหรือรายละเอียดอย่างน้อย 3 ตัวอักษร" };
+    return { ok: false, status: 400, data: null, error: _apiTr("กรุณาระบุหัวข้อหรือรายละเอียดอย่างน้อย 3 ตัวอักษร", "Please enter at least 3 characters for title or details") };
   }
   const cleanEmail = String(payload.contactEmail || "").trim();
   return apiFetch<JsonRecord>("/api/feedback", {

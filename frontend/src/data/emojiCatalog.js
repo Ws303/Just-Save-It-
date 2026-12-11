@@ -9,6 +9,7 @@ export const EMOJI_PICKER_CATEGORIES = [
   {
     id: "popular",
     label: "ยอดนิยม",
+    labelEn: "Popular",
     emojis: [
       "❤️", "👍", "🔥", "😂", "👀", "🎉", "😍", "🥳", "👏", "💯",
       "✨", "🙌", "🤩", "😭", "😮", "🤔", "🫶", "🙏", "👌", "💥",
@@ -18,6 +19,7 @@ export const EMOJI_PICKER_CATEGORIES = [
   {
     id: "moods",
     label: "อารมณ์",
+    labelEn: "Moods",
     emojis: [
       "😊", "🥰", "😎", "🤗", "🤭", "😌", "😅", "🤣", "🥹", "🥺",
       "😳", "😱", "🤯", "😴", "🤤", "😤", "🫡", "🫠", "🫣", "🤝",
@@ -27,6 +29,7 @@ export const EMOJI_PICKER_CATEGORIES = [
   {
     id: "trip_food",
     label: "อาหาร & ทริป",
+    labelEn: "Food & Travel",
     emojis: [
       "☕", "🧋", "🍜", "🍣", "🍕", "🍔", "🍰", "🥐", "🍺", "🥂",
       "✈️", "🏖️", "🏔️", "🏕️", "🗺️", "📸", "🚗", "🚆", "🏨", "🛍️",
@@ -36,6 +39,7 @@ export const EMOJI_PICKER_CATEGORIES = [
   {
     id: "symbols",
     label: "สัญลักษณ์",
+    labelEn: "Symbols",
     emojis: [
       "📌", "🔖", "🏷️", "⚡", "🌈", "☀️", "🌙", "🌸", "🍒", "🍀",
       "🏆", "🎯", "💎", "🚀", "🔔", "💬", "1️⃣", "2️⃣", "3️⃣", "❓",

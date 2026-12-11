@@ -29,6 +29,8 @@ import type { AppInkPalette, AppTheme } from "../figmaTheme";
 import { parseOAuthCallbackUrl } from "../shareIntent";
 import { loadSession, recordAuthDebugEvent } from "../storage";
 import { useAppColors } from "../useAppColors";
+import { getCachedLanguage, pickMobileLang } from "../i18n";
+import { useI18n } from "../useI18n";
 
 export type ShareSheetLoginStep = "login" | "success" | "forgot" | "forgot_sent";
 
@@ -46,7 +48,7 @@ function extractDisplayDomain(rawUrl: string): string {
     const parsed = new URL(rawUrl.trim());
     return parsed.hostname.replace(/^www\./i, "") || rawUrl;
   } catch {
-    return rawUrl || "ลิงก์ที่แชร์";
+    return rawUrl || pickMobileLang(getCachedLanguage(), "ลิงก์ที่แชร์", "Shared link");
   }
 }
 
@@ -58,6 +60,7 @@ export function ShareSheetLoginModal({
   onOpenApp,
   onReturnToSourceApp,
 }: ShareSheetLoginModalProps) {
+  const { tr } = useI18n();
   const insets = useSafeAreaInsets();
   const { ink, theme, isDark } = useAppColors();
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
@@ -89,7 +92,7 @@ export function ShareSheetLoginModal({
 
   useEffect(() => {
     if (initialError) {
-      setErrorTitle("เข้าสู่ระบบไม่สำเร็จ");
+      setErrorTitle(tr("เข้าสู่ระบบไม่สำเร็จ", "Sign-in failed"));
       setErrorBody(initialError);
     }
   }, [initialError]);
@@ -155,8 +158,8 @@ export function ShareSheetLoginModal({
     if (previewTitle) setSavedTitle(previewTitle);
 
     if (!saveRes.ok) {
-      setErrorTitle("บันทึกลิงก์ไม่สำเร็จ");
-      setErrorBody(saveRes.error || "กรุณาลองใหม่อีกครั้ง");
+      setErrorTitle(tr("บันทึกลิงก์ไม่สำเร็จ", "Failed to save link"));
+      setErrorBody(saveRes.error || tr("กรุณาลองใหม่อีกครั้ง", "Please try again"));
       return;
     }
 
@@ -173,8 +176,8 @@ export function ShareSheetLoginModal({
 
     if (missingEmail || missingPassword) {
       setFieldError({ email: missingEmail, password: missingPassword });
-      setErrorTitle("ข้อมูลเข้าสู่ระบบไม่ครบถ้วน");
-      setErrorBody("กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน\nก่อนดำเนินการต่อ");
+      setErrorTitle(tr("ข้อมูลเข้าสู่ระบบไม่ครบถ้วน", "Incomplete sign-in details"));
+      setErrorBody(tr("กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน\nก่อนดำเนินการต่อ", "Please enter both email and password\nbefore continuing"));
       return;
     }
 
@@ -189,8 +192,8 @@ export function ShareSheetLoginModal({
     if (!res.ok) {
       setBusy(false);
       setFieldError({ email: true, password: true });
-      setErrorTitle("เข้าสู่ระบบไม่สำเร็จ");
-      setErrorBody(res.error || "อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง");
+      setErrorTitle(tr("เข้าสู่ระบบไม่สำเร็จ", "Sign-in failed"));
+      setErrorBody(res.error || tr("อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง", "Incorrect email or password. Please check again."));
       return;
     }
 
@@ -218,7 +221,7 @@ export function ShareSheetLoginModal({
         const parsed = parseOAuthCallbackUrl(result.url);
         if (parsed.error || parsed.errorDescription) {
           setGoogleBusy(false);
-          setErrorTitle("เข้าสู่ระบบด้วย Google ไม่สำเร็จ");
+          setErrorTitle(tr("เข้าสู่ระบบด้วย Google ไม่สำเร็จ", "Google sign-in failed"));
           setErrorBody(parsed.errorDescription || parsed.error);
           return;
         }
@@ -231,8 +234,8 @@ export function ShareSheetLoginModal({
             return;
           }
           setGoogleBusy(false);
-          setErrorTitle("เข้าสู่ระบบด้วย Google ไม่สำเร็จ");
-          setErrorBody(res.error || "บันทึกเซสชัน Google ไม่สำเร็จ");
+          setErrorTitle(tr("เข้าสู่ระบบด้วย Google ไม่สำเร็จ", "Google sign-in failed"));
+          setErrorBody(res.error || tr("บันทึกเซสชัน Google ไม่สำเร็จ", "Failed to save Google session"));
           return;
         }
         if (parsed.code) {
@@ -244,8 +247,8 @@ export function ShareSheetLoginModal({
             return;
           }
           setGoogleBusy(false);
-          setErrorTitle("เข้าสู่ระบบด้วย Google ไม่สำเร็จ");
-          setErrorBody(res.error || "แลกรหัสเข้าสู่ระบบ Google ไม่สำเร็จ (PKCE)");
+          setErrorTitle(tr("เข้าสู่ระบบด้วย Google ไม่สำเร็จ", "Google sign-in failed"));
+          setErrorBody(res.error || tr("แลกรหัสเข้าสู่ระบบ Google ไม่สำเร็จ (PKCE)", "Failed to exchange Google sign-in code (PKCE)"));
           return;
         }
       }
@@ -265,13 +268,13 @@ export function ShareSheetLoginModal({
 
       if (!mountedRef.current) return;
       setGoogleBusy(false);
-      setErrorTitle("เข้าสู่ระบบด้วย Google ไม่สำเร็จ");
-      setErrorBody("ยกเลิกการเข้าสู่ระบบหรือหน้าต่างถูกปิดก่อนเสร็จสิ้น");
+      setErrorTitle(tr("เข้าสู่ระบบด้วย Google ไม่สำเร็จ", "Google sign-in failed"));
+      setErrorBody(tr("ยกเลิกการเข้าสู่ระบบหรือหน้าต่างถูกปิดก่อนเสร็จสิ้น", "Sign-in was cancelled or closed before completion"));
     } catch {
       if (!mountedRef.current) return;
       setGoogleBusy(false);
-      setErrorTitle("เข้าสู่ระบบด้วย Google ไม่สำเร็จ");
-      setErrorBody("ไม่สามารถเปิดหน้าต่างเข้าสู่ระบบ Google ได้");
+      setErrorTitle(tr("เข้าสู่ระบบด้วย Google ไม่สำเร็จ", "Google sign-in failed"));
+      setErrorBody(tr("ไม่สามารถเปิดหน้าต่างเข้าสู่ระบบ Google ได้", "Unable to open Google sign-in window"));
     }
   }
 
@@ -281,8 +284,8 @@ export function ShareSheetLoginModal({
     const targetEmail = forgotEmail.trim();
     if (!targetEmail) {
       setFieldError({ forgot: true });
-      setErrorTitle("กรุณากรอกอีเมล");
-      setErrorBody("กรอกอีเมลที่ใช้ลงทะเบียนเพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่");
+      setErrorTitle(tr("กรุณากรอกอีเมล", "Please enter your email"));
+      setErrorBody(tr("กรอกอีเมลที่ใช้ลงทะเบียนเพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่", "Enter your registered email to receive a password reset link"));
       return;
     }
 
@@ -296,8 +299,8 @@ export function ShareSheetLoginModal({
 
     if (!res.ok) {
       setFieldError({ forgot: true });
-      setErrorTitle("ส่งลิงก์ตั้งรหัสผ่านไม่สำเร็จ");
-      setErrorBody(res.error || "ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านได้");
+      setErrorTitle(tr("ส่งลิงก์ตั้งรหัสผ่านไม่สำเร็จ", "Failed to send reset link"));
+      setErrorBody(res.error || tr("ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านได้", "Unable to send password reset link"));
       return;
     }
 
@@ -319,7 +322,7 @@ export function ShareSheetLoginModal({
             {displayTitle}
           </Text>
           <Text style={styles.linkMeta} numberOfLines={1}>
-            {displayDomain} · ลิงก์ที่แชร์
+            {displayDomain} · {tr("ลิงก์ที่แชร์", "Shared link")}
           </Text>
         </View>
       </View>
@@ -343,7 +346,7 @@ export function ShareSheetLoginModal({
       {/* Dimmed backdrop matching SS1-SS7 */}
       <Pressable style={styles.backdropArea} onPress={anyBusy ? undefined : onClose}>
         <View style={[styles.backdropHeader, { paddingTop: Math.max(16, insets.top + 8) }]}>
-          <Text style={styles.backdropHeaderText}>โพสต์ที่กำลังแชร์</Text>
+          <Text style={styles.backdropHeaderText}>{tr("โพสต์ที่กำลังแชร์", "Post being shared")}</Text>
           <View style={styles.backdropMockCard}>
             <Text style={styles.backdropMockTitle} numberOfLines={1}>
               {displayTitle}
@@ -370,13 +373,13 @@ export function ShareSheetLoginModal({
             >
               {/* Header */}
               <View style={styles.headerRow}>
-                <Text style={styles.headerTitle}>เข้าสู่ระบบ Sherlink</Text>
+                <Text style={styles.headerTitle}>{tr("เข้าสู่ระบบ Sherlink", "Sign in to Sherlink")}</Text>
                 <Pressable hitSlop={10} onPress={anyBusy ? undefined : onClose} style={styles.closeBtn}>
                   <Ionicons name="close" size={22} color={ink.inkSubtle} />
                 </Pressable>
               </View>
               <Text style={styles.subtitle}>
-                กรุณาเข้าสู่ระบบเพื่อบันทึกลิงก์ที่แชร์{"\n"}ลงในบัญชีของคุณ
+                {tr("กรุณาเข้าสู่ระบบเพื่อบันทึกลิงก์ที่แชร์\nลงในบัญชีของคุณ", "Please sign in to save the shared link\nto your account")}
               </Text>
 
               {/* SS3 Error Banner */}
@@ -398,20 +401,20 @@ export function ShareSheetLoginModal({
                       resizeMode="contain"
                     />
                     <Text style={styles.googleBtnText}>
-                      {googleBusy ? "กำลังเชื่อมต่อ Google..." : "ดำเนินการต่อด้วย Google"}
+                      {googleBusy ? tr("กำลังเชื่อมต่อ Google...", "Connecting to Google...") : tr("ดำเนินการต่อด้วย Google", "Continue with Google")}
                     </Text>
                   </Pressable>
 
                   <View style={styles.dividerRow}>
                     <View style={styles.dividerLine} />
-                    <Text style={styles.dividerText}>หรือเข้าสู่ระบบด้วยอีเมล</Text>
+                    <Text style={styles.dividerText}>{tr("หรือเข้าสู่ระบบด้วยอีเมล", "or sign in with email")}</Text>
                     <View style={styles.dividerLine} />
                   </View>
                 </>
               )}
 
               {/* Email Field */}
-              <Text style={styles.fieldLabel}>อีเมล</Text>
+              <Text style={styles.fieldLabel}>{tr("อีเมล", "Email")}</Text>
               <TextInput
                 style={[
                   styles.input,
@@ -433,7 +436,7 @@ export function ShareSheetLoginModal({
               />
 
               {/* Password Field */}
-              <Text style={styles.fieldLabel}>รหัสผ่าน</Text>
+              <Text style={styles.fieldLabel}>{tr("รหัสผ่าน", "Password")}</Text>
               <View
                 style={[
                   styles.passwordWrap,
@@ -442,7 +445,7 @@ export function ShareSheetLoginModal({
               >
                 <TextInput
                   style={styles.passwordInput}
-                  placeholder="กรอกรหัสผ่าน"
+                  placeholder={tr("กรอกรหัสผ่าน", "Enter password")}
                   placeholderTextColor={ink.inkSecondary}
                   secureTextEntry={!showPassword}
                   autoCapitalize="none"
@@ -481,7 +484,7 @@ export function ShareSheetLoginModal({
                     setStep("forgot");
                   }}
                 >
-                  <Text style={styles.forgotText}>ลืมรหัสผ่าน</Text>
+                  <Text style={styles.forgotText}>{tr("ลืมรหัสผ่าน", "Forgot password")}</Text>
                 </Pressable>
               </View>
 
@@ -492,12 +495,12 @@ export function ShareSheetLoginModal({
                 onPress={() => void handleEmailSignIn()}
               >
                 <Text style={styles.primaryPillBtnText}>
-                  {busy ? "กำลังเข้าสู่ระบบและบันทึกลิงก์..." : "เข้าสู่ระบบและบันทึกลิงก์"}
+                  {busy ? tr("กำลังเข้าสู่ระบบและบันทึกลิงก์...", "Signing in and saving link...") : tr("เข้าสู่ระบบและบันทึกลิงก์", "Sign in and save link")}
                 </Text>
               </Pressable>
 
               {!keyboardVisible && (
-                <Text style={styles.footerCaption}>ระบบจะบันทึกลิงก์เมื่อเข้าสู่ระบบสำเร็จ</Text>
+                <Text style={styles.footerCaption}>{tr("ระบบจะบันทึกลิงก์เมื่อเข้าสู่ระบบสำเร็จ", "Your link will be saved once signed in")}</Text>
               )}
             </ScrollView>
           )}
@@ -507,22 +510,22 @@ export function ShareSheetLoginModal({
               <View style={styles.successCircle}>
                 <Ionicons name="checkmark" size={26} color={ink.successText} />
               </View>
-              <Text style={styles.centeredTitle}>บันทึกลิงก์สำเร็จ</Text>
+              <Text style={styles.centeredTitle}>{tr("บันทึกลิงก์สำเร็จ", "Link saved")}</Text>
               <Text style={styles.centeredSubtitle}>
-                คุณสามารถเปิดดูลิงก์ได้จากบัญชี Sherlink
+                {tr("คุณสามารถเปิดดูลิงก์ได้จากบัญชี Sherlink", "You can view this link in your Sherlink account")}
               </Text>
 
               <View style={styles.fullWidthBlock}>{renderLinkPreviewCard()}</View>
 
               <Pressable style={[styles.primaryPillBtn, styles.fullWidthBtn]} onPress={onOpenApp}>
-                <Text style={styles.primaryPillBtnText}>เปิด Sherlink</Text>
+                <Text style={styles.primaryPillBtnText}>{tr("เปิด Sherlink", "Open Sherlink")}</Text>
               </Pressable>
 
               <Pressable
                 style={[styles.secondaryPillBtn, styles.fullWidthBtn]}
                 onPress={onReturnToSourceApp}
               >
-                <Text style={styles.secondaryPillBtnText}>กลับไปยังแอปต้นทาง</Text>
+                <Text style={styles.secondaryPillBtnText}>{tr("กลับไปยังแอปต้นทาง", "Return to source app")}</Text>
               </Pressable>
             </View>
           )}
@@ -534,18 +537,18 @@ export function ShareSheetLoginModal({
               showsVerticalScrollIndicator={false}
             >
               <View style={styles.headerRow}>
-                <Text style={styles.headerTitle}>ตั้งรหัสผ่านใหม่</Text>
+                <Text style={styles.headerTitle}>{tr("ตั้งรหัสผ่านใหม่", "Reset password")}</Text>
                 <Pressable hitSlop={10} onPress={busy ? undefined : onClose} style={styles.closeBtn}>
                   <Ionicons name="close" size={22} color={ink.inkSubtle} />
                 </Pressable>
               </View>
               <Text style={styles.subtitle}>
-                กรอกอีเมลที่ใช้ลงทะเบียน{"\n"}เพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่
+                {tr("กรอกอีเมลที่ใช้ลงทะเบียน\nเพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่", "Enter your registered email\nto receive a password reset link")}
               </Text>
 
               {renderErrorBanner()}
 
-              <Text style={styles.fieldLabel}>อีเมล</Text>
+              <Text style={styles.fieldLabel}>{tr("อีเมล", "Email")}</Text>
               <TextInput
                 style={[
                   styles.input,
@@ -572,7 +575,7 @@ export function ShareSheetLoginModal({
                 onPress={() => void handleRequestPasswordReset()}
               >
                 <Text style={styles.primaryPillBtnText}>
-                  {busy ? "กำลังส่งลิงก์..." : "ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่"}
+                  {busy ? tr("กำลังส่งลิงก์...", "Sending link...") : tr("ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่", "Send reset link")}
                 </Text>
               </Pressable>
 
@@ -586,7 +589,7 @@ export function ShareSheetLoginModal({
                   setStep("login");
                 }}
               >
-                <Text style={styles.secondaryPillBtnText}>กลับสู่หน้าเข้าสู่ระบบ</Text>
+                <Text style={styles.secondaryPillBtnText}>{tr("กลับสู่หน้าเข้าสู่ระบบ", "Back to Sign In")}</Text>
               </Pressable>
             </ScrollView>
           )}
@@ -596,9 +599,9 @@ export function ShareSheetLoginModal({
               <View style={styles.mailIconWrap}>
                 <Ionicons name="paper-plane-outline" size={32} color={ink.inkStrong} />
               </View>
-              <Text style={styles.centeredTitle}>ส่งลิงก์ตั้งรหัสผ่านแล้ว</Text>
+              <Text style={styles.centeredTitle}>{tr("ส่งลิงก์ตั้งรหัสผ่านแล้ว", "Reset link sent")}</Text>
               <Text style={styles.centeredSubtitle}>
-                กรุณาตรวจสอบอีเมลและตั้งรหัสผ่านใหม่{"\n"}จากนั้นกลับมาเข้าสู่ระบบเพื่อบันทึกลิงก์
+                {tr("กรุณาตรวจสอบอีเมลและตั้งรหัสผ่านใหม่\nจากนั้นกลับมาเข้าสู่ระบบเพื่อบันทึกลิงก์", "Please check your email and reset your password,\nthen return to sign in and save your link")}
               </Text>
               <Text style={styles.sentEmailText}>{forgotEmail.trim()}</Text>
 
@@ -612,7 +615,7 @@ export function ShareSheetLoginModal({
                   setStep("login");
                 }}
               >
-                <Text style={styles.primaryPillBtnText}>กลับสู่หน้าเข้าสู่ระบบ</Text>
+                <Text style={styles.primaryPillBtnText}>{tr("กลับสู่หน้าเข้าสู่ระบบ", "Back to Sign In")}</Text>
               </Pressable>
             </View>
           )}

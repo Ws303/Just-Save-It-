@@ -6,6 +6,7 @@
  * authenticated sessions & tokens with the Sharely store.
  */
 import { decodeJwtHeader, decodeJwtPayload } from "./routeGuard.js";
+import { pickLang } from "../i18n/index.js";
 
 export const DEFAULT_SUPABASE_URL = "https://pnqjamwhgzqzvpiytcln.supabase.co";
 export const DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBucWphbXdoZ3pxenZwaXl0Y2xuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ2NjAzMjIsImV4cCI6MjExMDIzNjMyMn0.4RfZtHD9-23dSQw2P6tWRz45mty5BumKWAKKBifbebw";
@@ -96,7 +97,7 @@ function extractUserSummary(user, claims = null) {
   const meta = user?.user_metadata || {};
   const email = user?.email || claims?.email || "";
   const displayName =
-    meta.display_name || meta.full_name || meta.name || (email ? email.split("@")[0] : "ผู้ใช้ Sherlink");
+    meta.display_name || meta.full_name || meta.name || (email ? email.split("@")[0] : pickLang("ผู้ใช้ Sherlink", "Sherlink User"));
   return {
     id: user?.id || claims?.sub || "",
     email,

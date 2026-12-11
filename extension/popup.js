@@ -1582,8 +1582,14 @@
       return;
     }
 
-    const activePreviewMeta = state.previewMeta && state.previewUrl === url ? state.previewMeta : null;
-    const activeDomMeta = state.domMeta && state.domMetaUrl === url ? state.domMeta : null;
+    const activePreviewMeta =
+      state.previewMeta && String(state.previewUrl || "").trim() === String(url || "").trim()
+        ? state.previewMeta
+        : null;
+    const activeDomMeta =
+      state.domMeta && String(state.domMetaUrl || "").trim() === String(url || "").trim()
+        ? state.domMeta
+        : null;
     const previewImage =
       (activePreviewMeta && (activePreviewMeta.image_url || activePreviewMeta.thumbnail_url)) || "";
     const previewMedia = normalizeMediaUrlList(activePreviewMeta && activePreviewMeta.media_items, previewImage);
@@ -1619,8 +1625,8 @@
       url,
       title: safeSubmittedTitle,
       description:
-        (activeDomMeta && activeDomMeta.description) ||
         (activePreviewMeta && activePreviewMeta.description) ||
+        (activeDomMeta && activeDomMeta.description) ||
         undefined,
       note: els.noteInput.value.trim() || undefined,
       folder_id: state.selectedFolderId || els.folderSelect.value || undefined,

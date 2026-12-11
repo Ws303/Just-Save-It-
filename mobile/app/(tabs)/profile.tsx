@@ -109,14 +109,14 @@ export default function ProfileScreen() {
   const styles = useMemo(() => createStyles(ink, theme, isDark), [ink, theme, isDark]);
   const [videoPreviewMode, setVideoPreviewMode] = useState<VideoPreviewMode>("inline");
 
-  const [name, setName] = useState("ผู้ใช้งาน");
+  const [name, setName] = useState(() => tr("ผู้ใช้งาน", "User"));
   const [email, setEmail] = useState("");
   const [cachedItems, setCachedItems] = useState<MobileLinkItem[]>(() => initialCache?.items || []);
   const [cachedFolders, setCachedFolders] = useState<MobileFolderItem[]>(() => initialCache?.folders || []);
   const [queueCount, setQueueCount] = useState(0);
   const [debugBannerOn, setDebugBannerOn] = useState<boolean>(getDebugBannerEnabled);
   const [pushEnabled, setPushEnabled] = useState(false);
-  const [pushStatus, setPushStatus] = useState("รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้");
+  const [pushStatus, setPushStatus] = useState(() => tr("รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้", "Receive reminders at scheduled times"));
 
   const [nicknameOpen, setNicknameOpen] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState("");
@@ -268,15 +268,15 @@ export default function ProfileScreen() {
     setPushStatus(
       savedPush
         ? savedPush.delivery_mode === "remote"
-          ? `เปิดใช้แจ้งเตือน (${savedPush.platform}) แล้ว`
-          : "เปิดใช้ซิงก์แจ้งเตือนบนเครื่องนี้แล้ว"
-        : "รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้",
+          ? tr(`เปิดใช้แจ้งเตือน (${savedPush.platform}) แล้ว`, `Notifications enabled (${savedPush.platform})`)
+          : tr("เปิดใช้ซิงก์แจ้งเตือนบนเครื่องนี้แล้ว", "Local reminder sync enabled")
+        : tr("รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้", "Receive reminders at scheduled times"),
     );
     setName(
       (typeof ws.me?.display_name === "string" && ws.me.display_name) ||
         (typeof ws.me?.email === "string" && ws.me.email.split("@")[0]) ||
         sess.user?.display_name ||
-        "ผู้ใช้งาน Sherlink",
+        tr("ผู้ใช้งาน Sherlink", "Sherlink User"),
     );
     setEmail(typeof ws.me?.email === "string" ? ws.me.email : sess.user?.email || "");
   }, []);
@@ -298,8 +298,8 @@ export default function ProfileScreen() {
         if (isStale()) return;
         if (!reg.granted) {
           setPushEnabled(false);
-          setPushStatus("ไม่ได้รับสิทธิ์แจ้งเตือนจากระบบ");
-          Alert.alert("แจ้งเตือนถูกปิดไว้", "กรุณาอนุญาตการแจ้งเตือนในการตั้งค่าโทรศัพท์");
+          setPushStatus(tr("ไม่ได้รับสิทธิ์แจ้งเตือนจากระบบ", "Notification permission not granted"));
+          Alert.alert(tr("แจ้งเตือนถูกปิดไว้", "Notifications disabled"), tr("กรุณาอนุญาตการแจ้งเตือนในการตั้งค่าโทรศัพท์", "Please enable notifications in device settings"));
           return;
         }
         setPushEnabled(true);
@@ -317,11 +317,11 @@ export default function ProfileScreen() {
         if (apiRes.ok) {
           setPushStatus(
             reg.delivery_mode === "remote"
-              ? `เปิดใช้แจ้งเตือน (${reg.platform}) แล้ว`
-              : `ซิงก์ปฏิทินแจ้งเตือนบนเครื่องแล้ว (${synced} รายการ)`,
+              ? tr(`เปิดใช้แจ้งเตือน (${reg.platform}) แล้ว`, `Notifications enabled (${reg.platform})`)
+              : tr(`ซิงก์ปฏิทินแจ้งเตือนบนเครื่องแล้ว (${synced} รายการ)`, `Synced local reminders (${synced})`),
           );
         } else {
-          setPushStatus(`ซิงก์ออฟไลน์แล้ว (${synced} รายการ)`);
+          setPushStatus(tr(`ซิงก์ออฟไลน์แล้ว (${synced} รายการ)`, `Synced offline (${synced})`));
         }
       },
     );
@@ -346,7 +346,7 @@ export default function ProfileScreen() {
         ]);
         if (isStale()) return;
         setPushEnabled(false);
-        setPushStatus("ปิดการแจ้งเตือนบนอุปกรณ์นี้แล้ว");
+        setPushStatus(tr("ปิดการแจ้งเตือนบนอุปกรณ์นี้แล้ว", "Notifications turned off on this device"));
       },
     );
   }
@@ -359,7 +359,7 @@ export default function ProfileScreen() {
         const res = await flushOfflineQueue();
         if (isStale()) return;
         setQueueCount(res.remaining);
-        Alert.alert("ซิงก์คิวออฟไลน์", `อัปโหลดสำเร็จ ${res.flushed} รายการ (เหลือ ${res.remaining})`);
+        Alert.alert(tr("ซิงก์คิวออฟไลน์", "Offline Queue Sync"), tr(`อัปโหลดสำเร็จ ${res.flushed} รายการ (เหลือ ${res.remaining})`, `Uploaded ${res.flushed} items (${res.remaining} remaining)`));
         void loadProfile();
       },
     );
@@ -368,7 +368,7 @@ export default function ProfileScreen() {
   async function handleSaveNickname() {
     const clean = nicknameDraft.trim();
     if (!clean) {
-      Alert.alert("กรุณากรอกชื่อเล่น");
+      Alert.alert(tr("กรุณากรอกชื่อเล่น", "Please enter a nickname"));
       return;
     }
     await runGuardedBusyAction(
@@ -378,7 +378,7 @@ export default function ProfileScreen() {
         const res = await updateProfileDisplayName(clean);
         if (isStale()) return;
         if (!res.ok) {
-          Alert.alert("แก้ไขชื่อไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("แก้ไขชื่อไม่สำเร็จ", "Failed to update name"), res.error || tr("กรุณาลองใหม่", "Please try again"));
           return;
         }
         setName(clean);
@@ -420,7 +420,7 @@ export default function ProfileScreen() {
         Alert.alert(
           tr("ส่งคำขอยืนยันอีเมลแล้ว", "Confirmation email sent"),
           tr(
-            "กรุณาตรวจสอบกล่องจดหมายของอีเมลเดิมและอีเมลใหม่เพื่อยืนยันการเปลี่ยนแปลง",
+            tr("กรุณาตรวจสอบกล่องจดหมายของอีเมลเดิมและอีเมลใหม่เพื่อยืนยันการเปลี่ยนแปลง", "Please check both your old and new email inboxes to confirm the change"),
             "Please check both your current and new email inboxes to confirm the change.",
           ),
         );
@@ -479,7 +479,7 @@ export default function ProfileScreen() {
     Alert.alert(
       tr("เพิกถอน Token?", "Revoke token?"),
       tr(
-        `ต้องการเพิกถอน "${tok.name || "MCP Token"}" ใช่ไหม? AI Client ที่ใช้ Token นี้จะเชื่อมต่อไม่ได้อีก`,
+        tr(`ต้องการเพิกถอน "${tok.name || "MCP Token"}" ใช่ไหม? AI Client ที่ใช้ Token นี้จะเชื่อมต่อไม่ได้อีก`, `Revoke "${tok.name || "MCP Token"}"? AI clients using this token will lose access.`),
         `Revoke "${tok.name || "MCP Token"}"? Clients using this token will lose access.`,
       ),
       [
@@ -533,14 +533,14 @@ export default function ProfileScreen() {
         message: csv,
       });
     } catch {
-      Alert.alert("ส่งออกไม่สำเร็จ", "ไม่สามารถเปิดหน้าต่างแชร์ไฟล์ CSV ได้");
+      Alert.alert(tr("ส่งออกไม่สำเร็จ", "Export failed"), tr("ไม่สามารถเปิดหน้าต่างแชร์ไฟล์ CSV ได้", "Unable to open CSV share sheet"));
     }
   }
 
   function handleExportCsv() {
     if (busyAction) return;
     if (exportFilteredItems.length === 0) {
-      Alert.alert("ไม่มีรายการที่จะส่งออก", "ลองเปลี่ยนโฟลเดอร์หรือปิดตัวกรองเฉพาะที่ยังไม่ได้ดู");
+      Alert.alert(tr("ไม่มีรายการที่จะส่งออก", "No items to export"), tr("ลองเปลี่ยนโฟลเดอร์หรือปิดตัวกรองเฉพาะที่ยังไม่ได้ดู", "Try another folder or turn off the Unviewed filter"));
       return;
     }
     const { csv, truncated, exportedCount, totalCount } = buildBoundedCsvExport(exportFilteredItems);
@@ -549,12 +549,12 @@ export default function ProfileScreen() {
       if (!mountedRef.current) return;
       if (truncated) {
         Alert.alert(
-          "ตัดทอนข้อมูลบางส่วน",
-          `ส่งออกได้ ${exportedCount} จาก ${totalCount} รายการ เพื่อไม่ให้เกินขีดจำกัดขนาดแชร์ของ Android`,
+          tr("ตัดทอนข้อมูลบางส่วน", "Data partially truncated"),
+          tr(`ส่งออกได้ ${exportedCount} จาก ${totalCount} รายการ เพื่อไม่ให้เกินขีดจำกัดขนาดแชร์ของ Android`, `Exported ${exportedCount} of ${totalCount} items to stay within Android share size limit`),
           [
-            { text: "ยกเลิก", style: "cancel" },
+            { text: tr("ยกเลิก", "Cancel"), style: "cancel" },
             {
-              text: "ส่งออกต่อ",
+              text: tr("ส่งออกต่อ", "Continue export"),
               onPress: () => {
                 void runCsvShare(csv);
               },
@@ -585,7 +585,7 @@ export default function ProfileScreen() {
         const res = await exportWorkspaceJson();
         if (isStale()) return;
         if (!res.ok || !res.data) {
-          Alert.alert("ส่งออก JSON ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("ส่งออก JSON ไม่สำเร็จ", "JSON export failed"), res.error || tr("กรุณาลองใหม่", "Please try again"));
           return;
         }
         const bounded = buildBoundedExportPayloadJson(res.data as Record<string, unknown>);
@@ -597,7 +597,7 @@ export default function ProfileScreen() {
             title: "sherlink-export.json",
             message,
           }).catch(() => {
-            Alert.alert("ส่งออกไม่สำเร็จ", "ไม่สามารถเปิดหน้าต่างแชร์ไฟล์ JSON ได้");
+            Alert.alert(tr("ส่งออกไม่สำเร็จ", "Export failed"), tr("ไม่สามารถเปิดหน้าต่างแชร์ไฟล์ JSON ได้", "Unable to open JSON share sheet"));
           });
         };
         if (Platform.OS === "ios") {
@@ -616,7 +616,7 @@ export default function ProfileScreen() {
   async function handleSendPasswordReset() {
     const cleanEmail = email.trim();
     if (!cleanEmail) {
-      Alert.alert("ไม่พบอีเมลบัญชี", "กรุณาตรวจสอบว่าเข้าสู่ระบบด้วยอีเมลแล้ว");
+      Alert.alert(tr("ไม่พบอีเมลบัญชี", "Account email not found"), tr("กรุณาตรวจสอบว่าเข้าสู่ระบบด้วยอีเมลแล้ว", "Please make sure you signed in with email"));
       return;
     }
     await runGuardedBusyAction(
@@ -626,10 +626,10 @@ export default function ProfileScreen() {
         const res = await sendPasswordResetEmail(cleanEmail);
         if (isStale()) return;
         if (!res.ok) {
-          Alert.alert("ส่งลิงก์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("ส่งลิงก์ไม่สำเร็จ", "Failed to send link"), res.error || tr("กรุณาลองใหม่", "Please try again"));
           return;
         }
-        Alert.alert("ส่งลิงก์แล้ว", `กรุณาตรวจสอบกล่องจดหมายของ ${cleanEmail} เพื่อตั้งหรือเปลี่ยนรหัสผ่าน`);
+        Alert.alert(tr("ส่งลิงก์แล้ว", "Link sent"), tr(`กรุณาตรวจสอบกล่องจดหมายของ ${cleanEmail} เพื่อตั้งหรือเปลี่ยนรหัสผ่าน`, `Please check ${cleanEmail}'s inbox to set or change your password`));
       },
     );
   }
@@ -638,7 +638,7 @@ export default function ProfileScreen() {
     const topic = supportTopic.trim();
     const detail = supportDetail.trim();
     if ([topic, detail].filter(Boolean).join(" ").trim().length < 3) {
-      Alert.alert("กรุณากรอกรายละเอียด", "โปรดระบุหัวข้อหรือรายละเอียดอย่างน้อย 3 ตัวอักษร");
+      Alert.alert(tr("กรุณากรอกรายละเอียด", "Please enter details"), tr("โปรดระบุหัวข้อหรือรายละเอียดอย่างน้อย 3 ตัวอักษร", "Please provide a subject or details of at least 3 characters"));
       return;
     }
     await runGuardedBusyAction(
@@ -654,13 +654,13 @@ export default function ProfileScreen() {
         });
         if (isStale()) return;
         if (!res.ok) {
-          Alert.alert("ส่งรายงานไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+          Alert.alert(tr("ส่งรายงานไม่สำเร็จ", "Failed to send report"), res.error || tr("กรุณาลองใหม่", "Please try again"));
           return;
         }
         setSupportTopic("");
         setSupportDetail("");
         setHelpModalOpen(false);
-        Alert.alert("ส่งรายงานแล้ว", "ขอบคุณสำหรับข้อเสนอแนะ ทีมงานได้รับข้อมูลเรียบร้อยแล้ว");
+        Alert.alert(tr("ส่งรายงานแล้ว", "Report sent"), tr("ขอบคุณสำหรับข้อเสนอแนะ ทีมงานได้รับข้อมูลเรียบร้อยแล้ว", "Thank you for your feedback. Our team has received it."));
       },
     );
   }
@@ -668,7 +668,7 @@ export default function ProfileScreen() {
   async function handleDeleteAccount() {
     if (deleteInFlightRef.current || busyAction === "delete") return;
     if (deletePhrase.trim().toUpperCase() !== "DELETE") {
-      Alert.alert("กรุณาพิมพ์คำว่า DELETE เพื่อยืนยัน");
+      Alert.alert(tr("กรุณาพิมพ์คำว่า DELETE เพื่อยืนยัน", "Please type DELETE to confirm"));
       return;
     }
     const startGen = getAuthGeneration();
@@ -679,7 +679,7 @@ export default function ProfileScreen() {
       const res = await deleteMyAccount();
       if (!res.ok) {
         if (getAuthGeneration() !== startGen) return;
-        Alert.alert("ลบบัญชีไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("ลบบัญชีไม่สำเร็จ", "Failed to delete account"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         return;
       }
       if (!(await isPostClearSafeToNavigate())) return;
@@ -745,7 +745,7 @@ export default function ProfileScreen() {
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>{t("notifications")}</Text>
                   <Text style={styles.rowHint}>
-                    {pushStatus === "รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้"
+                    {pushStatus === "รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้" || pushStatus === "Receive reminders at scheduled times"
                       ? tr("รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้", "Get notified at the time you set.")
                       : pushStatus}
                   </Text>
@@ -1146,7 +1146,7 @@ export default function ProfileScreen() {
                 </View>
                 <Text style={styles.rowHint}>
                   {tr(
-                    "สร้าง Personal Access Token สำหรับเชื่อมต่อ Sherlink เข้ากับ Claude Desktop, Cursor หรือ AI Client อื่น ๆ",
+                    tr("สร้าง Personal Access Token สำหรับเชื่อมต่อ Sherlink เข้ากับ Claude Desktop, Cursor หรือ AI Client อื่น ๆ", "Create a Personal Access Token to connect Sherlink with Claude Desktop, Cursor, or other AI clients"),
                     "Create a Personal Access Token to connect Sherlink to Claude Desktop, Cursor, or other MCP clients.",
                   )}
                 </Text>
@@ -1333,13 +1333,13 @@ export default function ProfileScreen() {
               </View>
               <Text style={[styles.modalBody, { marginTop: 8 }]}>
                 {tr(
-                  "1. แชร์ลิงก์จาก Instagram, TikTok, YouTube หรือเบราว์เซอร์เข้ามาที่ Sherlink ผ่านเมนู Share ของ Android ได้ทันที",
+                  tr("1. แชร์ลิงก์จาก Instagram, TikTok, YouTube หรือเบราว์เซอร์เข้ามาที่ Sherlink ผ่านเมนู Share ของ Android ได้ทันที", "1. Share links from Instagram, TikTok, YouTube, or browsers directly into Sherlink via the Share menu."),
                   "1. Share links from Instagram, TikTok, YouTube, or any browser directly to Sherlink via the system Share menu.",
                 )}
               </Text>
               <Text style={[styles.modalBody, { marginTop: 6 }]}>
                 {tr(
-                  "2. หากลิงก์แสดงผลไม่ครบ กดเข้าไปหน้ารายละเอียดแล้วดึงรีเฟรช หรือตรวจสอบว่าเป็นโพสต์สาธารณะ",
+                  tr("2. หากลิงก์แสดงผลไม่ครบ กดเข้าไปหน้ารายละเอียดแล้วดึงรีเฟรช หรือตรวจสอบว่าเป็นโพสต์สาธารณะ", "2. If a link preview is incomplete, open its detail page and pull/tap refresh, or verify the post is public."),
                   "2. If a link preview looks incomplete, open its detail view to refresh or verify that the post is public.",
                 )}
               </Text>
@@ -1451,7 +1451,7 @@ export default function ProfileScreen() {
 
             <Text style={styles.modalBody}>
               {tr(
-                `จำนวนที่จะส่งออก (${exportFilteredItems.length} รายการ) · ไฟล์ CSV รวมชื่อโพสต์ URL โฟลเดอร์ แท็ก โน้ต และสรุป`,
+                tr(`จำนวนที่จะส่งออก (${exportFilteredItems.length} รายการ) · ไฟล์ CSV รวมชื่อโพสต์ URL โฟลเดอร์ แท็ก โน้ต และสรุป`, `Items to export (${exportFilteredItems.length}) · CSV includes title, URL, folder, tags, note, and summary`),
                 `Ready to export (${exportFilteredItems.length} items) · CSV includes title, URL, folder, tags, notes, and summary.`,
               )}
             </Text>
@@ -1509,7 +1509,7 @@ export default function ProfileScreen() {
             <Text style={styles.modalTitle}>{tr("ออกจากระบบใช่ไหม?", "Sign out?")}</Text>
             <Text style={styles.modalBody}>
               {tr(
-                `คุณสามารถเข้าสู่ระบบใหม่ด้วย ${email || "บัญชีของคุณ"} ได้ทุกเมื่อ`,
+                tr(`คุณสามารถเข้าสู่ระบบใหม่ด้วย ${email || "บัญชีของคุณ"} ได้ทุกเมื่อ`, `You can sign back in anytime with ${email || "your account"}`),
                 `You can sign back in with ${email || "your account"} anytime.`,
               )}
             </Text>
@@ -1546,7 +1546,7 @@ export default function ProfileScreen() {
             <Text style={styles.modalTitle}>{tr("ยืนยันการลบบัญชีถาวร", "Confirm permanent account deletion")}</Text>
             <Text style={styles.modalBody}>
               {tr(
-                "ข้อมูลลิงก์ โฟลเดอร์ และการแจ้งเตือนทั้งหมดจะถูกลบอย่างถาวร พิมพ์คำว่า DELETE ด้านล่างเพื่อยืนยัน:",
+                tr("ข้อมูลลิงก์ โฟลเดอร์ และการแจ้งเตือนทั้งหมดจะถูกลบอย่างถาวร พิมพ์คำว่า DELETE ด้านล่างเพื่อยืนยัน:", "All links, folders, and reminders will be permanently deleted. Type DELETE below to confirm:"),
                 "All saved links, folders, and reminders will be permanently deleted. Type DELETE below to confirm:",
               )}
             </Text>

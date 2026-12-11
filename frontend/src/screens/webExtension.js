@@ -85,10 +85,10 @@ function renderDesktopFolderCard(folder, allLinks, activeFolderId, options = {})
   const shareLabel = isWatchLater
     ? "ยังไม่จัดหมวด"
     : folder.sharedCount > 0
-      ? `แชร์ ${folder.sharedCount} คน`
+      ? pickLang(`แชร์ ${folder.sharedCount} คน`, `Shared with ${folder.sharedCount}`)
       : isSharedNonOwner
-        ? "โฟลเดอร์ที่แชร์"
-        : "ส่วนตัว";
+        ? pickLang("โฟลเดอร์ที่แชร์", "Shared folder")
+        : pickLang("ส่วนตัว", "Private");
   const clickAttr = `data-open-folder="${escHtml(folder.id)}"`;
 
   return `
@@ -96,17 +96,17 @@ function renderDesktopFolderCard(folder, allLinks, activeFolderId, options = {})
       <div class="pc-folder-info">
         <div class="pc-folder-info-text">
           <strong>${escHtml(folder.name)}</strong>
-          <span>${count} รายการ</span>
+          <span>${count} ${escHtml(pickLang("รายการ", "items"))}</span>
           <span class="pc-folder-share-tag">${escHtml(shareLabel)}</span>
         </div>
         ${
           isWatchLater || isSharedNonOwner
             ? ""
             : `<div class="pc-folder-card-actions">
-                 <button type="button" class="icon-btn" style="width:26px;height:26px;" data-open-edit-folder="${escHtml(folder.id)}" title="แก้ไขโฟลเดอร์">
+                 <button type="button" class="icon-btn" style="width:26px;height:26px;" data-open-edit-folder="${escHtml(folder.id)}" title="${escHtml(pickLang("แก้ไขโฟลเดอร์", "Edit folder"))}">
                    ${icons.pencil(13)}
                  </button>
-                 <button type="button" class="icon-btn" style="width:26px;height:26px;" data-open-invite-sheet="${escHtml(folder.id)}" title="แชร์โฟลเดอร์">
+                 <button type="button" class="icon-btn" style="width:26px;height:26px;" data-open-invite-sheet="${escHtml(folder.id)}" title="${escHtml(pickLang("แชร์โฟลเดอร์", "Share folder"))}">
                    ${icons.share(13)}
                  </button>
                </div>`
@@ -164,12 +164,12 @@ function renderDesktopLinkDetail(state) {
     return `
       <button type="button" class="pc-back-link-btn" data-pc-section="${escHtml(backSection)}">
         ${icons.back(16)}
-        <span>กลับ</span>
+        <span>${escHtml(t("back"))}</span>
       </button>
       <div class="figma-empty-state">
         <div class="figma-empty-icon">${icons.bookmarkSolid(22)}</div>
-        <p>ยังไม่มีลิงก์ที่เลือก</p>
-        <button type="button" class="figma-primary-btn compact" data-open-save-sheet="1">+ เพิ่มลิงก์แรกเลย</button>
+        <p>${escHtml(pickLang("ยังไม่มีลิงก์ที่เลือก", "No link selected"))}</p>
+        <button type="button" class="figma-primary-btn compact" data-open-save-sheet="1">${escHtml(pickLang("+ เพิ่มลิงก์แรกเลย", "+ Add your first link"))}</button>
       </div>
     `;
   }
@@ -179,13 +179,13 @@ function renderDesktopLinkDetail(state) {
   const idx = Math.max(0, navIds.indexOf(item.id));
   const isSeen = item.status === "read";
   const canEdit = canEditItemContent(item, state.data.folders, state.data.user?.id);
-  const folderLabel = ui.detailContextLabel || folder?.name || "ยังไม่จัดหมวด";
+  const folderLabel = ui.detailContextLabel || folder?.name || pickLang("ยังไม่จัดหมวด", "Uncategorized");
 
   return `
     <div class="pc-detail-head-bar">
       <button type="button" class="pc-folder-back-title" data-pc-section="${escHtml(backSection)}">
         ${icons.back(22)}
-        <span>รายละเอียด</span>
+        <span>${escHtml(t("details"))}</span>
       </button>
       <span class="figma-section-hint">${idx + 1}/${Math.max(1, navIds.length)} · ${escHtml(folderLabel)}</span>
     </div>
@@ -195,7 +195,7 @@ function renderDesktopLinkDetail(state) {
         type="button"
         class="pc-detail-arrow"
         data-link-nav="-1"
-        aria-label="โพสต์ก่อนหน้า"
+        aria-label="${escHtml(pickLang("โพสต์ก่อนหน้า", "Previous post"))}"
         ${navIds.length <= 1 ? "disabled" : ""}
       >
         ${icons.back(20)}
@@ -227,8 +227,8 @@ function renderDesktopLinkDetail(state) {
                        class="figma-detail-title-edit-btn"
                        data-action="open-edit-title"
                        data-id="${escHtml(item.id)}"
-                       title="แก้ไขชื่อ"
-                       aria-label="แก้ไขชื่อ"
+                       title="${escHtml(pickLang("แก้ไขชื่อ", "Edit title"))}"
+                       aria-label="${escHtml(pickLang("แก้ไขชื่อ", "Edit title"))}"
                      >
                        ${icons.pencil(15)}
                      </button>`
@@ -236,7 +236,7 @@ function renderDesktopLinkDetail(state) {
               }
             </div>
             <p class="figma-detail-post-meta">
-              ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(folderLabel)} · ${escHtml(item.savedAgo || "เมื่อสักครู่")}${item.isPinned ? " · ปักหมุดแล้ว" : ""}
+              ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(folderLabel)} · ${escHtml(item.savedAgo || pickLang("เมื่อสักครู่", "Just now"))}${item.isPinned ? escHtml(pickLang(" · ปักหมุดแล้ว", " · Pinned")) : ""}
             </p>
           </div>`;
           })()}
@@ -247,7 +247,7 @@ function renderDesktopLinkDetail(state) {
             target="_blank"
             rel="noopener noreferrer"
           >
-            เปิดลิงก์ต้นฉบับ
+            ${escHtml(t("openOriginalLink"))}
           </a>
         </div>
 
@@ -255,12 +255,12 @@ function renderDesktopLinkDetail(state) {
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
             <button type="button" class="figma-detail-reminder-pill" style="margin:0;flex:1;justify-content:center;" data-open-reminder="${escHtml(item.id)}">
               ${icons.clock(16)}
-              <span>${escHtml(item.reminder || "ยังไม่ได้ตั้งเตือน")}</span>
+              <span>${escHtml(item.reminder || pickLang("ยังไม่ได้ตั้งเตือน", "No reminder set"))}</span>
             </button>
             <div style="display:flex;align-items:center;gap:6px;">
               ${
                 canEdit && canPinItemInFolder(item, state.data.folders)
-                  ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${item.isPinned ? "ถอนหมุด" : "ปักหมุด"}">
+                  ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${escHtml(item.isPinned ? t("unpin") : t("pin"))}">
                        ${icons.pin(16)}
                      </button>`
                   : ""
@@ -321,7 +321,7 @@ function renderDesktopLinkDetail(state) {
                            data-action="remove-tag-inline"
                            data-id="${escHtml(item.id)}"
                            data-tag="${escHtml(tag)}"
-                           title="แตะเพื่อลบแท็ก"
+                           title="${escHtml(pickLang("แตะเพื่อลบแท็ก", "Tap to remove tag"))}"
                          >
                            ${escHtml(tag.startsWith("#") ? tag : `#${tag}`)} ×
                          </button>`
@@ -333,7 +333,7 @@ function renderDesktopLinkDetail(state) {
               ${
                 canEdit
                   ? `<button type="button" class="figma-detail-add-tag-btn" data-action="toggle-tag-popover">
-                       + เพิ่มแท็ก
+                       ${escHtml(pickLang("+ เพิ่มแท็ก", "+ Add tag"))}
                      </button>`
                   : ""
               }
@@ -342,11 +342,11 @@ function renderDesktopLinkDetail(state) {
 
           <div class="figma-detail-note-block">
             <div class="figma-detail-note-head">
-              <span class="figma-detail-sec-label">โน้ตของฉัน</span>
+              <span class="figma-detail-sec-label">${escHtml(pickLang("โน้ตของฉัน", "My note"))}</span>
               ${
                 canEdit
                   ? `<button type="button" class="figma-detail-edit-pill" data-action="toggle-note-edit" data-id="${escHtml(item.id)}">
-                       แก้ไข
+                       ${escHtml(pickLang("แก้ไข", "Edit"))}
                      </button>`
                   : ""
               }
@@ -360,10 +360,10 @@ function renderDesktopLinkDetail(state) {
                      data-action="toggle-note-edit"
                      data-id="${escHtml(item.id)}"
                    >
-                     ${item.note ? escHtml(item.note) : `<span class="placeholder">เพิ่มโน้ต…</span>`}
+                     ${item.note ? escHtml(item.note) : `<span class="placeholder">${escHtml(pickLang("เพิ่มโน้ต…", "Add note…"))}</span>`}
                    </div>`
                 : `<div class="figma-detail-note-box ${item.note ? "has-note" : ""}" style="cursor:default;">
-                     ${item.note ? escHtml(item.note) : `<span class="placeholder">ยังไม่มีโน้ต</span>`}
+                     ${item.note ? escHtml(item.note) : `<span class="placeholder">${escHtml(pickLang("ยังไม่มีโน้ต", "No note yet"))}</span>`}
                    </div>`
             }
           </div>
@@ -377,8 +377,8 @@ function renderDesktopLinkDetail(state) {
               <div class="figma-detail-ai-card">
                 <div class="figma-detail-ai-card-head">
                   <span class="ai-ico">${icons.bot(18)}</span>
-                  <strong>สรุปจากต้นฉบับ</strong>
-                  ${canEdit ? `<button type="button" class="figma-detail-ai-rerun" data-action="open-ai-confirm">สรุปใหม่</button>` : ""}
+                  <strong>${escHtml(pickLang("สรุปจากต้นฉบับ", "Original summary"))}</strong>
+                  ${canEdit ? `<button type="button" class="figma-detail-ai-rerun" data-action="open-ai-confirm">${escHtml(pickLang("สรุปใหม่", "Re-summarize"))}</button>` : ""}
                 </div>
                 <p class="figma-detail-ai-card-body">${escHtml(item.aiSummary)}</p>
               </div>`
@@ -386,7 +386,7 @@ function renderDesktopLinkDetail(state) {
                   ? `
               <button type="button" class="figma-detail-ai-trigger" data-action="open-ai-confirm">
                 <span class="ai-ico">${icons.bot(18)}</span>
-                <span>สรุปด้วย AI</span>
+                <span>${escHtml(pickLang("สรุปด้วย AI", "Summarize with AI"))}</span>
               </button>`
                   : ""
             }
@@ -400,7 +400,7 @@ function renderDesktopLinkDetail(state) {
         type="button"
         class="pc-detail-arrow"
         data-link-nav="1"
-        aria-label="โพสต์ถัดไป"
+        aria-label="${escHtml(pickLang("โพสต์ถัดไป", "Next post"))}"
         ${navIds.length <= 1 ? "disabled" : ""}
       >
         ${icons.chevronRight(20)}
@@ -460,7 +460,7 @@ export function renderPcFoldersGridInner(state) {
   if (!hasUncatFolder && uncatLinks.length > 0 && !q) {
     cards.push(
       renderDesktopFolderCard(
-        { id: WATCH_LATER_FOLDER_ID, name: "รวมไว้ดูทีหลัง" },
+        { id: WATCH_LATER_FOLDER_ID, name: pickLang("รวมไว้ดูทีหลัง", "Watch Later") },
         links,
         activeFolder?.id,
         { isWatchLater: true, watchLaterCount: uncatLinks.length }
@@ -469,7 +469,7 @@ export function renderPcFoldersGridInner(state) {
   }
   for (const f of visibleFolders) {
     const isWatchLater = isWatchLaterFolder(f);
-    const displayFolder = f.name === "ยังไม่จัดหมวด" ? { ...f, name: "รวมไว้ดูทีหลัง" } : f;
+    const displayFolder = f.name === "ยังไม่จัดหมวด" ? { ...f, name: pickLang("รวมไว้ดูทีหลัง", "Watch Later") } : f;
     cards.push(
       renderDesktopFolderCard(displayFolder, links, activeFolder?.id, {
         isWatchLater,
@@ -480,7 +480,7 @@ export function renderPcFoldersGridInner(state) {
   return cards.length === 0
     ? `<div class="figma-empty-state" style="grid-column:1/-1;">
          <div class="figma-empty-icon">${icons.folder(22)}</div>
-         <p>ไม่พบโฟลเดอร์</p>
+         <p>${escHtml(pickLang("ไม่พบโฟลเดอร์", "Folder not found"))}</p>
        </div>`
     : cards.join("");
 }
@@ -499,8 +499,8 @@ export function renderPcFolderDetailLinksInner(state, folderOverride = null) {
   return filteredFolderLinks.length === 0
     ? `<div class="figma-empty-state">
          <div class="figma-empty-icon">${icons.bookmarkSolid(22)}</div>
-         <p>ยังไม่มีลิงก์ที่ตรงกับตัวกรองในโฟลเดอร์นี้</p>
-         <button type="button" class="figma-primary-btn compact" data-open-save-sheet="${escHtml(activeFolder.id)}">+ เพิ่มลิงก์ในโฟลเดอร์</button>
+         <p>${escHtml(pickLang("ยังไม่มีลิงก์ที่ตรงกับตัวกรองในโฟลเดอร์นี้", "No links match this filter in this folder"))}</p>
+         <button type="button" class="figma-primary-btn compact" data-open-save-sheet="${escHtml(activeFolder.id)}">${escHtml(pickLang("+ เพิ่มลิงก์ในโฟลเดอร์", "+ Add link to folder"))}</button>
        </div>`
     : `<div class="pc-link-grid">
          ${filteredFolderLinks
@@ -610,7 +610,7 @@ export function renderWebView(state) {
           ${
             uncatLinks.length > 0 || uncatFolder
               ? renderDesktopFolderCard(
-                  { id: uncatFolder?.id || WATCH_LATER_FOLDER_ID, name: "รวมไว้ดูทีหลัง", cover: uncatFolder?.cover },
+                  { id: uncatFolder?.id || WATCH_LATER_FOLDER_ID, name: pickLang("รวมไว้ดูทีหลัง", "Watch Later"), cover: uncatFolder?.cover },
                   links,
                   null,
                   {
@@ -624,7 +624,7 @@ export function renderWebView(state) {
             nonUncatFolders.length === 0 && uncatLinks.length === 0 && !uncatFolder
               ? `<button type="button" class="pc-folder-card figma-style" data-open-create-folder="1" style="grid-column:1/-1;align-items:center;justify-content:center;padding:24px;">
                    <span style="color:var(--theme-accent-text);">${icons.plus(22)}</span>
-                   <strong style="font-size:14px;">สร้างโฟลเดอร์แรกของคุณ</strong>
+                   <strong style="font-size:14px;">${escHtml(pickLang("สร้างโฟลเดอร์แรกของคุณ", "Create your first folder"))}</strong>
                  </button>`
               : nonUncatFolders
                   .slice(0, uncatLinks.length > 0 || uncatFolder ? 3 : 4)
@@ -713,10 +713,10 @@ export function renderWebView(state) {
                  <span style="font-size:13.5px;color:var(--ink-secondary);">
                    ${
                      shareCount > 0
-                       ? `แชร์กับ ${shareCount} คน`
+                       ? pickLang(`แชร์กับ ${shareCount} คน`, `Shared with ${shareCount}`)
                        : isOwner
-                         ? "โฟลเดอร์ส่วนตัว · กดเชิญเพื่อนเพื่อแชร์"
-                         : "โฟลเดอร์ที่แชร์"
+                         ? pickLang("โฟลเดอร์ส่วนตัว · กดเชิญเพื่อนเพื่อแชร์", "Private folder · Invite friends to share")
+                         : pickLang("โฟลเดอร์ที่แชร์", "Shared folder")
                    }
                  </span>
                </div>`
@@ -727,7 +727,7 @@ export function renderWebView(state) {
             <span class="figma-search-icon">${icons.search(17)}</span>
             <input
               type="search"
-              placeholder="ค้นหาลิงก์ในโฟลเดอร์"
+              placeholder="${escHtml(pickLang("ค้นหาลิงก์ในโฟลเดอร์", "Search links in folder"))}"
               value="${escHtml(ui.folderDetailSearch || "")}"
               data-search-input="folderDetail"
             />
@@ -736,10 +736,10 @@ export function renderWebView(state) {
         </div>
 
         <div class="pc-section-head">
-          <h2>ลิงก์ในโฟลเดอร์ (${count})</h2>
+          <h2>${escHtml(pickLang(`ลิงก์ในโฟลเดอร์ (${count})`, `Links in folder (${count})`))}</h2>
           <button type="button" class="pc-add-inline-btn" data-open-save-sheet="${escHtml(activeFolder.id)}">
             ${icons.plus(14)}
-            <span>เพิ่มลิงก์</span>
+            <span>${escHtml(pickLang("เพิ่มลิงก์", "Add link"))}</span>
           </button>
         </div>
 
@@ -949,7 +949,7 @@ export function renderExtensionPopup(state) {
       </div>
 
       <div>
-        <strong style="font-size:13.5px;display:block;margin-bottom:6px;">โฟลเดอร์</strong>
+        <strong style="font-size:13.5px;display:block;margin-bottom:6px;">${escHtml(pickLang("โฟลเดอร์", "Folder"))}</strong>
         <div class="chip-row" style="flex-wrap:wrap;">
           ${folders
             .map(
@@ -963,9 +963,9 @@ export function renderExtensionPopup(state) {
       </div>
 
       <div>
-        <strong style="font-size:13.5px;display:block;margin-bottom:6px;">แท็ก</strong>
+        <strong style="font-size:13.5px;display:block;margin-bottom:6px;">${escHtml(pickLang("แท็ก", "Tags"))}</strong>
         <div class="chip-row" style="flex-wrap:wrap;">
-          ${["#คาเฟ่", "#อารีย์", "#ไอเดีย"]
+          ${(pickLang("th", "en") === "en" ? ["#cafe", "#ari", "#ideas"] : ["#คาเฟ่", "#อารีย์", "#ไอเดีย"])
             .map(
               (tag) => `
             <button type="button" class="filter-chip ${(draft.tags || []).includes(tag) ? "active-dark" : ""}" style="height:34px;font-size:12.5px;" data-ext-tag="${escHtml(tag)}">
@@ -976,16 +976,16 @@ export function renderExtensionPopup(state) {
         </div>
       </div>
 
-      <input class="field-input" style="height:44px;" type="text" value="${escHtml(draft.note || "")}" placeholder="เพิ่มโน้ต (ไม่บังคับ)" data-ext-note="1" />
+      <input class="field-input" style="height:44px;" type="text" value="${escHtml(draft.note || "")}" placeholder="${escHtml(pickLang("เพิ่มโน้ต (ไม่บังคับ)", "Add note (optional)"))}" data-ext-note="1" />
 
       <div>
         <button type="button" class="reminder-pill" data-ext-toggle-reminder="1">
           ${icons.clock(16)}
-          <span>${escHtml(draft.reminder || "ตั้งเตือน")}</span>
+          <span>${escHtml(draft.reminder || pickLang("ตั้งเตือน", "Set reminder"))}</span>
         </button>
       </div>
 
-      <button type="button" class="btn-dark-pill" style="margin-top:auto;" data-ext-submit="1">บันทึก</button>
+      <button type="button" class="btn-dark-pill" style="margin-top:auto;" data-ext-submit="1">${escHtml(t("save"))}</button>
     </div>
   `;
 }

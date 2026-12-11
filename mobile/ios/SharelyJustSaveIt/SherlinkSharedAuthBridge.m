@@ -12,4 +12,8 @@ RCT_EXTERN_METHOD(saveSession:(NSString *)sessionJson
 RCT_EXTERN_METHOD(markLoggedOut:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(saveLanguage:(NSString *)lang
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 @end

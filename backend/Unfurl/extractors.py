@@ -1512,13 +1512,22 @@ def _parse_html_metadata(
                 except Exception:
                     pass
             if fb_comet_msgs:
-                best_fb_msg = max(fb_comet_msgs, key=len)
-                if (
-                    not description
-                    or description.rstrip().endswith(("...", "…"))
-                    or len(best_fb_msg) > len(description)
-                ):
-                    description = best_fb_msg
+                desc_stripped = (description or "").rstrip()
+                if not desc_stripped:
+                    description = fb_comet_msgs[0]
+                elif desc_stripped.endswith(("...", "…")):
+                    desc_prefix = re.sub(r'^[\s"\'“”‘’]+', "", desc_stripped.rstrip(".…")).strip()
+                    prefix_probe = desc_prefix[:24].lower()
+                    if prefix_probe:
+                        matching_msgs = [
+                            m
+                            for m in fb_comet_msgs
+                            if re.sub(r'^[\s"\'“”‘’]+', "", m).lower().startswith(prefix_probe)
+                        ]
+                        if matching_msgs:
+                            best_fb_msg = max(matching_msgs, key=len)
+                            if len(best_fb_msg) >= len(desc_stripped) - 2:
+                                description = best_fb_msg
 
             fb_comet_paths = set()
             for fb_img_pat in (

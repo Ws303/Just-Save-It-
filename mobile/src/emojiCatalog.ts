@@ -1,6 +1,7 @@
 export interface EmojiCategory {
   id: string;
   label: string;
+  labelEn: string;
   emojis: string[];
 }
 
@@ -10,6 +11,7 @@ export const EMOJI_PICKER_CATEGORIES: EmojiCategory[] = [
   {
     id: "popular",
     label: "ยอดนิยม",
+    labelEn: "Popular",
     emojis: [
       "❤️", "👍", "🔥", "😂", "👀", "🎉", "😍", "🥳", "👏", "💯",
       "✨", "🙌", "🤩", "😭", "😮", "🤔", "🫶", "🙏", "👌", "💥",
@@ -19,6 +21,7 @@ export const EMOJI_PICKER_CATEGORIES: EmojiCategory[] = [
   {
     id: "moods",
     label: "อารมณ์",
+    labelEn: "Moods",
     emojis: [
       "😊", "🥰", "😎", "🤗", "🤭", "😌", "😅", "🤣", "🥹", "🥺",
       "😳", "😱", "🤯", "😴", "🤤", "😤", "🫡", "🫠", "🫣", "🤝",
@@ -28,6 +31,7 @@ export const EMOJI_PICKER_CATEGORIES: EmojiCategory[] = [
   {
     id: "trip_food",
     label: "อาหาร & ทริป",
+    labelEn: "Food & Travel",
     emojis: [
       "☕", "🧋", "🍜", "🍣", "🍕", "🍔", "🍰", "🥐", "🍺", "🥂",
       "✈️", "🏖️", "🏔️", "🏕️", "🗺️", "📸", "🚗", "🚆", "🏨", "🛍️",
@@ -37,6 +41,7 @@ export const EMOJI_PICKER_CATEGORIES: EmojiCategory[] = [
   {
     id: "symbols",
     label: "สัญลักษณ์",
+    labelEn: "Symbols",
     emojis: [
       "📌", "🔖", "🏷️", "⚡", "🌈", "☀️", "🌙", "🌸", "🍒", "🍀",
       "🏆", "🎯", "💎", "🚀", "🔔", "💬", "1️⃣", "2️⃣", "3️⃣", "❓",

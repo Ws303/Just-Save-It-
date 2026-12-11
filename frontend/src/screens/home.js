@@ -50,7 +50,7 @@ export function renderNotificationsFullScreen(state) {
         <div class="figma-notif-content">
           <div class="figma-notif-title-row">
             <span class="figma-notif-title">${escHtml(n.title)}</span>
-            ${n.unread ? `<span class="figma-unread-dot" aria-label="ยังไม่ได้อ่าน"></span>` : ""}
+            ${n.unread ? `<span class="figma-unread-dot" aria-label="${escHtml(pickLang("ยังไม่ได้อ่าน", "Unread"))}"></span>` : ""}
           </div>
           ${n.body ? `<p class="figma-notif-body">${escHtml(n.body)}</p>` : ""}
           <div class="figma-notif-meta">
@@ -68,18 +68,18 @@ export function renderNotificationsFullScreen(state) {
       <div class="figma-notif-header">
         <button class="figma-notif-back" data-action="close-notifications">
           ${icons.back(20)}
-          <span>การแจ้งเตือน</span>
+          <span>${escHtml(pickLang("การแจ้งเตือน", "Notifications"))}</span>
         </button>
         <button class="figma-notif-mark-all" data-action="mark-all-notifications-read">
-          อ่านทั้งหมด
+          ${escHtml(pickLang("อ่านทั้งหมด", "Mark all read"))}
         </button>
       </div>
-      <p class="figma-notif-subtitle">รวมแจ้งเตือนความจำและกิจกรรมที่เกี่ยวกับโฟลเดอร์ของคุณ</p>
+      <p class="figma-notif-subtitle">${escHtml(pickLang("รวมแจ้งเตือนความจำและกิจกรรมที่เกี่ยวกับโฟลเดอร์ของคุณ", "Scheduled reminders and folder activity"))}</p>
 
       ${
         recent.length
           ? `<div class="figma-notif-section">
-              <div class="figma-notif-section-label">ล่าสุด</div>
+              <div class="figma-notif-section-label">${escHtml(pickLang("ล่าสุด", "Recent"))}</div>
               ${recent.map(renderNotifCard).join("")}
             </div>`
           : ""
@@ -88,7 +88,7 @@ export function renderNotificationsFullScreen(state) {
       ${
         earlier.length
           ? `<div class="figma-notif-section">
-              <div class="figma-notif-section-label">ก่อนหน้านี้</div>
+              <div class="figma-notif-section-label">${escHtml(pickLang("ก่อนหน้านี้", "Earlier"))}</div>
               ${earlier.map(renderNotifCard).join("")}
             </div>`
           : ""
@@ -96,7 +96,7 @@ export function renderNotificationsFullScreen(state) {
       ${
         !recent.length && !earlier.length
           ? `<div class="ai-summary-card" style="text-align:center;color:var(--ink-secondary);margin-top:12px;">
-               ยังไม่มีการแจ้งเตือนใหม่
+               ${escHtml(pickLang("ยังไม่มีการแจ้งเตือนใหม่", "No new notifications"))}
              </div>`
           : ""
       }
@@ -264,7 +264,7 @@ export function renderHomeScreen(state) {
               homeFolders.length === 0
                 ? `<button type="button" class="figma-folder-card" data-open-create-folder="1" style="grid-column:1/-1;align-items:center;justify-content:center;padding:18px;gap:8px;">
                      <span style="color:var(--theme-accent-text);">${icons.plus(22)}</span>
-                     <div class="figma-folder-card-name">สร้างโฟลเดอร์แรกของคุณ</div>
+                     <div class="figma-folder-card-name">${escHtml(pickLang("สร้างโฟลเดอร์แรกของคุณ", "Create your first folder"))}</div>
                    </button>`
                 : homeFolders
                     .map((f) => {
@@ -299,7 +299,7 @@ export function renderHomeScreen(state) {
                   ${coverHtml}
                 </div>
                 <div class="figma-folder-card-name">${escHtml(f.name)}</div>
-                <div class="figma-folder-card-count">${getFolderCount(f)} รายการ</div>
+                <div class="figma-folder-card-count">${getFolderCount(f)} ${escHtml(pickLang("รายการ", "items"))}</div>
               </button>`;
                     })
                     .join("")

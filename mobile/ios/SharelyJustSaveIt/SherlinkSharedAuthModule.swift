@@ -7,6 +7,7 @@ final class SherlinkSharedAuthModule: NSObject {
   private static let sharedServiceName = "com.chanisa.justsaveit.shared.auth"
   private static let sessionAccountKey = "session_v1"
   private static let authStateAccountKey = "auth_state_v1"
+  private static let languageAccountKey = "ui_lang_v1"
 
   private let lockQueue = DispatchQueue(label: "com.chanisa.justsaveit.sharedAuthLock")
   private var cachedSharedGroup: String?
@@ -66,6 +67,18 @@ final class SherlinkSharedAuthModule: NSObject {
       self.deleteSharedItem(account: Self.sessionAccountKey)
       let savedState = self.writeSharedItem(account: Self.authStateAccountKey, data: Data("logged_out".utf8))
       resolve(savedState)
+    }
+  }
+
+  @objc func saveLanguage(
+    _ lang: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    lockQueue.async {
+      let normalized = lang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "en" ? "en" : "th"
+      let saved = self.writeSharedItem(account: Self.languageAccountKey, data: Data(normalized.utf8))
+      resolve(saved)
     }
   }
 

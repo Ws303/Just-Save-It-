@@ -313,6 +313,7 @@ async function getSharedIosAuthBackend(): Promise<SharedIosAuthBackend | null> {
               getSessionState?: () => Promise<{ status?: string; sessionJson?: string }>;
               saveSession?: (sessionJson: string) => Promise<boolean>;
               markLoggedOut?: () => Promise<boolean>;
+              saveLanguage?: (lang: string) => Promise<boolean>;
             };
           };
         };
@@ -357,6 +358,11 @@ async function getSharedIosAuthBackend(): Promise<SharedIosAuthBackend | null> {
           },
           async markLoggedOut(): Promise<void> {
             await nativeMod.markLoggedOut!();
+          },
+          async saveLanguage(lang: AppLanguage): Promise<void> {
+            if (typeof nativeMod.saveLanguage === "function") {
+              await nativeMod.saveLanguage(lang);
+            }
           },
         };
       } catch {
@@ -1327,6 +1333,16 @@ export async function saveLanguage(lang: AppLanguage): Promise<void> {
   _cachedLanguage = next;
   const backend = await getStorageBackend();
   await backend.setItem(KEYS.language, next);
+  try {
+    const sharedAuth = (await getSharedIosAuthBackend()) as
+      | (SharedIosAuthBackend & { saveLanguage?: (lang: AppLanguage) => Promise<void> })
+      | null;
+    if (sharedAuth && typeof sharedAuth.saveLanguage === "function") {
+      await sharedAuth.saveLanguage(next);
+    }
+  } catch {
+    // ignore native shared keychain sync failure in non-iOS/test environments
+  }
   for (const listener of _languageListeners) {
     listener(next);
   }

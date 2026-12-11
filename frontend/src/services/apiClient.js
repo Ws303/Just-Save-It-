@@ -4,6 +4,7 @@
  * - Mock Mode: simulates exact contracts for backend/Ai, backend/Login, backend/Database & 13 MCP tools.
  */
 import { AI_PROVIDER_PRESETS, COVER_CHOICES } from "../data/seed.js";
+import { getLang, pickLang } from "../i18n/index.js";
 import { safeHrefUrl, resolveMediaThumbUrl } from "../components/icons.js";
 import { store, generateUuid, inferPlatform, formatPlatformDisplayName, getFolderById, getLinkById, filterLinks, buildFolderInviteUrl, canEditItemContent } from "../state/store.js";
 import { getAuthMode } from "./routeGuard.js";
@@ -419,7 +420,7 @@ export function mapBackendItemToUi(item, reminderMap = {}) {
       item.preview_status ||
       item.previewStatus ||
       (item.enrich_error === "private_or_restricted" ? "private_or_restricted" : "ok"),
-    savedAgo: item.savedAgo || "เมื่อสักครู่",
+    savedAgo: item.savedAgo || pickLang("เมื่อสักครู่", "Just now"),
     savedAt: item.saved_at || null,
     status: mapBackendStatusToUi(item.status),
     workflowStatus: normalizeWorkflowStatus(item.status),
@@ -439,7 +440,7 @@ export function mapBackendItemToUi(item, reminderMap = {}) {
     aiCached: Boolean(item.ai_summary),
     reminder: remIso
       ? scheduleType === "every_n_days" && repeatEveryDays
-        ? `ทุก ${repeatEveryDays} วัน · ${remTime}`
+        ? pickLang(`ทุก ${repeatEveryDays} วัน · ${remTime}`, `Every ${repeatEveryDays}d · ${remTime}`)
         : `${remDate} ${remTime}`
       : null,
     reminderDate: remDate,
@@ -682,7 +683,7 @@ async function dispatchRequest({
     if (isAuthContextCurrent(startKey) && resp.status === 401 && !refreshNetworkError && !skipUnauthRedirect && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/register")) {
       clearSessionAndSdk({
         redirectToLogin: store.state.ui.authGuardEnabled !== false,
-        authError: parsed?.detail || "เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)",
+        authError: parsed?.detail || pickLang("เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)", "Session expired or unauthenticated (HTTP 401)"),
       });
     }
 
@@ -692,7 +693,7 @@ async function dispatchRequest({
       return staleAuthResult();
     }
     const durationMs = performance.now() - started;
-    const msg = `${err.message} (ตรวจสอบว่าเซิร์ฟเวอร์ FastAPI กำลังรันอยู่ที่ ${base})`;
+    const msg = pickLang(`${err.message} (ตรวจสอบว่าเซิร์ฟเวอร์ FastAPI กำลังรันอยู่ที่ ${base})`, `${err.message} (Verify FastAPI server is running at ${base})`);
     recordLog({
       method,
       path,
@@ -743,9 +744,9 @@ export const apiClient = {
   async summarizeLink(itemId, opts = {}) {
     const startKey = getAuthContextKey();
     const item = getLinkById(itemId);
-    if (!item) return { ok: false, error: "ไม่พบ item_id ที่ต้องการ" };
+    if (!item) return { ok: false, error: pickLang("ไม่พบ item_id ที่ต้องการ", "Item not found") };
     if (!canEditItemContent(item, store.state.data.folders, store.state.data.user?.id)) {
-      return { ok: false, status: 403, error: "คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้" };
+      return { ok: false, status: 403, error: pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder") };
     }
 
     const forceRefresh = opts.forceRefresh ?? store.state.api.summarizeOptions.forceRefresh;
@@ -807,7 +808,7 @@ export const apiClient = {
         ...res,
         ok: false,
         aborted: true,
-        error: "สลับบัญชีระหว่างประมวลผล AI",
+        error: pickLang("สลับบัญชีระหว่างประมวลผล AI", "Switched account during AI summary"),
       };
     }
     store.state.api.isSummarizing = false;
@@ -903,7 +904,7 @@ export const apiClient = {
     const startKey = getAuthContextKey();
     const cleanUrl = (payload.url || "").trim();
     if (cleanUrl && safeHrefUrl(cleanUrl) === "#") {
-      store.showToast("URL ไม่ถูกต้อง (รองรับเฉพาะ http:// และ https://)");
+      store.showToast(pickLang("URL ไม่ถูกต้อง (รองรับเฉพาะ http:// และ https://)", "Invalid URL (only http:// and https:// supported)"));
       return null;
     }
     const { platform, domain } = inferPlatform(cleanUrl);
@@ -991,7 +992,7 @@ export const apiClient = {
       embed_url: embedUrl,
       embed_type: embedType,
       previewStatus: payload.preview_status || previewData.preview_status || "ok",
-      savedAgo: "เมื่อสักครู่",
+      savedAgo: pickLang("เมื่อสักครู่", "Just now"),
       status: mapBackendStatusToUi(resolvedStatus),
       favorite: isFav,
       tags,
@@ -1045,7 +1046,7 @@ export const apiClient = {
           store.state.ui.activeLinkId = store.state.data.links[0]?.id || null;
         }
       }
-      store.showToast(res.error || "บันทึกโพสต์ไม่สำเร็จ");
+      store.showToast(res.error || pickLang("บันทึกโพสต์ไม่สำเร็จ", "Failed to save post"));
       store.emit();
       return null;
     }
@@ -1091,7 +1092,7 @@ export const apiClient = {
       platform: newItem.platform,
       domain: newItem.domain,
       folderId: newItem.folderId,
-      folderName: folder?.name || "ยังไม่จัดหมวด",
+      folderName: folder?.name || pickLang("ยังไม่จัดหมวด", "Uncategorized"),
       pinned: isFav,
       tags: newItem.tags,
       at: new Date().toLocaleTimeString("th-TH", { hour12: false }),
@@ -1214,7 +1215,7 @@ export const apiClient = {
     }
     if (store.state.api.mode === "live" && !res.ok) {
       Object.assign(item, rollbackFields);
-      store.showToast(res.error || "อัปเดตรายการไม่สำเร็จ");
+      store.showToast(res.error || pickLang("อัปเดตรายการไม่สำเร็จ", "Failed to update item"));
       store.emit();
       return null;
     }
@@ -1349,7 +1350,7 @@ export const apiClient = {
         commentCount: 0,
         hasMoreComments: false,
         isSharedFolder: false,
-        error: res.error || "คุณไม่มีสิทธิ์เข้าถึงความคิดเห็นของโพสต์นี้แล้ว",
+        error: res.error || pickLang("คุณไม่มีสิทธิ์เข้าถึงความคิดเห็นของโพสต์นี้แล้ว", "You no longer have access to comments on this post"),
       };
       store.emit();
       return res;
@@ -1359,7 +1360,7 @@ export const apiClient = {
       loaded: Boolean(latestPrev.loaded),
       loading: false,
       isSharedFolder: latestPrev.isSharedFolder ?? isMockShared,
-      error: res.error || "โหลดความคิดเห็นไม่สำเร็จ",
+      error: res.error || pickLang("โหลดความคิดเห็นไม่สำเร็จ", "Failed to load comments"),
     };
     store.emit();
     return res;
@@ -1389,7 +1390,7 @@ export const apiClient = {
           reactors: [
             {
               user_id: currentUser?.id || "",
-              display_name: currentUser?.displayName || "ฉัน",
+              display_name: currentUser?.displayName || pickLang("ฉัน", "Me"),
             },
           ],
         },
@@ -1429,7 +1430,7 @@ export const apiClient = {
     const startKey = getAuthContextKey();
     const targetId = String(itemId || "").trim();
     const bodyText = String(rawBody || "").trim();
-    if (!targetId || !bodyText) return { ok: false, status: 422, error: "กรุณาพิมพ์ข้อความก่อนส่ง" };
+    if (!targetId || !bodyText) return { ok: false, status: 422, error: pickLang("กรุณาพิมพ์ข้อความก่อนส่ง", "Please enter a message before sending") };
     const ui = store.state.ui;
     const bucket = this._ensureEngagementBucket(targetId);
     const tempId = `temp-${generateUuid()}`;
@@ -1437,7 +1438,7 @@ export const apiClient = {
       id: tempId,
       item_id: targetId,
       user_id: store.state.data.user?.id || "",
-      author_name: store.state.data.user?.displayName || "ฉัน",
+      author_name: store.state.data.user?.displayName || pickLang("ฉัน", "Me"),
       author_avatar_url: null,
       body: bodyText,
       created_at: new Date().toISOString(),
@@ -1490,7 +1491,7 @@ export const apiClient = {
       ui.commentDraftByItemId[targetId] = bodyText;
     }
     this._syncLinkEngagementCounts(targetId, liveBucket);
-    store.showToast(res.error || "ส่งความคิดเห็นไม่สำเร็จ");
+    store.showToast(res.error || pickLang("ส่งความคิดเห็นไม่สำเร็จ", "Failed to post comment"));
     store.emit();
     return res;
   },
@@ -1500,7 +1501,7 @@ export const apiClient = {
     const targetId = String(itemId || "").trim();
     const bodyText = String(rawBody || "").trim();
     if (!targetId || !commentId || !bodyText) {
-      return { ok: false, status: 422, error: "ข้อความคอมเมนต์ห้ามว่าง" };
+      return { ok: false, status: 422, error: pickLang("ข้อความคอมเมนต์ห้ามว่าง", "Comment cannot be empty") };
     }
     const ui = store.state.ui;
     const bucket = ui.itemEngagementById?.[targetId];
@@ -1538,7 +1539,7 @@ export const apiClient = {
     if (liveBucket && prevComment) {
       liveBucket.comments = (liveBucket.comments || []).map((c) => (c.id === commentId ? prevComment : c));
     }
-    store.showToast(res.error || "แก้ไขความคิดเห็นไม่สำเร็จ");
+    store.showToast(res.error || pickLang("แก้ไขความคิดเห็นไม่สำเร็จ", "Failed to edit comment"));
     store.emit();
     return res;
   },
@@ -1588,7 +1589,7 @@ export const apiClient = {
       }
       this._syncLinkEngagementCounts(targetId, liveBucket);
     }
-    store.showToast(res.error || "ลบความคิดเห็นไม่สำเร็จ");
+    store.showToast(res.error || pickLang("ลบความคิดเห็นไม่สำเร็จ", "Failed to delete comment"));
     store.emit();
     return res;
   },
@@ -1670,7 +1671,7 @@ export const apiClient = {
       store.state.data.user
     );
     this._syncLinkEngagementCounts(targetId, liveBucket);
-    store.showToast(res.error || "กดปฏิกิริยาไม่สำเร็จ");
+    store.showToast(res.error || pickLang("กดปฏิกิริยาไม่สำเร็จ", "Failed to react"));
     store.emit();
     return res;
   },
@@ -1678,7 +1679,7 @@ export const apiClient = {
   async refreshItemPreview(itemId, { silent = false, preserveTitle = true } = {}) {
     const startKey = getAuthContextKey();
     const item = getLinkById(itemId);
-    if (!item) return { ok: false, status: 404, error: "ไม่พบรายการ" };
+    if (!item) return { ok: false, status: 404, error: pickLang("ไม่พบรายการ", "Item not found") };
     const querySuffix = preserveTitle ? "?preserve_title=true" : "";
     const res = await dispatchRequest({
       method: "POST",
@@ -1706,7 +1707,7 @@ export const apiClient = {
       return staleAuthResult();
     }
     if (!res.ok) {
-      if (!silent) store.showToast(res.error || "รีเฟรชพรีวิวลิงก์ไม่สำเร็จ");
+      if (!silent) store.showToast(res.error || pickLang("รีเฟรชพรีวิวลิงก์ไม่สำเร็จ", "Failed to refresh link preview"));
       return res;
     }
     const rawUpdated = res.data?.item || res.data;
@@ -1725,7 +1726,7 @@ export const apiClient = {
       broadcastLocalChange("refreshItemPreview");
       store.emit();
     }
-    if (!silent) store.showToast("รีเฟรชพรีวิวลิงก์แล้ว");
+    if (!silent) store.showToast(pickLang("รีเฟรชพรีวิวลิงก์แล้ว", "Link preview refreshed"));
     return res;
   },
 
@@ -1768,7 +1769,7 @@ export const apiClient = {
     if (store.state.api.mode === "live" && !res.ok) {
       store.state.data.links.splice(idx, 0, removed);
       if (folder) folder.baseExternalCount = (folder.baseExternalCount || 0) + 1;
-      store.showToast(res.error || "ลบโพสต์ไม่สำเร็จ");
+      store.showToast(res.error || pickLang("ลบโพสต์ไม่สำเร็จ", "Failed to delete post"));
       store.emit();
       return false;
     }
@@ -1790,13 +1791,13 @@ export const apiClient = {
         imageBase64 = await new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result || ""));
-          reader.onerror = () => reject(new Error("อ่านไฟล์รูปภาพไม่สำเร็จ"));
+          reader.onerror = () => reject(new Error(pickLang("อ่านไฟล์รูปภาพไม่สำเร็จ", "Failed to read image file")));
           reader.readAsDataURL(fileOrDataUrl);
         });
       }
     }
     if (!imageBase64) {
-      return { ok: false, status: 400, error: "ไม่พบข้อมูลรูปภาพสำหรับอัปโหลด" };
+      return { ok: false, status: 400, error: pickLang("ไม่พบข้อมูลรูปภาพสำหรับอัปโหลด", "No image data to upload") };
     }
     return dispatchRequest({
       method: "POST",
@@ -1811,7 +1812,7 @@ export const apiClient = {
 
   async saveFolder({ folderId = null, name, emoji = "", cover, resetCover = false }) {
     const startKey = getAuthContextKey();
-    const cleanName = String(name || "").trim() || "โฟลเดอร์ใหม่";
+    const cleanName = String(name || "").trim() || pickLang("โฟลเดอร์ใหม่", "New Folder");
     const cleanEmoji = emoji || "";
     const hasCoverPatch = resetCover || cover !== undefined;
     const nextCoverValue = resetCover || cover === null ? null : cover || undefined;
@@ -1845,7 +1846,7 @@ export const apiClient = {
       }
       if (store.state.api.mode === "live" && !res.ok) {
         Object.assign(folder, prev);
-        store.showToast(res.error || "แก้ไขโฟลเดอร์ไม่สำเร็จ");
+        store.showToast(res.error || pickLang("แก้ไขโฟลเดอร์ไม่สำเร็จ", "Failed to update folder"));
         store.emit();
         return null;
       }
@@ -1887,7 +1888,7 @@ export const apiClient = {
       return null;
     }
     if (store.state.api.mode === "live" && !res.ok) {
-      store.showToast(res.error || "สร้างโฟลเดอร์ไม่สำเร็จ");
+      store.showToast(res.error || pickLang("สร้างโฟลเดอร์ไม่สำเร็จ", "Failed to create folder"));
       return null;
     }
     const finalFolder =
@@ -1905,7 +1906,7 @@ export const apiClient = {
   async deleteFolder(folderId) {
     const startKey = getAuthContextKey();
     const idx = store.state.data.folders.findIndex((f) => f.id === folderId);
-    if (idx === -1) return { ok: false, error: "ไม่พบโฟลเดอร์ที่ต้องการลบ" };
+    if (idx === -1) return { ok: false, error: pickLang("ไม่พบโฟลเดอร์ที่ต้องการลบ", "Folder not found") };
     const [removed] = store.state.data.folders.splice(idx, 1);
     const affectedLinkIds = [];
     store.state.data.links.forEach((l) => {
@@ -1934,7 +1935,7 @@ export const apiClient = {
         if (affectedLinkIds.includes(l.id)) l.folderId = folderId;
       });
       store.state.ui.activeFolderId = folderId;
-      store.showToast(res.error || "ลบโฟลเดอร์ไม่สำเร็จ");
+      store.showToast(res.error || pickLang("ลบโฟลเดอร์ไม่สำเร็จ", "Failed to delete folder"));
       store.emit();
       return res;
     }
@@ -1958,13 +1959,13 @@ export const apiClient = {
             members: [
               {
                 user_id: store.state.data.user.id,
-                display_name: store.state.data.user.displayName || "คุณ",
+                display_name: store.state.data.user.displayName || pickLang("คุณ", "You"),
                 email: store.state.data.user.email || "",
                 role: folder?.role || "owner",
               },
               ...(folder?.sharedUsers || []).map((name, i) => ({
                 user_id: `mock-member-${i + 1}`,
-                display_name: typeof name === "string" ? name : name?.display_name || "สมาชิก",
+                display_name: typeof name === "string" ? name : name?.display_name || pickLang("สมาชิก", "Member"),
                 role: "editor",
               })),
             ],
@@ -2104,7 +2105,7 @@ export const apiClient = {
       item.repeatEveryDays = scheduleType === "every_n_days" ? Number(repeatEveryDays || 3) : null;
       item.reminder =
         scheduleType === "every_n_days"
-          ? `ทุก ${item.repeatEveryDays} วัน · ${timeShort}`
+          ? pickLang(`ทุก ${item.repeatEveryDays} วัน · ${timeShort}`, `Every ${item.repeatEveryDays}d · ${timeShort}`)
           : `${datePart} ${timeShort}`;
       noteLocalMutation("reminders", itemId);
       store.emit();
@@ -2250,7 +2251,7 @@ export const apiClient = {
         if (wsRes?.status === 401) {
           clearSessionAndSdk({
             redirectToLogin: store.state.ui.authGuardEnabled !== false,
-            authError: wsRes.error || "เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)",
+            authError: wsRes.error || pickLang("เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)", "Session expired or unauthenticated (HTTP 401)"),
           });
           return { ok: false, hydrated: false, status: 401 };
         }
@@ -2277,7 +2278,7 @@ export const apiClient = {
             if (nextPage?.status === 401) {
               clearSessionAndSdk({
                 redirectToLogin: store.state.ui.authGuardEnabled !== false,
-                authError: nextPage.error || "เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)",
+                authError: nextPage.error || pickLang("เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)", "Session expired or unauthenticated (HTTP 401)"),
               });
               return { ok: false, hydrated: false, status: 401 };
             }
@@ -2352,7 +2353,7 @@ export const apiClient = {
         if (first401) {
           clearSessionAndSdk({
             redirectToLogin: store.state.ui.authGuardEnabled !== false,
-            authError: first401.error || "เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)",
+            authError: first401.error || pickLang("เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)", "Session expired or unauthenticated (HTTP 401)"),
           });
           return { ok: false, hydrated: false, status: 401 };
         }
@@ -2379,7 +2380,7 @@ export const apiClient = {
             if (nextPage?.status === 401) {
               clearSessionAndSdk({
                 redirectToLogin: store.state.ui.authGuardEnabled !== false,
-                authError: nextPage.error || "เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)",
+                authError: nextPage.error || pickLang("เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)", "Session expired or unauthenticated (HTTP 401)"),
               });
               return { ok: false, hydrated: false, status: 401 };
             }
@@ -2527,7 +2528,7 @@ export const apiClient = {
 
   async previewInvite(token) {
     const cleanToken = String(token || "").trim();
-    if (!cleanToken) return { ok: false, status: 400, error: "ไม่พบ Invite Token" };
+    if (!cleanToken) return { ok: false, status: 400, error: pickLang("ไม่พบ Invite Token", "Invite token not found") };
     return dispatchRequest({
       method: "GET",
       path: `/api/invites/${encodeURIComponent(cleanToken)}`,
@@ -2577,7 +2578,7 @@ export const apiClient = {
         return null;
       }
       const joinedId = res.data?.folder_id || res.data?.joined_folder || folder?.id;
-      const hydratedFolder = getFolderById(joinedId) || store.state.data.folders[0] || { id: joinedId, name: "โฟลเดอร์ที่เข้าร่วม" };
+      const hydratedFolder = getFolderById(joinedId) || store.state.data.folders[0] || { id: joinedId, name: pickLang("โฟลเดอร์ที่เข้าร่วม", "Joined folder") };
       return hydratedFolder;
     }
     if (folder) {
@@ -2596,7 +2597,7 @@ export const apiClient = {
   async signInEmail(email) {
     const clean = (email || "").trim() || (store.state.api.useDevBypass ? "may@example.com" : "");
     if (!clean) {
-      return { ok: false, status: 400, error: "กรุณากรอกอีเมลก่อนดำเนินการต่อ" };
+      return { ok: false, status: 400, error: pickLang("กรุณากรอกอีเมลก่อนดำเนินการต่อ", "Please enter your email first") };
     }
     const authMode = getAuthMode(store.state);
 
@@ -2642,7 +2643,7 @@ export const apiClient = {
   async signInPassword(email, password) {
     const clean = (email || "").trim() || (store.state.api.useDevBypass ? "may@example.com" : "");
     if (!clean || !password) {
-      return { ok: false, status: 400, error: "กรุณากรอกอีเมลและรหัสผ่านก่อนเข้าสู่ระบบ" };
+      return { ok: false, status: 400, error: pickLang("กรุณากรอกอีเมลและรหัสผ่านก่อนเข้าสู่ระบบ", "Please enter both email and password") };
     }
     const authMode = getAuthMode(store.state);
 
@@ -2673,7 +2674,7 @@ export const apiClient = {
           claims: res.data.claims || extractClaimsSummary(res.data.access_token),
         });
       } else {
-        store.state.ui.authError = res.error || "เข้าสู่ระบบไม่สำเร็จ";
+        store.state.ui.authError = res.error || pickLang("เข้าสู่ระบบไม่สำเร็จ", "Sign-in failed");
         store.emit();
       }
       return res;
@@ -2702,7 +2703,7 @@ export const apiClient = {
         isMock: Boolean(res.isMock),
       });
     } else if (!res.stale) {
-      store.state.ui.authError = res.error || "อีเมลหรือรหัสผ่านไม่ถูกต้อง";
+      store.state.ui.authError = res.error || pickLang("อีเมลหรือรหัสผ่านไม่ถูกต้อง", "Incorrect email or password");
       store.emit();
     }
     return res;
@@ -2746,7 +2747,7 @@ export const apiClient = {
           claims: res.data.claims || extractClaimsSummary(res.data.access_token),
         });
       } else if (!res.ok && !res.stale) {
-        store.state.ui.authError = res.error || "สมัครสมาชิกไม่สำเร็จ";
+        store.state.ui.authError = res.error || pickLang("สมัครสมาชิกไม่สำเร็จ", "Sign-up failed");
         store.emit();
       }
       return res;
@@ -2775,7 +2776,7 @@ export const apiClient = {
         isMock: Boolean(res.isMock),
       });
     } else if (!res.stale) {
-      store.state.ui.authError = res.error || "สมัครสมาชิกไม่สำเร็จ";
+      store.state.ui.authError = res.error || pickLang("สมัครสมาชิกไม่สำเร็จ", "Sign-up failed");
       store.emit();
     }
     return res;
@@ -2817,7 +2818,7 @@ export const apiClient = {
         return res;
       }
 
-      if (!refreshToken) return { ok: false, status: 401, error: "ไม่มี Refresh Token" };
+      if (!refreshToken) return { ok: false, status: 401, error: pickLang("ไม่มี Refresh Token", "Missing refresh token") };
       const res = await dispatchRequest({
         method: "POST",
         path: "/api/auth/refresh",
@@ -3023,7 +3024,7 @@ export const apiClient = {
   },
 
   async revokeMcpToken(tokenId) {
-    if (!tokenId) return { ok: false, status: 400, error: "ไม่พบ Token ID" };
+    if (!tokenId) return { ok: false, status: 400, error: pickLang("ไม่พบ Token ID", "Token ID not found") };
     const res = await dispatchRequest({
       method: "DELETE",
       path: `/api/auth/tokens/${encodeURIComponent(tokenId)}`,
@@ -3051,7 +3052,7 @@ export const apiClient = {
     if (res.ok && isAuthContextCurrent(startKey)) {
       stopRealtimeSync();
       await clearSessionAndSdk({ clearWorkspace: true, awaitSdk: true });
-      store.showToast("ลบบัญชีและข้อมูลทั้งหมดเรียบร้อยแล้ว");
+      store.showToast(pickLang("ลบบัญชีและข้อมูลทั้งหมดเรียบร้อยแล้ว", "Your account and all data have been deleted"));
     }
     return res;
   },
@@ -3123,7 +3124,7 @@ export const apiClient = {
 
   async exchangeOAuthCode(code) {
     const cleanCode = String(code || "").trim();
-    if (!cleanCode) return { ok: false, status: 400, error: "ไม่พบ Authorization Code" };
+    if (!cleanCode) return { ok: false, status: 400, error: pickLang("ไม่พบ Authorization Code", "Authorization code not found") };
     const startKey = getAuthContextKey();
     const authMode = getAuthMode(store.state);
     if (authMode === "supabase") {

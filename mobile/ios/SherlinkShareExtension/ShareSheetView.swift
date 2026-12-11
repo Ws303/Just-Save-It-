@@ -86,7 +86,7 @@ final class ShareSheetViewModel: ObservableObject {
     }
 
     var displayDomain: String {
-        if sharedUrl.isEmpty { return "กำลังอ่านลิงก์..." }
+        if sharedUrl.isEmpty { return ShareL10n.tr("กำลังอ่านลิงก์...", "Reading link...") }
         return ShareUrlExtractor.displayDomain(for: sharedUrl)
     }
 
@@ -210,7 +210,7 @@ final class ShareSheetViewModel: ObservableObject {
         // If key expired and auto-refresh cleared session, reflect logged-out state
         if ShareKeychainStore.loadSession() == nil {
             self.session = nil
-            self.errorMessage = "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง"
+            self.errorMessage = ShareL10n.tr("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง", "Session expired. Please sign in again.")
         } else if let firstErrorMessage, self.folders.isEmpty {
             self.errorMessage = firstErrorMessage
         }
@@ -224,8 +224,8 @@ final class ShareSheetViewModel: ObservableObject {
         guard !missingEmail && !missingPassword else {
             loginEmailError = missingEmail
             loginPasswordError = missingPassword
-            loginErrorTitle = "ข้อมูลเข้าสู่ระบบไม่ครบถ้วน"
-            errorMessage = "กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน\nก่อนดำเนินการต่อ"
+            loginErrorTitle = ShareL10n.tr("ข้อมูลเข้าสู่ระบบไม่ครบถ้วน", "Incomplete sign-in details")
+            errorMessage = ShareL10n.tr("กรุณากรอกอีเมลและรหัสผ่านให้ครบถ้วน\nก่อนดำเนินการต่อ", "Please enter both email and password\nbefore continuing")
             return
         }
         loginEmailError = false
@@ -245,7 +245,7 @@ final class ShareSheetViewModel: ObservableObject {
         } catch {
             self.loginEmailError = true
             self.loginPasswordError = true
-            self.loginErrorTitle = "เข้าสู่ระบบไม่สำเร็จ"
+            self.loginErrorTitle = ShareL10n.tr("เข้าสู่ระบบไม่สำเร็จ", "Sign-in failed")
             self.errorMessage = error.localizedDescription
         }
         isLoggingIn = false
@@ -270,7 +270,7 @@ final class ShareSheetViewModel: ObservableObject {
         } catch ShareApiError.oauthCancelled {
             // User dismissed Google sign-in sheet; stay on login sheet cleanly
         } catch {
-            self.loginErrorTitle = "เข้าสู่ระบบด้วย Google ไม่สำเร็จ"
+            self.loginErrorTitle = ShareL10n.tr("เข้าสู่ระบบด้วย Google ไม่สำเร็จ", "Google sign-in failed")
             self.errorMessage = error.localizedDescription
         }
         isLoggingInWithGoogle = false
@@ -316,7 +316,7 @@ final class ShareSheetViewModel: ObservableObject {
             self.didSaveDeduplicated = (resp.deduplicated == true)
             self.loginStep = .loginSuccess
         } catch {
-            self.loginErrorTitle = "บันทึกลิงก์ไม่สำเร็จ"
+            self.loginErrorTitle = ShareL10n.tr("บันทึกลิงก์ไม่สำเร็จ", "Failed to save link")
             self.errorMessage = error.localizedDescription
         }
     }
@@ -326,8 +326,8 @@ final class ShareSheetViewModel: ObservableObject {
         let targetEmail = forgotEmail.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetEmail.isEmpty else {
             loginForgotError = true
-            loginErrorTitle = "กรุณากรอกอีเมล"
-            errorMessage = "กรอกอีเมลที่ใช้ลงทะเบียนเพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่"
+            loginErrorTitle = ShareL10n.tr("กรุณากรอกอีเมล", "Please enter your email")
+            errorMessage = ShareL10n.tr("กรอกอีเมลที่ใช้ลงทะเบียนเพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่", "Enter your registered email to receive a password reset link")
             return
         }
         loginForgotError = false
@@ -339,7 +339,7 @@ final class ShareSheetViewModel: ObservableObject {
             loginStep = .forgotPasswordSent
         } catch {
             loginForgotError = true
-            loginErrorTitle = "ส่งลิงก์ตั้งรหัสผ่านไม่สำเร็จ"
+            loginErrorTitle = ShareL10n.tr("ส่งลิงก์ตั้งรหัสผ่านไม่สำเร็จ", "Failed to send reset link")
             errorMessage = error.localizedDescription
         }
         isSendingReset = false
@@ -375,7 +375,7 @@ final class ShareSheetViewModel: ObservableObject {
     func saveLink(onComplete: @escaping () -> Void) async {
         let targetUrl = ShareUrlExtractor.cleanTrailingPunctuation(sharedUrl)
         guard !targetUrl.isEmpty else {
-            errorMessage = "ไม่พบลิงก์ที่แชร์เข้ามา"
+            errorMessage = ShareL10n.tr("ไม่พบลิงก์ที่แชร์เข้ามา", "No shared link found")
             return
         }
         isSaving = true
@@ -489,7 +489,7 @@ struct ShareSheetView: View {
 
             // Header Row: "บันทึกลิงก์" + Clock Reminder + Close
             HStack(spacing: 8) {
-                Text("บันทึกลิงก์")
+                Text(ShareL10n.tr("บันทึกลิงก์", "Save Link"))
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(SherlinkTheme.inkStrong)
 
@@ -507,7 +507,7 @@ struct ShareSheetView: View {
                         .background(vm.reminderPreset == .none ? Color.clear : SherlinkTheme.soft)
                         .clipShape(Circle())
                 }
-                .accessibilityLabel("ตั้งเตือน")
+                .accessibilityLabel(ShareL10n.tr("ตั้งเตือน", "Set reminder"))
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -515,7 +515,7 @@ struct ShareSheetView: View {
                         .foregroundColor(SherlinkTheme.inkSubtle)
                         .frame(width: 34, height: 34)
                 }
-                .accessibilityLabel("ปิด")
+                .accessibilityLabel(ShareL10n.tr("ปิด", "Close"))
             }
 
             if vm.reminderMenuOpen {
@@ -556,7 +556,7 @@ struct ShareSheetView: View {
 
                         VStack(alignment: .leading, spacing: 4) {
                             TextField(
-                                "ชื่อโพสต์",
+                                ShareL10n.tr("ชื่อโพสต์", "Post title"),
                                 text: Binding(
                                     get: { vm.titleText },
                                     set: {
@@ -583,14 +583,14 @@ struct ShareSheetView: View {
 
                     // Folders Row
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("โฟลเดอร์")
+                        Text(ShareL10n.tr("โฟลเดอร์", "Folder"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(SherlinkTheme.inkSecondary)
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 pillButton(
-                                    title: "ไม่ใส่โฟลเดอร์",
+                                    title: ShareL10n.tr("ไม่ใส่โฟลเดอร์", "No folder"),
                                     isSelected: vm.selectedFolderId == nil,
                                     darkSelected: true
                                 ) {
@@ -627,7 +627,7 @@ struct ShareSheetView: View {
                                         vm.inlineFolderOpen.toggle()
                                     }
                                 } label: {
-                                    Text("+ ใหม่")
+                                    Text(ShareL10n.tr("+ ใหม่", "+ New"))
                                         .font(.system(size: 13, weight: .semibold))
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 7)
@@ -644,7 +644,7 @@ struct ShareSheetView: View {
 
                         if vm.inlineFolderOpen {
                             HStack(spacing: 8) {
-                                TextField("ชื่อโฟลเดอร์ใหม่ เช่น คาเฟ่", text: $vm.inlineFolderName)
+                                TextField(ShareL10n.tr("ชื่อโฟลเดอร์ใหม่ เช่น คาเฟ่", "New folder name e.g. Cafes"), text: $vm.inlineFolderName)
                                     .font(.system(size: 14))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 9)
@@ -654,7 +654,7 @@ struct ShareSheetView: View {
                                 Button {
                                     Task { await vm.createFolderInline() }
                                 } label: {
-                                    Text(vm.isCreatingFolder ? "..." : "สร้าง")
+                                    Text(vm.isCreatingFolder ? "..." : ShareL10n.tr("สร้าง", "Create"))
                                         .font(.system(size: 13, weight: .bold))
                                         .foregroundColor(.white)
                                         .padding(.horizontal, 14)
@@ -670,7 +670,7 @@ struct ShareSheetView: View {
 
                     // Tags Row
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("แท็ก")
+                        Text(ShareL10n.tr("แท็ก", "Tags"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(SherlinkTheme.inkSecondary)
 
@@ -691,7 +691,7 @@ struct ShareSheetView: View {
                     }
 
                     // Note Input
-                    TextField("เพิ่มโน้ต (ไม่บังคับ)", text: $vm.noteText)
+                    TextField(ShareL10n.tr("เพิ่มโน้ต (ไม่บังคับ)", "Add note (optional)"), text: $vm.noteText)
                         .font(.system(size: 14))
                         .foregroundColor(SherlinkTheme.inkStrong)
                         .padding(.horizontal, 12)
@@ -725,7 +725,7 @@ struct ShareSheetView: View {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle(tint: .white))
                     }
-                    Text(vm.isSaving ? "กำลังบันทึก..." : "บันทึก")
+                    Text(vm.isSaving ? ShareL10n.tr("กำลังบันทึก...", "Saving...") : ShareL10n.tr("บันทึก", "Save"))
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(.white)
                 }
@@ -741,12 +741,12 @@ struct ShareSheetView: View {
             if let currentSession = vm.session {
                 let accountLabel = currentSession.email.isEmpty ? currentSession.userId : currentSession.email
                 HStack {
-                    Text("บัญชี: \(accountLabel)")
+                    Text(ShareL10n.tr("บัญชี: \(accountLabel)", "Account: \(accountLabel)"))
                         .font(.system(size: 11))
                         .foregroundColor(SherlinkTheme.inkSubtle)
                         .lineLimit(1)
                     Spacer()
-                    Button("สลับบัญชี") {
+                    Button(ShareL10n.tr("สลับบัญชี", "Switch account")) {
                         vm.signOut()
                     }
                     .font(.system(size: 11, weight: .semibold))
@@ -776,7 +776,7 @@ struct ShareSheetView: View {
             }
             if vm.reminderPreset == .custom {
                 DatePicker(
-                    "เวลาเตือน",
+                    ShareL10n.tr("เวลาเตือน", "Reminder time"),
                     selection: $vm.customReminderDate,
                     in: Date()...,
                     displayedComponents: [.date, .hourAndMinute]
@@ -835,7 +835,7 @@ struct ShareSheetView: View {
                     .font(.system(size: 14, weight: .bold))
                     .foregroundColor(SherlinkTheme.inkStrong)
                     .lineLimit(1)
-                Text("\(vm.displayDomain) · ลิงก์ที่แชร์")
+                Text(ShareL10n.tr("\(vm.displayDomain) · ลิงก์ที่แชร์", "\(vm.displayDomain) · Shared link"))
                     .font(.system(size: 12))
                     .foregroundColor(SherlinkTheme.inkSubtle)
                     .lineLimit(1)
@@ -886,7 +886,7 @@ struct ShareSheetView: View {
             .padding(.top, 10)
 
             HStack {
-                Text("เข้าสู่ระบบ Sherlink")
+                Text(ShareL10n.tr("เข้าสู่ระบบ Sherlink", "Sign in to Sherlink"))
                     .font(.system(size: 20, weight: .bold))
                     .foregroundColor(SherlinkTheme.inkStrong)
                 Spacer()
@@ -898,7 +898,7 @@ struct ShareSheetView: View {
                 }
             }
 
-            Text("กรุณาเข้าสู่ระบบเพื่อบันทึกลิงก์ที่แชร์\nลงในบัญชีของคุณ")
+            Text(ShareL10n.tr("กรุณาเข้าสู่ระบบเพื่อบันทึกลิงก์ที่แชร์\nลงในบัญชีของคุณ", "Please sign in to save the shared link\nto your account"))
                 .font(.system(size: 13))
                 .foregroundColor(SherlinkTheme.inkSecondary)
 
@@ -916,7 +916,7 @@ struct ShareSheetView: View {
                     } else {
                         GoogleLogoMark(size: 18)
                     }
-                    Text(vm.isLoggingInWithGoogle ? "กำลังเชื่อมต่อ Google..." : "ดำเนินการต่อด้วย Google")
+                    Text(vm.isLoggingInWithGoogle ? ShareL10n.tr("กำลังเชื่อมต่อ Google...", "Connecting to Google...") : ShareL10n.tr("ดำเนินการต่อด้วย Google", "Continue with Google"))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(SherlinkTheme.inkStrong)
                 }
@@ -935,7 +935,7 @@ struct ShareSheetView: View {
                 Rectangle()
                     .fill(SherlinkTheme.borderCard)
                     .frame(height: 1)
-                Text("หรือเข้าสู่ระบบด้วยอีเมล")
+                Text(ShareL10n.tr("หรือเข้าสู่ระบบด้วยอีเมล", "or sign in with email"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundColor(SherlinkTheme.inkSubtle)
                     .fixedSize()
@@ -946,7 +946,7 @@ struct ShareSheetView: View {
             .padding(.vertical, 2)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("อีเมล")
+                Text(ShareL10n.tr("อีเมล", "Email"))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(SherlinkTheme.inkStrong)
 
@@ -971,17 +971,17 @@ struct ShareSheetView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("รหัสผ่าน")
+                Text(ShareL10n.tr("รหัสผ่าน", "Password"))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(SherlinkTheme.inkStrong)
 
                 HStack {
                     if vm.loginPasswordVisible {
-                        TextField("กรอกรหัสผ่าน", text: $vm.loginPassword)
+                        TextField(ShareL10n.tr("กรอกรหัสผ่าน", "Enter password"), text: $vm.loginPassword)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                     } else {
-                        SecureField("กรอกรหัสผ่าน", text: $vm.loginPassword)
+                        SecureField(ShareL10n.tr("กรอกรหัสผ่าน", "Enter password"), text: $vm.loginPassword)
                     }
                     Button {
                         vm.loginPasswordVisible.toggle()
@@ -1016,7 +1016,7 @@ struct ShareSheetView: View {
                     vm.forgotEmail = vm.loginEmail.trimmingCharacters(in: .whitespacesAndNewlines)
                     vm.loginStep = .forgotPassword
                 } label: {
-                    Text("ลืมรหัสผ่าน")
+                    Text(ShareL10n.tr("ลืมรหัสผ่าน", "Forgot password"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(SherlinkTheme.inkSecondary)
                 }
@@ -1026,7 +1026,7 @@ struct ShareSheetView: View {
             Button {
                 Task { await vm.signIn() }
             } label: {
-                Text(vm.isLoggingIn ? "กำลังเข้าสู่ระบบและบันทึกลิงก์..." : "เข้าสู่ระบบและบันทึกลิงก์")
+                Text(vm.isLoggingIn ? ShareL10n.tr("กำลังเข้าสู่ระบบและบันทึกลิงก์...", "Signing in and saving link...") : ShareL10n.tr("เข้าสู่ระบบและบันทึกลิงก์", "Sign in and save link"))
                     .font(.system(size: 15.5, weight: .bold))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
@@ -1037,7 +1037,7 @@ struct ShareSheetView: View {
             }
             .disabled(authBusy)
 
-            Text("ระบบจะบันทึกลิงก์เมื่อเข้าสู่ระบบสำเร็จ")
+            Text(ShareL10n.tr("ระบบจะบันทึกลิงก์เมื่อเข้าสู่ระบบสำเร็จ", "Your link will be saved once signed in"))
                 .font(.system(size: 11.5))
                 .foregroundColor(SherlinkTheme.inkSubtle)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -1058,7 +1058,7 @@ struct ShareSheetView: View {
             .padding(.top, 10)
 
             HStack {
-                Text("ตั้งรหัสผ่านใหม่")
+                Text(ShareL10n.tr("ตั้งรหัสผ่านใหม่", "Reset password"))
                     .font(.system(size: 20, weight: .bold))
                     .foregroundColor(SherlinkTheme.inkStrong)
                 Spacer()
@@ -1070,14 +1070,14 @@ struct ShareSheetView: View {
                 }
             }
 
-            Text("กรอกอีเมลที่ใช้ลงทะเบียน\nเพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่")
+            Text(ShareL10n.tr("กรอกอีเมลที่ใช้ลงทะเบียน\nเพื่อรับลิงก์สำหรับตั้งรหัสผ่านใหม่", "Enter your registered email\nto receive a password reset link"))
                 .font(.system(size: 13))
                 .foregroundColor(SherlinkTheme.inkSecondary)
 
             loginErrorBannerView
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("อีเมล")
+                Text(ShareL10n.tr("อีเมล", "Email"))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(SherlinkTheme.inkStrong)
 
@@ -1101,7 +1101,7 @@ struct ShareSheetView: View {
             Button {
                 Task { await vm.requestPasswordReset() }
             } label: {
-                Text(vm.isSendingReset ? "กำลังส่งลิงก์..." : "ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่")
+                Text(vm.isSendingReset ? ShareL10n.tr("กำลังส่งลิงก์...", "Sending link...") : ShareL10n.tr("ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่", "Send reset link"))
                     .font(.system(size: 15.5, weight: .bold))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
@@ -1119,7 +1119,7 @@ struct ShareSheetView: View {
                 vm.loginForgotError = false
                 vm.loginStep = .login
             } label: {
-                Text("กลับสู่หน้าเข้าสู่ระบบ")
+                Text(ShareL10n.tr("กลับสู่หน้าเข้าสู่ระบบ", "Back to Sign In"))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(SherlinkTheme.inkStrong)
                     .frame(maxWidth: .infinity)
@@ -1152,11 +1152,11 @@ struct ShareSheetView: View {
                 .foregroundColor(SherlinkTheme.inkStrong)
                 .padding(.top, 8)
 
-            Text("ส่งลิงก์ตั้งรหัสผ่านแล้ว")
+            Text(ShareL10n.tr("ส่งลิงก์ตั้งรหัสผ่านแล้ว", "Reset link sent"))
                 .font(.system(size: 20, weight: .bold))
                 .foregroundColor(SherlinkTheme.inkStrong)
 
-            Text("กรุณาตรวจสอบอีเมลและตั้งรหัสผ่านใหม่\nจากนั้นกลับมาเข้าสู่ระบบเพื่อบันทึกลิงก์")
+            Text(ShareL10n.tr("กรุณาตรวจสอบอีเมลและตั้งรหัสผ่านใหม่\nจากนั้นกลับมาเข้าสู่ระบบเพื่อบันทึกลิงก์", "Please check your email and reset your password,\nthen return to sign in and save your link"))
                 .font(.system(size: 13.5))
                 .foregroundColor(SherlinkTheme.inkSecondary)
                 .multilineTextAlignment(.center)
@@ -1172,7 +1172,7 @@ struct ShareSheetView: View {
                 vm.errorMessage = nil
                 vm.loginStep = .login
             } label: {
-                Text("กลับสู่หน้าเข้าสู่ระบบ")
+                Text(ShareL10n.tr("กลับสู่หน้าเข้าสู่ระบบ", "Back to Sign In"))
                     .font(.system(size: 15.5, weight: .bold))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
@@ -1206,11 +1206,11 @@ struct ShareSheetView: View {
             }
             .padding(.top, 6)
 
-            Text(vm.didSaveDeduplicated ? "ลิงก์นี้บันทึกไว้แล้ว" : "บันทึกลิงก์สำเร็จ")
+            Text(vm.didSaveDeduplicated ? ShareL10n.tr("ลิงก์นี้บันทึกไว้แล้ว", "Link already saved") : ShareL10n.tr("บันทึกลิงก์สำเร็จ", "Link saved"))
                 .font(.system(size: 20, weight: .bold))
                 .foregroundColor(SherlinkTheme.inkStrong)
 
-            Text(vm.didSaveDeduplicated ? "อัปเดตรายการเดิมในคลัง Sherlink แล้ว" : "คุณสามารถเปิดดูลิงก์ได้จากบัญชี Sherlink")
+            Text(vm.didSaveDeduplicated ? ShareL10n.tr("อัปเดตรายการเดิมในคลัง Sherlink แล้ว", "Updated existing item in your Sherlink library") : ShareL10n.tr("คุณสามารถเปิดดูลิงก์ได้จากบัญชี Sherlink", "You can view this link in your Sherlink account"))
                 .font(.system(size: 13.5))
                 .foregroundColor(SherlinkTheme.inkSecondary)
 
@@ -1220,7 +1220,7 @@ struct ShareSheetView: View {
             Button {
                 onClose()
             } label: {
-                Text("เปิด Sherlink")
+                Text(ShareL10n.tr("เปิด Sherlink", "Open Sherlink"))
                     .font(.system(size: 15.5, weight: .bold))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
@@ -1232,7 +1232,7 @@ struct ShareSheetView: View {
             Button {
                 onClose()
             } label: {
-                Text("กลับไปยังแอปต้นทาง")
+                Text(ShareL10n.tr("กลับไปยังแอปต้นทาง", "Return to source app"))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(SherlinkTheme.inkStrong)
                     .frame(maxWidth: .infinity)
@@ -1255,11 +1255,11 @@ struct ShareSheetView: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 46))
                 .foregroundColor(SherlinkTheme.accent)
-            Text(vm.didSaveDeduplicated ? "ลิงก์นี้บันทึกไว้แล้ว" : "บันทึกเข้า Sherlink แล้ว!")
+            Text(vm.didSaveDeduplicated ? ShareL10n.tr("ลิงก์นี้บันทึกไว้แล้ว", "Link already saved") : ShareL10n.tr("บันทึกเข้า Sherlink แล้ว!", "Saved to Sherlink!"))
                 .font(.system(size: 17, weight: .bold))
                 .foregroundColor(SherlinkTheme.inkStrong)
             if vm.didSaveDeduplicated {
-                Text("อัปเดตรายการเดิมในคลัง Sherlink แล้ว")
+                Text(ShareL10n.tr("อัปเดตรายการเดิมในคลัง Sherlink แล้ว", "Updated existing item in your Sherlink library"))
                     .font(.system(size: 13))
                     .foregroundColor(SherlinkTheme.inkSecondary)
             } else if !vm.displayDomain.isEmpty {

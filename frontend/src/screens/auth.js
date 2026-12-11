@@ -373,26 +373,28 @@ export function renderCheckEmailScreen(state) {
         <div class="figma-auth-topbar clean">
           <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="email">
             ${icons.back(18)}
-            <span>กลับ</span>
+            <span>${escHtml(t("back"))}</span>
           </button>
         </div>
 
         <div class="figma-auth-body left-verify">
           <div class="figma-verify-square-icon">${icons.alertCircle(20)}</div>
-          <h2 class="figma-auth-title">ยืนยันอีเมลไม่สำเร็จ</h2>
+          <h2 class="figma-auth-title">${escHtml(pickLang("ยืนยันอีเมลไม่สำเร็จ", "Email verification failed"))}</h2>
           <p class="figma-auth-sub">
-            บัญชีของคุณยังไม่ได้ยืนยัน ลองเปิดลิงก์ล่าสุดจากอีเมล<br />
-            หรือตรวจดูในโฟลเดอร์สแปม
+            ${pickLang(
+              "บัญชีของคุณยังไม่ได้ยืนยัน ลองเปิดลิงก์ล่าสุดจากอีเมล<br />\n            หรือตรวจดูในโฟลเดอร์สแปม",
+              "Your account is not verified yet. Try opening the latest link from your email<br />\n            or check your spam folder.",
+            )}
           </p>
 
           <div class="figma-verify-email-pill">${escHtml(targetEmail)}</div>
 
           <button type="button" class="figma-primary-btn figma-red-pill" data-submit-email-login="1">
-            ส่งลิงก์ยืนยันอีกครั้ง
+            ${escHtml(pickLang("ส่งลิงก์ยืนยันอีกครั้ง", "Resend verification link"))}
           </button>
 
           <button type="button" class="figma-text-link center" data-action="clear-verify-failed">
-            กลับไปตรวจสอบอีเมล
+            ${escHtml(pickLang("กลับไปตรวจสอบอีเมล", "Back to check email"))}
           </button>
         </div>
       </div>
@@ -404,16 +406,18 @@ export function renderCheckEmailScreen(state) {
       <div class="figma-auth-topbar clean">
         <button type="button" class="figma-back-link" data-action="set-auth-mode" data-mode="email">
           ${icons.back(18)}
-          <span>กลับ</span>
+          <span>${escHtml(t("back"))}</span>
         </button>
       </div>
 
       <div class="figma-auth-body left-verify">
         <div class="figma-verify-square-icon">${icons.mail(20)}</div>
-        <h2 class="figma-auth-title">ตรวจสอบอีเมลของคุณ</h2>
+        <h2 class="figma-auth-title">${escHtml(pickLang("ตรวจสอบอีเมลของคุณ", "Check your email"))}</h2>
         <p class="figma-auth-sub">
-          เราได้ส่งลิงก์ยืนยันไปยังอีเมลของคุณแล้ว<br />
-          กรุณาเปิดอีเมลและกดลิงก์เพื่อยืนยันบัญชี
+          ${pickLang(
+            "เราได้ส่งลิงก์ยืนยันไปยังอีเมลของคุณแล้ว<br />\n          กรุณาเปิดอีเมลและกดลิงก์เพื่อยืนยันบัญชี",
+            "We sent a verification link to your email.<br />\n          Please open it and click the link to verify your account.",
+          )}
         </p>
 
         <div class="figma-verify-email-pill">${escHtml(targetEmail)}</div>
@@ -421,16 +425,16 @@ export function renderCheckEmailScreen(state) {
         ${
           authMode === "supabase"
             ? `<button type="button" class="figma-primary-btn figma-red-pill" data-check-supabase-session="1">
-                ฉันยืนยันอีเมลแล้ว
+                ${escHtml(pickLang("ฉันยืนยันอีเมลแล้ว", "I verified my email"))}
               </button>`
             : `<button type="button" class="figma-primary-btn figma-red-pill" data-simulate-magic-link="${isInvite ? "invite" : "app"}">
-                ฉันยืนยันอีเมลแล้ว
+                ${escHtml(pickLang("ฉันยืนยันอีเมลแล้ว", "I verified my email"))}
               </button>`
         }
 
         <div class="figma-auth-footer" style="margin-top:4px;">
-          <span>ยังไม่ได้รับอีเมล?</span>
-          <button type="button" class="figma-inline-link" data-submit-email-login="1">ส่งอีกครั้ง</button>
+          <span>${escHtml(pickLang("ยังไม่ได้รับอีเมล?", "Didn't receive the email?"))}</span>
+          <button type="button" class="figma-inline-link" data-submit-email-login="1">${escHtml(pickLang("ส่งอีกครั้ง", "Resend"))}</button>
         </div>
       </div>
     </div>
@@ -441,7 +445,7 @@ function formatInviteMetaSummary(preview) {
   if (!preview) return "";
   const parts = [];
   if (preview.never_expires || preview.expires_at === null) {
-    parts.push("ไม่มีวันหมดอายุ");
+    parts.push(pickLang("ไม่มีวันหมดอายุ", "No expiration"));
   } else if (preview.expires_at) {
     try {
       const dt = new Date(preview.expires_at);
@@ -452,14 +456,14 @@ function formatInviteMetaSummary(preview) {
           hour: "2-digit",
           minute: "2-digit",
         }).format(dt);
-        parts.push(`หมดอายุ ${str}`);
+        parts.push(pickLang(`หมดอายุ ${str}`, `Expires ${str}`));
       }
     } catch {}
   }
   if (preview.max_uses) {
     const used = Number(preview.use_count || 0);
     const left = Math.max(0, Number(preview.max_uses) - used);
-    parts.push(`ใช้ได้อีก ${left}/${Number(preview.max_uses)} ครั้ง`);
+    parts.push(pickLang(`ใช้ได้อีก ${left}/${Number(preview.max_uses)} ครั้ง`, `${left}/${Number(preview.max_uses)} uses left`));
   }
   return parts.join(" · ");
 }
@@ -468,21 +472,21 @@ export function renderInviteLandingScreen(state) {
   const preview = state.ui.invitePreview || null;
   const folder = getFolderById(state.ui.inviteFolderId || state.ui.activeFolderId) || state.data.folders[0] || null;
   const folderId = preview?.folder_id || folder?.id || state.ui.inviteFolderId || "";
-  const folderName = preview?.folder_name || folder?.name || "โฟลเดอร์ที่แชร์";
+  const folderName = preview?.folder_name || folder?.name || pickLang("โฟลเดอร์ที่แชร์", "Shared folder");
   const folderCover = preview?.folder_cover_url || folder?.cover || "";
   const count = preview ? Number(preview.item_count || 0) : folder ? getFolderCount(folder) : 0;
   const memberCount = preview?.member_count ?? folder?.sharedCount ?? 0;
-  const inviterName = preview?.inviter_name || (folder && state.data.user?.isAuthenticated ? state.data.user.displayName : "เพื่อนของคุณ");
+  const inviterName = preview?.inviter_name || (folder && state.data.user?.isAuthenticated ? state.data.user.displayName : pickLang("เพื่อนของคุณ", "Your friend"));
   const isInvalidInvite = Boolean(preview && preview.valid === false);
   const invalidReasonMap = {
-    revoked: "ลิงก์คำเชิญนี้ถูกยกเลิกโดยเจ้าของโฟลเดอร์แล้ว",
-    expired: "ลิงก์คำเชิญนี้หมดอายุแล้ว",
-    max_uses_reached: "ลิงก์คำเชิญนี้ถูกใช้งานครบตามจำนวนที่กำหนดแล้ว",
+    revoked: pickLang("ลิงก์คำเชิญนี้ถูกยกเลิกโดยเจ้าของโฟลเดอร์แล้ว", "This invite link was revoked by the folder owner"),
+    expired: pickLang("ลิงก์คำเชิญนี้หมดอายุแล้ว", "This invite link has expired"),
+    max_uses_reached: pickLang("ลิงก์คำเชิญนี้ถูกใช้งานครบตามจำนวนที่กำหนดแล้ว", "This invite link has reached its maximum uses"),
   };
-  const invalidMessage = invalidReasonMap[preview?.reason] || "ลิงก์คำเชิญไม่ถูกต้องหรือหมดอายุแล้ว";
+  const invalidMessage = invalidReasonMap[preview?.reason] || pickLang("ลิงก์คำเชิญไม่ถูกต้องหรือหมดอายุแล้ว", "Invite link is invalid or expired");
   const isEditor = preview?.role === "editor";
-  const roleBadge = isEditor ? "ผู้แก้ไข (Editor)" : "ผู้ดู (Viewer)";
-  const roleLabel = isEditor ? "เพิ่มและแก้ไขลิงก์ในโฟลเดอร์ได้" : "เปิดดูลิงก์ในโฟลเดอร์ได้ (อ่านอย่างเดียว)";
+  const roleBadge = isEditor ? pickLang("ผู้แก้ไข (Editor)", "Editor") : pickLang("ผู้ดู (Viewer)", "Viewer");
+  const roleLabel = isEditor ? pickLang("เพิ่มและแก้ไขลิงก์ในโฟลเดอร์ได้", "Can add and edit links in this folder") : pickLang("เปิดดูลิงก์ในโฟลเดอร์ได้ (อ่านอย่างเดียว)", "Can view links in this folder (read-only)");
   const inviteMeta = formatInviteMetaSummary(preview);
   const isLoggedIn = Boolean(state.data.user?.isAuthenticated);
   const safeCover = safeImgUrl(folderCover);
@@ -493,14 +497,14 @@ export function renderInviteLandingScreen(state) {
         <div style="display:flex;align-items:center;justify-content:space-between;">
           <span class="brand-heading" style="font-size:25px;">Sherlink</span>
           <span class="tb-pill-badge" style="border:none;">
-            ${icons.folder(14)} คำเชิญ · ${escHtml(roleBadge)}
+            ${icons.folder(14)} ${escHtml(pickLang("คำเชิญ", "Invite"))} · ${escHtml(roleBadge)}
           </span>
         </div>
 
         <div>
-          <h2 style="margin:0 0 5px;font-size:24px;">คำเชิญเข้าโฟลเดอร์</h2>
+          <h2 style="margin:0 0 5px;font-size:24px;">${escHtml(pickLang("คำเชิญเข้าโฟลเดอร์", "Folder invitation"))}</h2>
           <p style="margin:0;font-size:14px;color:var(--ink-secondary);">
-            ${escHtml(inviterName)} ชวนคุณเข้าร่วมโฟลเดอร์ "${escHtml(folderName)}"
+            ${escHtml(pickLang(`${inviterName} ชวนคุณเข้าร่วมโฟลเดอร์ "${folderName}"`, `${inviterName} invited you to join "${folderName}"`))}
           </p>
         </div>
 
@@ -524,7 +528,7 @@ export function renderInviteLandingScreen(state) {
             <h3 style="margin:0 0 6px;font-size:20px;">${escHtml(folderName)}</h3>
             <p style="margin:0;font-size:13px;color:var(--ink-secondary);display:flex;align-items:center;gap:7px;">
               ${icons.people(17)}
-              <span>${count} ลิงก์${memberCount ? ` · ${Number(memberCount)} สมาชิก` : ""} · ${escHtml(roleLabel)}</span>
+              <span>${escHtml(pickLang(`${count} ลิงก์`, `${count} links`))}${memberCount ? ` · ${escHtml(pickLang(`${Number(memberCount)} สมาชิก`, `${Number(memberCount)} members`))}` : ""} · ${escHtml(roleLabel)}</span>
             </p>
             ${
               inviteMeta
@@ -535,14 +539,14 @@ export function renderInviteLandingScreen(state) {
         </div>
 
         <div style="background:var(--bg-muted);border-radius:13px;padding:13px;display:flex;flex-direction:column;gap:8px;">
-          <strong style="font-size:15px;">สิทธิ์เมื่อเข้าร่วมโฟลเดอร์ (${escHtml(roleBadge)})</strong>
+          <strong style="font-size:15px;">${escHtml(pickLang(`สิทธิ์เมื่อเข้าร่วมโฟลเดอร์ (${roleBadge})`, `Folder permissions (${roleBadge})`))}</strong>
           <div class="inline-flex-row" style="font-size:13px;">
             <span style="color:var(--theme-accent-text);display:inline-flex;">${icons.check(17)}</span>
-            <span>เปิดดูโพสต์และคำอธิบายที่เก็บไว้ในโฟลเดอร์</span>
+            <span>${escHtml(pickLang("เปิดดูโพสต์และคำอธิบายที่เก็บไว้ในโฟลเดอร์", "View saved posts and descriptions in this folder"))}</span>
           </div>
           <div class="inline-flex-row" style="font-size:13px;">
             <span style="color:var(--theme-accent-text);display:inline-flex;">${icons.check(17)}</span>
-            <span>${isEditor ? "เพิ่ม ย้าย และจัดระเบียบลิงก์ร่วมกับเพื่อนได้" : "ติดตามอัปเดตลิงก์ใหม่ในโฟลเดอร์ได้ (ไม่สามารถลบหรือแก้ไขโฟลเดอร์)"}</span>
+            <span>${escHtml(isEditor ? pickLang("เพิ่ม ย้าย และจัดระเบียบลิงก์ร่วมกับเพื่อนได้", "Add, move, and organize links with others") : pickLang("ติดตามอัปเดตลิงก์ใหม่ในโฟลเดอร์ได้ (ไม่สามารถลบหรือแก้ไขโฟลเดอร์)", "Follow new links in this folder (cannot edit or delete folder)"))}</span>
           </div>
         </div>
 
@@ -553,12 +557,12 @@ export function renderInviteLandingScreen(state) {
             data-accept-invite="${escHtml(folderId)}"
             ${isInvalidInvite ? "disabled" : ""}
           >
-            ${isLoggedIn ? "เข้าร่วมโฟลเดอร์" : "เข้าสู่ระบบเพื่อเข้าร่วมโฟลเดอร์นี้"}
+            ${escHtml(isLoggedIn ? pickLang("เข้าร่วมโฟลเดอร์", "Join folder") : pickLang("เข้าสู่ระบบเพื่อเข้าร่วมโฟลเดอร์นี้", "Sign in to join this folder"))}
           </button>
           ${
             isLoggedIn
               ? `<button type="button" class="link-more-btn" style="text-decoration:none;color:var(--ink-secondary);font-weight:400;" data-go-screen="login" data-auth-ctx="invite">
-                   สลับบัญชีก่อนเข้าร่วมโฟลเดอร์
+                   ${escHtml(pickLang("สลับบัญชีก่อนเข้าร่วมโฟลเดอร์", "Switch account before joining"))}
                  </button>`
               : ""
           }
@@ -619,8 +623,8 @@ export function renderWebAuthView(state) {
                   }
                 </div>
                 <div style="min-width:0;">
-                  <strong style="display:block;font-size:14px;color:var(--ink-primary);">เข้าร่วม "${escHtml(preview.folder_name || "โฟลเดอร์ที่แชร์")}"</strong>
-                  <span style="font-size:12.5px;color:var(--ink-secondary);">คำเชิญจาก ${escHtml(preview.inviter_name || "เพื่อนของคุณ")}</span>
+                  <strong style="display:block;font-size:14px;color:var(--ink-primary);">${escHtml(pickLang(`เข้าร่วม "${preview.folder_name || "โฟลเดอร์ที่แชร์"}"`, `Join "${preview.folder_name || "Shared folder"}"`))}</strong>
+                  <span style="font-size:12.5px;color:var(--ink-secondary);">${escHtml(pickLang(`คำเชิญจาก ${preview.inviter_name || "เพื่อนของคุณ"}`, `Invited by ${preview.inviter_name || "your friend"}`))}</span>
                 </div>
               </div>`
                 : ""

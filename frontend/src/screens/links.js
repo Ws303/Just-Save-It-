@@ -6,7 +6,7 @@
  * - Spec 2B Reminder Bottom Sheet: 319:5142 + compact recurrence row (once / every_n_days)
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { getAvatarInitial, pickLang, t } from "../i18n/index.js";
+import { getAvatarInitial, getLang, pickLang, t } from "../i18n/index.js";
 import { QUICK_REACTION_EMOJIS, EMOJI_PICKER_CATEGORIES } from "../data/emojiCatalog.js";
 import {
   getFolderById,
@@ -20,15 +20,15 @@ import {
 export function renderDuplicateUrlWarningBanner(rawUrl, links = [], folders = []) {
   const dup = findDuplicateLinkInCollection(rawUrl, links);
   if (!dup) return "";
-  const folderName = (folders || []).find((f) => f.id === dup.folderId)?.name || "รวมไว้ดูทีหลัง";
+  const folderName = (folders || []).find((f) => f.id === dup.folderId)?.name || pickLang("รวมไว้ดูทีหลัง", "Watch Later");
   const dupTitle = formatCardDisplayTitle(dup);
   return `
     <div class="dup-warning-box" role="status">
       <div class="dup-warning-head">
         ${icons.alertTriangle(15)}
-        <span>ลิงก์นี้เคยบันทึกไว้แล้ว</span>
+        <span>${escHtml(pickLang("ลิงก์นี้เคยบันทึกไว้แล้ว", "Link already saved"))}</span>
       </div>
-      <p class="dup-warning-body">พบในคลัง: ${escHtml(dupTitle)} · ${escHtml(folderName)} (หากกดบันทึกจะอัปเดตขึ้นมาอยู่ด้านบน)</p>
+      <p class="dup-warning-body">${escHtml(pickLang(`พบในคลัง: ${dupTitle} · ${folderName} (หากกดบันทึกจะอัปเดตขึ้นมาอยู่ด้านบน)`, `Found in library: ${dupTitle} · ${folderName} (Saving will move it to the top)`))}</p>
     </div>
   `;
 }
@@ -891,7 +891,7 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
         : `<iframe
             class="figma-preview-iframe"
             src="${escHtml(activeSrc)}"
-            title="${escHtml(item?.title || "ตัวอย่างวิดีโอ")}"
+            title="${escHtml(item?.title || pickLang("ตัวอย่างวิดีโอ", "Video preview"))}"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowfullscreen
             sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
@@ -904,8 +904,8 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
             type="button"
             class="figma-preview-close-btn"
             data-action="stop-embed-video"
-            title="ปิดตัวเล่นวิดีโอ"
-            aria-label="ปิดตัวเล่นวิดีโอ"
+            title="${escHtml(pickLang("ปิดตัวเล่นวิดีโอ", "Close video player"))}"
+            aria-label="${escHtml(pickLang("ปิดตัวเล่นวิดีโอ", "Close video player"))}"
           >
             ${icons.close(14)}
           </button>
@@ -927,12 +927,12 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
           type="button"
           class="figma-preview-play-btn${playLoading ? " is-loading" : ""}"
           data-action="play-embed-video"
-          aria-label="เล่นวิดีโอตัวอย่าง"
+          aria-label="${escHtml(pickLang("เล่นวิดีโอตัวอย่าง", "Play video preview"))}"
           ${playLoading ? "disabled" : ""}
         >
           ${icons.play(22)}
         </button>
-        <span class="figma-preview-badge">${escHtml(derivedVideo.platform || item?.platform || "Video")} · ${playLoading ? "กำลังเตรียมคลิป..." : "แตะเพื่อเล่น"}</span>
+        <span class="figma-preview-badge">${escHtml(derivedVideo.platform || item?.platform || "Video")} · ${playLoading ? escHtml(pickLang("กำลังเตรียมคลิป...", "Preparing video...")) : escHtml(pickLang("แตะเพื่อเล่น", "Tap to play"))}</span>
       </div>
     `;
   }
@@ -952,21 +952,31 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
           src="${escHtml(currentSrc)}"
           alt="${escHtml(item?.title || "")}"
           data-action="open-image-lightbox"
-          title="แตะเพื่อขยายเต็มจอ"
+          data-slide-img="1"
+          data-item-id="${escHtml(item?.id || "")}"
+          title="${escHtml(pickLang("แตะเพื่อขยายเต็มจอ", "Tap to zoom"))}"
         />
+        <div class="figma-slide-fallback" data-slide-fallback="1" hidden>
+          <span>${escHtml(pickLang("ไม่สามารถโหลดรูปภาพนี้ได้", "Unable to load this image"))}</span>
+          ${
+            safeOrigUrl
+              ? `<a href="${escHtml(safeOrigUrl)}" target="_blank" rel="noopener noreferrer">${escHtml(pickLang("เปิดดูในโพสต์ต้นฉบับ ↗", "Open in original post ↗"))}</a>`
+              : ""
+          }
+        </div>
         <button
           type="button"
           class="figma-carousel-arrow prev"
           data-action="carousel-prev"
           data-id="${escHtml(item.id)}"
-          aria-label="รูปก่อนหน้า"
+          aria-label="${escHtml(pickLang("รูปก่อนหน้า", "Previous photo"))}"
         >‹</button>
         <button
           type="button"
           class="figma-carousel-arrow next"
           data-action="carousel-next"
           data-id="${escHtml(item.id)}"
-          aria-label="รูปถัดไป"
+          aria-label="${escHtml(pickLang("รูปถัดไป", "Next photo"))}"
         >›</button>
         <span class="figma-preview-badge">${activeIdx + 1}/${total}</span>
         ${
@@ -976,16 +986,16 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
                 href="${escHtml(safeOrigUrl)}"
                 target="_blank"
                 rel="noopener noreferrer"
-              >ดูรูปทั้งหมดในโพสต์ต้นฉบับ ↗</a>`
+              >${escHtml(pickLang("ดูรูปทั้งหมดในโพสต์ต้นฉบับ ↗", "View all photos in original post ↗"))}</a>`
             : ""
         }
         <button
           type="button"
           class="figma-preview-zoom-btn"
           data-action="open-image-lightbox"
-          title="ขยายรูปเต็มจอ"
-          aria-label="ขยายรูปเต็มจอ"
-        >⤢ ขยาย</button>
+          title="${escHtml(pickLang("ขยายรูปเต็มจอ", "Expand image"))}"
+          aria-label="${escHtml(pickLang("ขยายรูปเต็มจอ", "Expand image"))}"
+        >⤢ ${escHtml(pickLang("ขยาย", "Expand"))}</button>
         <div class="figma-carousel-dots">
           ${mediaImages
             .map(
@@ -996,7 +1006,7 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
               data-action="carousel-dot"
               data-id="${escHtml(item.id)}"
               data-index="${i}"
-              aria-label="รูปที่ ${i + 1}"
+              aria-label="${escHtml(pickLang(`รูปที่ ${i + 1}`, `Photo ${i + 1}`))}"
             ></button>`
             )
             .join("")}
@@ -1014,15 +1024,15 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
           src="${escHtml(singleCover)}"
           alt="${escHtml(item?.title || "")}"
           data-action="open-image-lightbox"
-          title="แตะเพื่อขยายเต็มจอ"
+          title="${escHtml(pickLang("แตะเพื่อขยายเต็มจอ", "Tap to zoom"))}"
         />
         <button
           type="button"
           class="figma-preview-zoom-btn"
           data-action="open-image-lightbox"
-          title="ขยายรูปเต็มจอ"
-          aria-label="ขยายรูปเต็มจอ"
-        >⤢ ขยาย</button>
+          title="${escHtml(pickLang("ขยายรูปเต็มจอ", "Expand image"))}"
+          aria-label="${escHtml(pickLang("ขยายรูปเต็มจอ", "Expand image"))}"
+        >⤢ ${escHtml(pickLang("ขยาย", "Expand"))}</button>
       </div>
     `;
   }
@@ -1031,16 +1041,16 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
   if (isPrivate) {
     return `
       <div class="${baseBoxClass} is-fallback is-private" data-node-id="319:6103">
-        <p class="figma-preview-fallback-title">ไม่สามารถแสดงตัวอย่างได้</p>
-        <p class="figma-preview-fallback-sub">โพสต์นี้เป็นแบบส่วนตัว (Private) หรือถูกจำกัดสิทธิ์การเข้าถึง กรุณากดเปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา</p>
+        <p class="figma-preview-fallback-title">${escHtml(pickLang("ไม่สามารถแสดงตัวอย่างได้", "Preview unavailable"))}</p>
+        <p class="figma-preview-fallback-sub">${escHtml(pickLang("โพสต์นี้เป็นแบบส่วนตัว (Private) หรือถูกจำกัดสิทธิ์การเข้าถึง กรุณากดเปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา", "This post is private or restricted. Please open the original link to view it."))}</p>
       </div>
     `;
   }
 
   return `
     <div class="${baseBoxClass} is-fallback" data-node-id="319:6103">
-      <p class="figma-preview-fallback-title">ไม่มีตัวอย่างลิงก์</p>
-      <p class="figma-preview-fallback-sub">เปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา</p>
+      <p class="figma-preview-fallback-title">${escHtml(pickLang("ไม่มีตัวอย่างลิงก์", "No link preview"))}</p>
+      <p class="figma-preview-fallback-sub">${escHtml(pickLang("เปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา", "Open the original link to view"))}</p>
     </div>
   `;
 }
@@ -1077,8 +1087,8 @@ export function renderLinkDetailModals(state, item) {
               type="button"
               class="figma-lightbox-close-btn"
               data-action="close-image-lightbox"
-              title="ปิดภาพขยาย"
-              aria-label="ปิดภาพขยาย"
+              title="${escHtml(pickLang("ปิดภาพขยาย", "Close image"))}"
+              aria-label="${escHtml(pickLang("ปิดภาพขยาย", "Close image"))}"
             >
               ${icons.close(18)}
             </button>
@@ -1091,7 +1101,17 @@ export function renderLinkDetailModals(state, item) {
               class="figma-lightbox-img"
               src="${escHtml(currentSrc)}"
               alt="${escHtml(item?.title || "")}"
+              data-slide-img="1"
+              data-item-id="${escHtml(item?.id || "")}"
             />
+            <div class="figma-slide-fallback" data-slide-fallback="1" hidden>
+              <span>${escHtml(pickLang("ไม่สามารถโหลดรูปภาพนี้ได้", "Unable to load this image"))}</span>
+              ${
+                safeOrigUrl
+                  ? `<a href="${escHtml(safeOrigUrl)}" target="_blank" rel="noopener noreferrer">${escHtml(pickLang("เปิดดูในโพสต์ต้นฉบับ ↗", "Open in original post ↗"))}</a>`
+                  : ""
+              }
+            </div>
             ${
               total >= 2
                 ? `
@@ -1100,14 +1120,14 @@ export function renderLinkDetailModals(state, item) {
                 class="figma-carousel-arrow prev figma-lightbox-arrow"
                 data-action="carousel-prev"
                 data-id="${escHtml(item.id)}"
-                aria-label="รูปก่อนหน้า"
+                aria-label="${escHtml(pickLang("รูปก่อนหน้า", "Previous photo"))}"
               >‹</button>
               <button
                 type="button"
                 class="figma-carousel-arrow next figma-lightbox-arrow"
                 data-action="carousel-next"
                 data-id="${escHtml(item.id)}"
-                aria-label="รูปถัดไป"
+                aria-label="${escHtml(pickLang("รูปถัดไป", "Next photo"))}"
               >›</button>`
                 : ""
             }
@@ -1118,7 +1138,7 @@ export function renderLinkDetailModals(state, item) {
                     href="${escHtml(safeOrigUrl)}"
                     target="_blank"
                     rel="noopener noreferrer"
-                  >ดูรูปทั้งหมดในโพสต์ต้นฉบับ ↗</a>`
+                  >${escHtml(pickLang("ดูรูปทั้งหมดในโพสต์ต้นฉบับ ↗", "View all photos in original post ↗"))}</a>`
                 : ""
             }
           </div>
@@ -1131,13 +1151,13 @@ export function renderLinkDetailModals(state, item) {
     return `
       <div class="modal-backdrop center figma-dialog-backdrop" data-action="close-ai-confirm">
         <div class="figma-dialog-card" data-node-id="319:5253">
-          <h3 class="figma-dialog-title">ยืนยันการสรุปด้วย AI</h3>
+          <h3 class="figma-dialog-title">${escHtml(pickLang("ยืนยันการสรุปด้วย AI", "Confirm AI Summary"))}</h3>
           <div class="figma-ai-token-notice">
-            ผู้ให้บริการ AI ที่คุณเชื่อมต่อจะประมวลผลเนื้อหาต้นฉบับ โดยใช้ Token ของคุณ และอาจมีค่าใช้จ่าย
+            ${escHtml(pickLang("ผู้ให้บริการ AI ที่คุณเชื่อมต่อจะประมวลผลเนื้อหาต้นฉบับ โดยใช้ Token ของคุณ และอาจมีค่าใช้จ่าย", "Your connected AI provider will process the original content using your token (standard usage charges may apply)."))}
           </div>
           <div class="figma-dialog-actions">
-            <button type="button" class="figma-btn-outline-44" data-action="close-ai-confirm">ยกเลิก</button>
-            <button type="button" class="figma-btn-red-44" data-action="confirm-ai-summarize" data-id="${escHtml(item.id)}" data-force-refresh="1">ยืนยัน</button>
+            <button type="button" class="figma-btn-outline-44" data-action="close-ai-confirm">${escHtml(t("cancel"))}</button>
+            <button type="button" class="figma-btn-red-44" data-action="confirm-ai-summarize" data-id="${escHtml(item.id)}" data-force-refresh="1">${escHtml(t("confirm"))}</button>
           </div>
         </div>
       </div>
@@ -1148,9 +1168,9 @@ export function renderLinkDetailModals(state, item) {
     return `
       <div class="modal-backdrop center figma-dialog-backdrop">
         <div class="figma-dialog-card" data-node-id="319:5264">
-          <h3 class="figma-dialog-title">กำลังสรุปเนื้อหา…</h3>
-          <p class="figma-dialog-sub">กำลังตรวจว่าเปิดอ่านต้นฉบับได้</p>
-          <button type="button" class="figma-btn-outline-44 full" data-action="close-ai-confirm">ยกเลิก</button>
+          <h3 class="figma-dialog-title">${escHtml(pickLang("กำลังสรุปเนื้อหา…", "Summarizing…"))}</h3>
+          <p class="figma-dialog-sub">${escHtml(pickLang("กำลังตรวจว่าเปิดอ่านต้นฉบับได้", "Checking source accessibility"))}</p>
+          <button type="button" class="figma-btn-outline-44 full" data-action="close-ai-confirm">${escHtml(t("cancel"))}</button>
         </div>
       </div>
     `;
@@ -1160,11 +1180,11 @@ export function renderLinkDetailModals(state, item) {
     return `
       <div class="modal-backdrop center figma-dialog-backdrop" data-action="close-ai-confirm">
         <div class="figma-dialog-card" data-node-id="319:5271">
-          <h3 class="figma-dialog-title">สรุปจากต้นฉบับ</h3>
+          <h3 class="figma-dialog-title">${escHtml(pickLang("สรุปจากต้นฉบับ", "Original summary"))}</h3>
           <div class="figma-ai-result-box">
-            ${escHtml(item.aiSummary || "สรุปเนื้อหาเรียบร้อยแล้ว")}
+            ${escHtml(item.aiSummary || pickLang("สรุปเนื้อหาเรียบร้อยแล้ว", "Summary completed"))}
           </div>
-          <button type="button" class="figma-btn-outline-44 full" data-action="close-ai-confirm">ปิด</button>
+          <button type="button" class="figma-btn-outline-44 full" data-action="close-ai-confirm">${escHtml(t("close"))}</button>
         </div>
       </div>
     `;
@@ -1174,11 +1194,11 @@ export function renderLinkDetailModals(state, item) {
     return `
       <div class="modal-backdrop center figma-dialog-backdrop" data-action="close-ai-confirm">
         <div class="figma-dialog-card" data-node-id="319:5279">
-          <h3 class="figma-dialog-title">สรุปไม่สำเร็จ</h3>
-          <p class="figma-dialog-sub">เข้าถึงเนื้อหาต้นฉบับไม่ได้ จึงยังไม่มีสรุปให้แสดง</p>
+          <h3 class="figma-dialog-title">${escHtml(pickLang("สรุปไม่สำเร็จ", "Summary failed"))}</h3>
+          <p class="figma-dialog-sub">${escHtml(pickLang("เข้าถึงเนื้อหาต้นฉบับไม่ได้ จึงยังไม่มีสรุปให้แสดง", "Unable to access source content to generate a summary"))}</p>
           <div class="figma-dialog-actions">
-            <button type="button" class="figma-btn-outline-44" data-action="close-ai-confirm">ปิด</button>
-            <button type="button" class="figma-btn-red-44" data-action="confirm-ai-summarize" data-id="${escHtml(item.id)}" data-force-refresh="1">ลองอีกครั้ง</button>
+            <button type="button" class="figma-btn-outline-44" data-action="close-ai-confirm">${escHtml(t("close"))}</button>
+            <button type="button" class="figma-btn-red-44" data-action="confirm-ai-summarize" data-id="${escHtml(item.id)}" data-force-refresh="1">${escHtml(pickLang("ลองอีกครั้ง", "Try again"))}</button>
           </div>
         </div>
       </div>
@@ -1190,17 +1210,17 @@ export function renderLinkDetailModals(state, item) {
     return `
       <div class="modal-backdrop center figma-dialog-backdrop" data-action="cancel-title-edit">
         <div class="figma-dialog-card" data-node-id="319:5120-title">
-          <h3 class="figma-dialog-title">แก้ไขชื่อลิงก์</h3>
+          <h3 class="figma-dialog-title">${escHtml(pickLang("แก้ไขชื่อลิงก์", "Edit link title"))}</h3>
           <input
             type="text"
             class="figma-modal-input"
-            placeholder="กรอกชื่อลิงก์..."
+            placeholder="${escHtml(pickLang("กรอกชื่อลิงก์...", "Enter link title..."))}"
             value="${escHtml(ui.titleDraft ?? displayTitle ?? item.title ?? "")}"
             data-bind-title-draft="1"
           />
           <div class="figma-dialog-actions">
-            <button type="button" class="figma-btn-outline-44" data-action="cancel-title-edit">ยกเลิก</button>
-            <button type="button" class="figma-btn-red-44" data-action="save-title-inline" data-id="${escHtml(item.id)}">บันทึก</button>
+            <button type="button" class="figma-btn-outline-44" data-action="cancel-title-edit">${escHtml(t("cancel"))}</button>
+            <button type="button" class="figma-btn-red-44" data-action="save-title-inline" data-id="${escHtml(item.id)}">${escHtml(t("save"))}</button>
           </div>
         </div>
       </div>
@@ -1211,15 +1231,15 @@ export function renderLinkDetailModals(state, item) {
     return `
       <div class="modal-backdrop center figma-dialog-backdrop" data-action="cancel-note-edit">
         <div class="figma-dialog-card" data-node-id="319:5120">
-          <h3 class="figma-dialog-title">แก้ไขโน้ต</h3>
+          <h3 class="figma-dialog-title">${escHtml(pickLang("แก้ไขโน้ต", "Edit note"))}</h3>
           <textarea
             class="figma-modal-textarea"
-            placeholder="กลับมาเปิดลิงก์นี้ช่วงวันหยุด..."
+            placeholder="${escHtml(pickLang("กลับมาเปิดลิงก์นี้ช่วงวันหยุด...", "Revisit this link on the weekend..."))}"
             data-bind-note-draft="1"
           >${escHtml(ui.noteDraft ?? item.note ?? "")}</textarea>
           <div class="figma-dialog-actions">
-            <button type="button" class="figma-btn-outline-44" data-action="cancel-note-edit">ยกเลิก</button>
-            <button type="button" class="figma-btn-red-44" data-action="save-note-inline" data-id="${escHtml(item.id)}">บันทึก</button>
+            <button type="button" class="figma-btn-outline-44" data-action="cancel-note-edit">${escHtml(t("cancel"))}</button>
+            <button type="button" class="figma-btn-red-44" data-action="save-note-inline" data-id="${escHtml(item.id)}">${escHtml(t("save"))}</button>
           </div>
         </div>
       </div>
@@ -1227,15 +1247,15 @@ export function renderLinkDetailModals(state, item) {
   }
 
   if (ui.tagPopoverOpen) {
-    const quickTags = ["#อ่านทีหลัง", "#คาเฟ่", "#เที่ยว", "#ไอเดีย", "#อาหาร"];
+    const quickTags = getLang() === "en" ? ["#readlater", "#cafe", "#travel", "#ideas", "#food"] : ["#อ่านทีหลัง", "#คาเฟ่", "#เที่ยว", "#ไอเดีย", "#อาหาร"];
     return `
       <div class="modal-backdrop center figma-dialog-backdrop" data-action="toggle-tag-popover">
         <div class="figma-dialog-card" data-node-id="319:5131">
-          <h3 class="figma-dialog-title">เพิ่มแท็ก</h3>
+          <h3 class="figma-dialog-title">${escHtml(pickLang("เพิ่มแท็ก", "Add tag"))}</h3>
           <input
             type="text"
             class="figma-modal-input"
-            placeholder="อ่านทีหลัง"
+            placeholder="${escHtml(pickLang("อ่านทีหลัง", "readlater"))}"
             value="${escHtml(ui.tagDraft || "")}"
             data-bind-tag-draft="1"
           />
@@ -1250,8 +1270,8 @@ export function renderLinkDetailModals(state, item) {
               .join("")}
           </div>
           <div class="figma-dialog-actions">
-            <button type="button" class="figma-btn-outline-44" data-action="toggle-tag-popover">ยกเลิก</button>
-            <button type="button" class="figma-btn-red-44" data-action="add-tag-inline" data-id="${escHtml(item.id)}">เพิ่มแท็ก</button>
+            <button type="button" class="figma-btn-outline-44" data-action="toggle-tag-popover">${escHtml(t("cancel"))}</button>
+            <button type="button" class="figma-btn-red-44" data-action="add-tag-inline" data-id="${escHtml(item.id)}">${escHtml(pickLang("เพิ่มแท็ก", "Add tag"))}</button>
           </div>
         </div>
       </div>
@@ -1293,13 +1313,13 @@ export function renderOriginalDescriptionBlock(item, uiState = {}) {
   return `
     <div class="figma-detail-desc-block ${isLong && !expanded ? "clamped" : ""}">
       <div class="figma-detail-desc-head">
-        <span class="figma-detail-sec-label">คำอธิบายจากโพสต์ต้นฉบับ</span>
+        <span class="figma-detail-sec-label">${escHtml(pickLang("คำอธิบายจากโพสต์ต้นฉบับ", "Original post description"))}</span>
       </div>
       <p class="figma-detail-post-desc">${escHtml(fullDesc)}</p>
       ${
         isLong
           ? `<button type="button" class="figma-detail-desc-toggle" data-action="toggle-desc-expand">
-               ${expanded ? "ย่อข้อความ" : "อ่านเพิ่มเติม"}
+               ${expanded ? escHtml(pickLang("ย่อข้อความ", "Show less")) : escHtml(pickLang("อ่านเพิ่มเติม", "Read more"))}
              </button>`
           : ""
       }
@@ -1316,17 +1336,17 @@ export function isFolderSharedFlag(folder) {
 }
 
 function formatEngagementRelativeTime(iso) {
-  if (!iso) return "เมื่อสักครู่";
+  if (!iso) return pickLang("เมื่อสักครู่", "Just now");
   const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return "เมื่อสักครู่";
+  if (Number.isNaN(dt.getTime())) return pickLang("เมื่อสักครู่", "Just now");
   const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
-  if (diffSec < 60) return "เมื่อสักครู่";
+  if (diffSec < 60) return pickLang("เมื่อสักครู่", "Just now");
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} นาทีที่แล้ว`;
+  if (diffMin < 60) return pickLang(`${diffMin} นาทีที่แล้ว`, `${diffMin}m ago`);
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} ชั่วโมงที่แล้ว`;
+  if (diffHr < 24) return pickLang(`${diffHr} ชั่วโมงที่แล้ว`, `${diffHr}h ago`);
   const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 30) return `${diffDay} วันที่แล้ว`;
+  if (diffDay < 30) return pickLang(`${diffDay} วันที่แล้ว`, `${diffDay}d ago`);
   try {
     return dt.toLocaleDateString("th-TH", { day: "numeric", month: "short" });
   } catch {
@@ -1366,10 +1386,10 @@ export function renderSharedEngagementSection(state, item) {
     : [];
   const emptyPrompt = canComment
     ? isShared
-      ? "ยังไม่มีความคิดเห็น · เริ่มคุยกับเพื่อนในโฟลเดอร์ได้เลย"
-      : "ยังไม่มีความคิดเห็น · เขียนโน้ตหรือความคิดเห็นบนโพสต์นี้ได้เลย"
-    : "ยังไม่มีความคิดเห็น";
-  const composerPlaceholder = isShared ? "แสดงความคิดเห็นในโฟลเดอร์แชร์..." : "เขียนความคิดเห็นบนโพสต์นี้...";
+      ? pickLang("ยังไม่มีความคิดเห็น · เริ่มคุยกับเพื่อนในโฟลเดอร์ได้เลย", "No comments yet · Start a conversation in this folder")
+      : pickLang("ยังไม่มีความคิดเห็น · เขียนโน้ตหรือความคิดเห็นบนโพสต์นี้ได้เลย", "No comments yet · Write a note or comment on this post")
+    : pickLang("ยังไม่มีความคิดเห็น", "No comments yet");
+  const composerPlaceholder = isShared ? pickLang("แสดงความคิดเห็นในโฟลเดอร์แชร์...", "Comment in shared folder...") : pickLang("เขียนความคิดเห็นบนโพสต์นี้...", "Write a comment on this post...");
 
   return `
     <section
@@ -1381,12 +1401,12 @@ export function renderSharedEngagementSection(state, item) {
         <div class="shared-engagement-head">
           <div class="shared-engagement-title-wrap">
             <span class="shared-engagement-ico">${icons.chat(16)}</span>
-            <h3 class="shared-engagement-title">ความคิดเห็นและปฏิกิริยา</h3>
+            <h3 class="shared-engagement-title">${escHtml(pickLang("ความคิดเห็นและปฏิกิริยา", "Comments & Reactions"))}</h3>
             <span class="shared-engagement-count">${Number(engagement?.commentCount ?? engagement?.comment_count ?? comments.length)}</span>
           </div>
           ${
             roleNorm === "viewer"
-              ? `<span class="shared-role-pill viewer">สิทธิ์ดูอย่างเดียว</span>`
+              ? `<span class="shared-role-pill viewer">${escHtml(pickLang("สิทธิ์ดูอย่างเดียว", "View only"))}</span>`
               : ""
           }
         </div>
@@ -1395,15 +1415,15 @@ export function renderSharedEngagementSection(state, item) {
           hasError
             ? `<div class="shared-engagement-error-banner" role="alert">
                  <span>${escHtml(engagement.error)}</span>
-                 <button type="button" class="shared-engagement-retry-btn" data-retry-engagement="${safeId}">ลองใหม่</button>
+                 <button type="button" class="shared-engagement-retry-btn" data-retry-engagement="${safeId}">${escHtml(pickLang("ลองใหม่", "Retry"))}</button>
                </div>`
             : ""
         }
 
-        <div class="reaction-bar" role="group" aria-label="ปฏิกิริยาต่อโพสต์">
+        <div class="reaction-bar" role="group" aria-label="${escHtml(pickLang("ปฏิกิริยาต่อโพสต์", "Post reactions"))}">
           ${reactions
             .map((r) => {
-              const reactorNames = (r.reactors || []).map((u) => u.display_name || "สมาชิก").join(", ");
+              const reactorNames = (r.reactors || []).map((u) => u.display_name || pickLang("สมาชิก", "Member")).join(", ");
               const cls = `reaction-pill ${r.reacted_by_me ? "active" : ""}`;
               if (!canReact) {
                 return `<span class="${cls} readonly" title="${escHtml(reactorNames)}"><span class="reaction-emoji">${escHtml(r.emoji)}</span><span class="reaction-count">${Number(r.count || 0)}</span></span>`;
@@ -1430,7 +1450,7 @@ export function renderSharedEngagementSection(state, item) {
               class="reaction-pill suggestion"
               data-toggle-reaction="${safeId}"
               data-emoji="${escHtml(em)}"
-              title="กดปฏิกิริยา ${escHtml(em)}"
+              title="${escHtml(pickLang(`กดปฏิกิริยา ${em}`, `React with ${em}`))}"
               ${disabledAttr}
             >
               <span class="reaction-emoji">${escHtml(em)}</span>
@@ -1443,8 +1463,8 @@ export function renderSharedEngagementSection(state, item) {
                    type="button"
                    class="reaction-add-btn ${pickerOpen ? "active" : ""}"
                    data-toggle-emoji-picker="${safeId}"
-                   title="เลือกอิโมจิเพิ่มเติม"
-                   aria-label="เลือกอิโมจิเพิ่มเติม"
+                   title="${escHtml(pickLang("เลือกอิโมจิเพิ่มเติม", "Choose more emoji"))}"
+                   aria-label="${escHtml(pickLang("เลือกอิโมจิเพิ่มเติม", "Choose more emoji"))}"
                    ${disabledAttr}
                  >${icons.plus(14)}</button>`
               : ""
@@ -1454,7 +1474,7 @@ export function renderSharedEngagementSection(state, item) {
         ${
           pickerOpen
             ? `
-          <div class="emoji-picker-popover" role="dialog" aria-label="เลือกอิโมจิมาตรฐาน">
+          <div class="emoji-picker-popover" role="dialog" aria-label="${escHtml(pickLang("เลือกอิโมจิมาตรฐาน", "Choose standard emoji"))}">
             <div class="emoji-picker-tabs">
               ${EMOJI_PICKER_CATEGORIES.map(
                 (cat) => `
@@ -1462,7 +1482,7 @@ export function renderSharedEngagementSection(state, item) {
                   type="button"
                   class="emoji-picker-tab ${cat.id === currentCategory.id ? "active" : ""}"
                   data-emoji-picker-tab="${escHtml(cat.id)}"
-                >${escHtml(cat.label)}</button>`
+                >${escHtml(pickLang(cat.label, cat.labelEn || cat.label))}</button>`
               ).join("")}
             </div>
             <div class="emoji-picker-grid">
@@ -1474,7 +1494,7 @@ export function renderSharedEngagementSection(state, item) {
                   class="emoji-picker-btn ${activeReactionMap.get(em)?.reacted_by_me ? "active" : ""}"
                   data-toggle-reaction="${safeId}"
                   data-emoji="${escHtml(em)}"
-                  aria-label="เลือก ${escHtml(em)}"
+                  aria-label="${escHtml(pickLang(`เลือก ${em}`, `Select ${em}`))}"
                 >${escHtml(em)}</button>`
                 )
                 .join("")}
@@ -1484,14 +1504,14 @@ export function renderSharedEngagementSection(state, item) {
                 type="text"
                 class="emoji-picker-custom-input"
                 maxlength="16"
-                placeholder="พิมพ์อิโมจิจากคีย์บอร์ด เช่น 🧋"
+                placeholder="${escHtml(pickLang("พิมพ์อิโมจิจากคีย์บอร์ด เช่น 🧋", "Type an emoji from keyboard e.g. 🧋"))}"
                 data-custom-emoji-input="${safeId}"
               />
               <button
                 type="button"
                 class="emoji-picker-custom-submit"
                 data-submit-custom-emoji="${safeId}"
-              >เพิ่ม</button>
+              >${escHtml(pickLang("เพิ่ม", "Add"))}</button>
             </div>
           </div>`
             : ""
@@ -1499,7 +1519,7 @@ export function renderSharedEngagementSection(state, item) {
 
         ${
           engagement?.hasMoreComments
-            ? `<p class="shared-engagement-hint">แสดง 500 ความคิดเห็นล่าสุดจากทั้งหมด ${Number(engagement?.commentCount || comments.length)} รายการ</p>`
+            ? `<p class="shared-engagement-hint">${escHtml(pickLang(`แสดง 500 ความคิดเห็นล่าสุดจากทั้งหมด ${Number(engagement?.commentCount || comments.length)} รายการ`, `Showing latest 500 of ${Number(engagement?.commentCount || comments.length)} comments`))}</p>`
             : ""
         }
 
@@ -1518,16 +1538,16 @@ export function renderSharedEngagementSection(state, item) {
                         <div class="comment-content">
                           <div class="comment-meta">
                             <strong class="comment-author">${escHtml(author)}</strong>
-                            <span class="comment-time">${escHtml(formatEngagementRelativeTime(c.created_at))}${c.edited_at ? " · แก้ไขแล้ว" : ""}</span>
+                            <span class="comment-time">${escHtml(formatEngagementRelativeTime(c.created_at))}${c.edited_at ? escHtml(pickLang(" · แก้ไขแล้ว", " · Edited")) : ""}</span>
                             <div class="comment-item-actions">
                               ${
                                 c.can_edit && !isEditing
-                                  ? `<button type="button" class="comment-action-btn" data-edit-comment="${escHtml(c.id)}" data-item-id="${safeId}" title="แก้ไขความคิดเห็น" aria-label="แก้ไขความคิดเห็น" ${disabledAttr}>${icons.pencil(13)}</button>`
+                                  ? `<button type="button" class="comment-action-btn" data-edit-comment="${escHtml(c.id)}" data-item-id="${safeId}" title="${escHtml(pickLang("แก้ไขความคิดเห็น", "Edit comment"))}" aria-label="${escHtml(pickLang("แก้ไขความคิดเห็น", "Edit comment"))}" ${disabledAttr}>${icons.pencil(13)}</button>`
                                   : ""
                               }
                               ${
                                 c.can_delete && !isEditing
-                                  ? `<button type="button" class="comment-action-btn danger" data-delete-comment="${escHtml(c.id)}" data-item-id="${safeId}" title="ลบความคิดเห็น" aria-label="ลบความคิดเห็น" ${disabledAttr}>${icons.trash(13)}</button>`
+                                  ? `<button type="button" class="comment-action-btn danger" data-delete-comment="${escHtml(c.id)}" data-item-id="${safeId}" title="${escHtml(pickLang("ลบความคิดเห็น", "Delete comment"))}" aria-label="${escHtml(pickLang("ลบความคิดเห็น", "Delete comment"))}" ${disabledAttr}>${icons.trash(13)}</button>`
                                   : ""
                               }
                             </div>
@@ -1542,8 +1562,8 @@ export function renderSharedEngagementSection(state, item) {
                                      data-edit-comment-input="${escHtml(c.id)}"
                                    >${escHtml(ui.editingCommentDraft ?? c.body)}</textarea>
                                    <div class="comment-edit-actions">
-                                     <button type="button" class="btn-outline-pill sm" data-cancel-comment-edit="1">ยกเลิก</button>
-                                     <button type="button" class="btn-accent-pill sm" data-save-comment-edit="${escHtml(c.id)}" data-item-id="${safeId}">บันทึก</button>
+                                     <button type="button" class="btn-outline-pill sm" data-cancel-comment-edit="1">${escHtml(t("cancel"))}</button>
+                                     <button type="button" class="btn-accent-pill sm" data-save-comment-edit="${escHtml(c.id)}" data-item-id="${safeId}">${escHtml(t("save"))}</button>
                                    </div>
                                  </div>`
                               : `<p class="comment-body">${escHtml(c.body)}</p>`
@@ -1566,10 +1586,10 @@ export function renderSharedEngagementSection(state, item) {
                    data-comment-input="${safeId}"
                    ${disabledAttr}
                  >${escHtml(draftVal)}</textarea>
-                 <button type="button" class="comment-send-btn" data-submit-comment="${safeId}" ${disabledAttr}>ส่ง</button>
+                 <button type="button" class="comment-send-btn" data-submit-comment="${safeId}" ${disabledAttr}>${escHtml(pickLang("ส่ง", "Send"))}</button>
                </div>`
             : `<div class="comment-readonly-banner">
-                 <span>คุณมีสิทธิ์ดูอย่างเดียว · ไม่สามารถแสดงความคิดเห็นหรือกดปฏิกิริยาได้</span>
+                 <span>${escHtml(pickLang("คุณมีสิทธิ์ดูอย่างเดียว · ไม่สามารถแสดงความคิดเห็นหรือกดปฏิกิริยาได้", "You have view-only access · You cannot comment or react"))}</span>
                </div>`
         }
       </div>
@@ -1578,7 +1598,7 @@ export function renderSharedEngagementSection(state, item) {
           ? `<div class="shared-engagement-loading-overlay" role="status" aria-live="polite">
                <div class="shared-engagement-loading-pill">
                  <span class="shared-engagement-spinner" aria-hidden="true"></span>
-                 <span>กำลังโหลดความคิดเห็น...</span>
+                 <span>${escHtml(pickLang("กำลังโหลดความคิดเห็น...", "Loading comments..."))}</span>
                </div>
              </div>`
           : ""
@@ -1591,7 +1611,7 @@ export function renderLinkDetailScreen(state) {
   const links = state.data.links || [];
   const item = getLinkById(state.ui.activeLinkId) || links[0];
   if (!item) {
-    return `<div class="app-pad"><button class="btn-outline-pill" data-nav="home">กลับหน้าหลัก</button></div>`;
+    return `<div class="app-pad"><button class="btn-outline-pill" data-nav="home">${escHtml(pickLang("กลับหน้าหลัก", "Back to home"))}</button></div>`;
   }
   const folder = getFolderById(item.folderId);
   const navIds = resolveDetailNavIds(state);
@@ -1599,7 +1619,7 @@ export function renderLinkDetailScreen(state) {
   const isSeen = item.status === "read";
   const canEdit = canEditItemContent(item, state.data.folders, state.data.user?.id);
   const backTarget = state.ui.prevScreen === "folderDetail" ? "folderDetail" : "home";
-  const sourceLabel = state.ui.detailContextLabel || (folder?.name ? folder.name : "บันทึกล่าสุด");
+  const sourceLabel = state.ui.detailContextLabel || (folder?.name ? folder.name : pickLang("บันทึกล่าสุด", "Recently saved"));
   const { displayTitle } = formatPostDetailTitleAndDesc(item);
 
   return `
@@ -1615,17 +1635,17 @@ export function renderLinkDetailScreen(state) {
         <div style="display:flex;align-items:center;gap:4px;">
           ${
             canEdit && canPinItemInFolder(item, state.data.folders)
-              ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${item.isPinned ? "ถอนหมุด" : "ปักหมุด"}">
+              ? `<button type="button" class="pin-btn ${item.isPinned ? "active" : ""}" data-toggle-pin="${escHtml(item.id)}" title="${escHtml(item.isPinned ? t("unpin") : t("pin"))}">
                    ${icons.pin(16)}
                  </button>`
               : ""
           }
           ${
             canEdit
-              ? `<button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="ชื่นชอบ">
+              ? `<button type="button" class="cherry-btn ${item.favorite ? "active" : ""}" data-toggle-fav="${escHtml(item.id)}" title="${escHtml(t("favorites"))}">
                    ${icons.cherry(20)}
                  </button>`
-              : `<span class="shared-engagement-role-badge">ดูอย่างเดียว</span>`
+              : `<span class="shared-engagement-role-badge">${escHtml(t("viewOnly"))}</span>`
           }
         </div>
       </div>
@@ -1656,8 +1676,8 @@ export function renderLinkDetailScreen(state) {
                      class="figma-detail-title-edit-btn"
                      data-action="open-edit-title"
                      data-id="${escHtml(item.id)}"
-                     title="แก้ไขชื่อ"
-                     aria-label="แก้ไขชื่อ"
+                     title="${escHtml(pickLang("แก้ไขชื่อ", "Edit title"))}"
+                     aria-label="${escHtml(pickLang("แก้ไขชื่อ", "Edit title"))}"
                    >
                      ${icons.pencil(15)}
                    </button>`
@@ -1665,7 +1685,7 @@ export function renderLinkDetailScreen(state) {
             }
           </div>
           <p class="figma-detail-post-meta">
-            ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(item.savedAgo || "เมื่อสักครู่")} · ${escHtml(folder?.name || "ทั่วไป")}${item.isPinned ? " · ปักหมุดแล้ว" : ""}
+            ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(item.savedAgo || pickLang("เมื่อสักครู่", "Just now"))} · ${escHtml(folder?.name || pickLang("ทั่วไป", "General"))}${item.isPinned ? escHtml(pickLang(" · ปักหมุดแล้ว", " · Pinned")) : ""}
           </p>
         </div>
 
@@ -1713,7 +1733,7 @@ export function renderLinkDetailScreen(state) {
                          data-action="remove-tag-inline"
                          data-id="${escHtml(item.id)}"
                          data-tag="${escHtml(tag)}"
-                         title="แตะเพื่อลบแท็ก"
+                         title="${escHtml(pickLang("แตะเพื่อลบแท็ก", "Tap to remove tag"))}"
                        >
                          ${escHtml(tag.startsWith("#") ? tag : `#${tag}`)} ×
                        </button>`
@@ -1725,7 +1745,7 @@ export function renderLinkDetailScreen(state) {
             ${
               canEdit
                 ? `<button type="button" class="figma-detail-add-tag-btn" data-action="toggle-tag-popover">
-                     + เพิ่มแท็ก
+                     ${escHtml(pickLang("+ เพิ่มแท็ก", "+ Add tag"))}
                    </button>`
                 : ""
             }
@@ -1738,7 +1758,7 @@ export function renderLinkDetailScreen(state) {
             ${
               canEdit
                 ? `<button type="button" class="figma-detail-edit-pill" data-action="toggle-note-edit" data-id="${escHtml(item.id)}">
-                     แก้ไข
+                     ${escHtml(pickLang("แก้ไข", "Edit"))}
                    </button>`
                 : ""
             }
@@ -1752,10 +1772,10 @@ export function renderLinkDetailScreen(state) {
                    data-action="toggle-note-edit"
                    data-id="${escHtml(item.id)}"
                  >
-                   ${item.note ? escHtml(item.note) : `<span class="placeholder">เพิ่มโน้ต…</span>`}
+                   ${item.note ? escHtml(item.note) : `<span class="placeholder">${escHtml(pickLang("เพิ่มโน้ต…", "Add note…"))}</span>`}
                  </div>`
               : `<div class="figma-detail-note-box ${item.note ? "has-note" : ""}" style="cursor:default;">
-                   ${item.note ? escHtml(item.note) : `<span class="placeholder">ยังไม่มีโน้ต</span>`}
+                   ${item.note ? escHtml(item.note) : `<span class="placeholder">${escHtml(pickLang("ยังไม่มีโน้ต", "No note yet"))}</span>`}
                  </div>`
           }
         </div>
@@ -1776,7 +1796,7 @@ export function renderLinkDetailScreen(state) {
                 ? `
             <button type="button" class="figma-detail-ai-trigger" data-action="open-ai-confirm">
               <span class="ai-ico">${icons.bot(18)}</span>
-              <span>สรุปด้วย AI</span>
+              <span>${escHtml(pickLang("สรุปด้วย AI", "Summarize with AI"))}</span>
             </button>`
                 : ""
           }
@@ -1786,7 +1806,7 @@ export function renderLinkDetailScreen(state) {
 
         <button type="button" class="figma-detail-edge-hint bottom" data-link-nav="1" ${navIds.length <= 1 ? "disabled" : ""}>
           <span class="figma-edge-chevron">⌃</span>
-          <span>โพสต์ถัดไป</span>
+          <span>${escHtml(t("nextPost"))}</span>
         </button>
       </div>
 
@@ -1797,7 +1817,7 @@ export function renderLinkDetailScreen(state) {
           target="_blank"
           rel="noopener noreferrer"
         >
-          เปิดลิงก์ต้นฉบับ
+          ${escHtml(t("openOriginalLink"))}
         </a>
       </div>
 
@@ -1819,14 +1839,14 @@ export function renderSavedPreviewScreen(state) {
       <div class="figma-detail-topbar">
         <button type="button" class="figma-back-btn" data-nav="home">${icons.back(22)}</button>
         <div class="figma-detail-top-titles">
-          <h1 class="figma-detail-top-heading">ดูรายการที่บันทึกไว้</h1>
-          <p class="figma-detail-top-sub">${idx + 1} จาก ${Math.max(1, pool.length)} · ${item?.status === "unread" ? "ยังไม่ได้ดู" : "ดูแล้ว"}</p>
+          <h1 class="figma-detail-top-heading">${escHtml(pickLang("ดูรายการที่บันทึกไว้", "Saved items"))}</h1>
+          <p class="figma-detail-top-sub">${idx + 1} ${escHtml(pickLang("จาก", "of"))} ${Math.max(1, pool.length)} · ${item?.status === "unread" ? escHtml(t("filterUnviewed")) : escHtml(t("filterViewed"))}</p>
         </div>
       </div>
 
       ${
         !item
-          ? `<div class="app-pad"><p>ไม่มีรายการที่ยังไม่ได้ดู</p></div>`
+          ? `<div class="app-pad"><p>${escHtml(pickLang("ไม่มีรายการที่ยังไม่ได้ดู", "No unviewed items"))}</p></div>`
           : `
         <div class="figma-detail-scroll">
           ${renderRichPreviewBox(item, state.ui)}
@@ -1834,7 +1854,7 @@ export function renderSavedPreviewScreen(state) {
             <h2 class="figma-detail-post-title-link" style="text-decoration:none;cursor:pointer;" data-open-link="${escHtml(item.id)}">
               ${escHtml(displayTitle)}
             </h2>
-            <p class="figma-detail-post-meta">${escHtml(formatPlatformDisplayName(item.platform, item.url))} · โฟลเดอร์${escHtml(folder?.name || "ทั่วไป")}</p>
+            <p class="figma-detail-post-meta">${escHtml(formatPlatformDisplayName(item.platform, item.url))} · ${escHtml(pickLang("โฟลเดอร์", "Folder "))}${escHtml(folder?.name || pickLang("ทั่วไป", "General"))}</p>
           </div>
 
           ${renderOriginalDescriptionBlock(item, state.ui)}
@@ -1842,26 +1862,26 @@ export function renderSavedPreviewScreen(state) {
           <div class="figma-detail-ai-card">
             <div class="figma-detail-ai-card-head">
               <span class="ai-ico">${icons.bot(18)}</span>
-              <strong>สรุปเนื้อหา</strong>
+              <strong>${escHtml(pickLang("สรุปเนื้อหา", "Summary"))}</strong>
             </div>
             <p class="figma-detail-ai-card-body">
-              ${escHtml(item.aiSummary || `สรุปเนื้อหาจาก ${item.platform} — แตะเพื่อเปิดหน้าเต็มหรือสรุปด้วย AI`)}
+              ${escHtml(item.aiSummary || pickLang(`สรุปเนื้อหาจาก ${item.platform} — แตะเพื่อเปิดหน้าเต็มหรือสรุปด้วย AI`, `Summary from ${item.platform} — tap to open full view or summarize with AI`))}
             </p>
           </div>
 
           <div style="display:flex;flex-direction:column;gap:8px;">
             <a class="figma-detail-open-btn" href="${escHtml(safeHrefUrl(item.url))}" target="_blank" rel="noopener noreferrer">
-              เปิดลิงก์ต้นฉบับ
+              ${escHtml(t("openOriginalLink"))}
             </a>
             <button type="button" class="figma-btn-outline-44 full" style="height:48px;border-radius:24px;" data-preview-mark-read="${escHtml(item.id)}">
-              ทำเครื่องหมายว่าดูแล้ว
+              ${escHtml(pickLang("ทำเครื่องหมายว่าดูแล้ว", "Mark as viewed"))}
             </button>
           </div>
 
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <button type="button" class="tb-btn" data-preview-step="-1" ${idx === 0 ? "disabled" : ""}>↑ รายการก่อนหน้า</button>
-            <span class="tiny-hint">ปัดขึ้นเพื่อดูรายการถัดไป</span>
-            <button type="button" class="tb-btn" data-preview-step="1" ${idx >= pool.length - 1 ? "disabled" : ""}>↓ รายการถัดไป</button>
+            <button type="button" class="tb-btn" data-preview-step="-1" ${idx === 0 ? "disabled" : ""}>${escHtml(pickLang("↑ รายการก่อนหน้า", "↑ Previous"))}</button>
+            <span class="tiny-hint">${escHtml(pickLang("ปัดขึ้นเพื่อดูรายการถัดไป", "Swipe up for next"))}</span>
+            <button type="button" class="tb-btn" data-preview-step="1" ${idx >= pool.length - 1 ? "disabled" : ""}>${escHtml(pickLang("↓ รายการถัดไป", "↓ Next"))}</button>
           </div>
         </div>`
       }
@@ -1873,7 +1893,7 @@ function renderExternalShareSheet(state, sheet) {
   const d = sheet.draft;
   const folders = state.data.folders || [];
   const selectedFolderId = d.folderId === undefined ? folders[0]?.id || null : d.folderId;
-  const quickTags = ["#คาเฟ่", "#อารีย์", "#ญี่ปุ่น", "#อาหาร"];
+  const quickTags = getLang() === "en" ? ["#cafe", "#ari", "#japan", "#food"] : ["#คาเฟ่", "#อารีย์", "#ญี่ปุ่น", "#อาหาร"];
   const previewThumb = resolveMediaThumbUrl(d);
 
   return `
@@ -1881,12 +1901,12 @@ function renderExternalShareSheet(state, sheet) {
       <div class="bottom-sheet figma-white-sheet" data-node-id="319:541">
         <div class="figma-sheet-handle"></div>
         <div class="figma-ext-sheet-top">
-          <h3 class="figma-sheet-h3">บันทึกลิงก์</h3>
+          <h3 class="figma-sheet-h3">${escHtml(pickLang("บันทึกลิงก์", "Save Link"))}</h3>
           <button
             type="button"
             class="figma-ext-reminder-icon ${d.reminder ? "active" : ""}"
             data-toggle-draft-reminder="1"
-            title="${escHtml(d.reminder || "ตั้งเตือน")}"
+            title="${escHtml(d.reminder || pickLang("ตั้งเตือน", "Set reminder"))}"
           >
             ${icons.clock(20)}
           </button>
@@ -1900,8 +1920,8 @@ function renderExternalShareSheet(state, sheet) {
             <input
               type="text"
               class="figma-ext-title-input"
-              value="${escHtml(d.title || "คาเฟ่สายมินิมอลอารีย์")}"
-              placeholder="ชื่อโพสต์"
+              value="${escHtml(d.title || pickLang("คาเฟ่สายมินิมอลอารีย์", "Minimalist Ari Cafe"))}"
+              placeholder="${escHtml(pickLang("ชื่อโพสต์", "Post title"))}"
               data-bind-save-title="1"
             />
             <span class="figma-ext-domain">${escHtml(d.domain || "tiktok.com/...")}</span>
@@ -1911,13 +1931,13 @@ function renderExternalShareSheet(state, sheet) {
         <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders)}</div>
 
         <div class="figma-sheet-field">
-          <span class="figma-sheet-label">โฟลเดอร์</span>
+          <span class="figma-sheet-label">${escHtml(pickLang("โฟลเดอร์", "Folder"))}</span>
           <div class="figma-chip-wrap">
             <button
               type="button"
               class="figma-pill-choice ${!selectedFolderId ? "selected" : ""}"
               data-select-save-folder="__none__"
-            >ไม่ใส่โฟลเดอร์</button>
+            >${escHtml(pickLang("ไม่ใส่โฟลเดอร์", "No folder"))}</button>
             ${folders
               .map((f) => {
                 const selected = selectedFolderId === f.id;
@@ -1929,12 +1949,12 @@ function renderExternalShareSheet(state, sheet) {
                   >${escHtml(f.name)}</button>`;
               })
               .join("")}
-            <button type="button" class="figma-pill-choice" data-action="open-create-folder-sheet">+ ใหม่</button>
+            <button type="button" class="figma-pill-choice" data-action="open-create-folder-sheet">${escHtml(pickLang("+ ใหม่", "+ New"))}</button>
           </div>
         </div>
 
         <div class="figma-sheet-field">
-          <span class="figma-sheet-label">แท็ก</span>
+          <span class="figma-sheet-label">${escHtml(pickLang("แท็ก", "Tags"))}</span>
           <div class="figma-chip-wrap">
             ${quickTags
               .map((tag) => {
@@ -1954,13 +1974,11 @@ function renderExternalShareSheet(state, sheet) {
           type="text"
           class="figma-sheet-input"
           value="${escHtml(d.note || "")}"
-          placeholder="เพิ่มโน้ต (ไม่บังคับ)"
+          placeholder="${escHtml(pickLang("เพิ่มโน้ต (ไม่บังคับ)", "Add note (optional)"))}"
           data-bind-save-note="1"
         />
 
-        <button type="button" class="figma-sheet-submit-btn" data-submit-save-link="1">
-          บันทึก
-        </button>
+        <button type="button" class="figma-sheet-submit-btn" data-submit-save-link="1">${escHtml(t("save"))}</button>
       </div>
     </div>
   `;
@@ -1980,20 +1998,20 @@ export function renderSaveAndReminderSheets(state) {
     const folders = state.data.folders || [];
     const selectedFolder = folders.find((f) => f.id === d.folderId) || null;
     const isExpanded = Boolean(state.ui.addLinkExpanded || d.showAdvanced);
-    const quickTags = ["#คาเฟ่", "#ไอเดีย", "#เที่ยว", "#อาหาร", "#อ่านทีหลัง"];
+    const quickTags = getLang() === "en" ? ["#cafe", "#ideas", "#travel", "#food", "#readlater"] : ["#คาเฟ่", "#ไอเดีย", "#เที่ยว", "#อาหาร", "#อ่านทีหลัง"];
 
     const nestedPicker = state.ui.folderPickerSheetOpen
       ? `
       <div class="modal-backdrop figma-nested-backdrop" data-action="close-folder-picker-sheet">
         <div class="bottom-sheet figma-white-sheet" data-node-id="319:4779">
           <div class="figma-sheet-handle" data-action="close-folder-picker-sheet"></div>
-          <h3 class="figma-picker-title">เลือกโฟลเดอร์</h3>
+          <h3 class="figma-picker-title">${escHtml(pickLang("เลือกโฟลเดอร์", "Select folder"))}</h3>
           <div class="figma-picker-list">
             <button
               type="button"
               class="figma-picker-option ${!d.folderId ? "selected" : ""}"
               data-select-save-folder="__none__"
-            >ไม่ใส่โฟลเดอร์ (ยังไม่จัดหมวด)</button>
+            >${escHtml(pickLang("ไม่ใส่โฟลเดอร์ (ยังไม่จัดหมวด)", "No folder (Uncategorized)"))}</button>
             ${folders
               .map((f) => {
                 const active = d.folderId === f.id;
@@ -2006,7 +2024,7 @@ export function renderSaveAndReminderSheets(state) {
               })
               .join("")}
             <button type="button" class="figma-sheet-inline-link" data-action="open-create-folder-sheet">
-              + สร้างโฟลเดอร์ใหม่
+              ${escHtml(pickLang("+ สร้างโฟลเดอร์ใหม่", "+ New folder"))}
             </button>
           </div>
         </div>
@@ -2018,27 +2036,25 @@ export function renderSaveAndReminderSheets(state) {
       <div class="modal-backdrop figma-nested-backdrop" data-action="close-create-folder-sheet">
         <div class="bottom-sheet figma-white-sheet" data-node-id="319:4659">
           <div class="figma-sheet-handle" data-action="close-create-folder-sheet"></div>
-          <h2 class="figma-add-sheet-title">สร้างโฟลเดอร์</h2>
+          <h2 class="figma-add-sheet-title">${escHtml(pickLang("สร้างโฟลเดอร์", "Create folder"))}</h2>
 
           <div class="figma-sheet-field">
-            <label class="figma-sheet-label">ชื่อโฟลเดอร์</label>
+            <label class="figma-sheet-label">${escHtml(pickLang("ชื่อโฟลเดอร์", "Folder name"))}</label>
             <input
               type="text"
               class="figma-sheet-input"
               value="${escHtml(state.ui.inlineFolderName || "")}"
-              placeholder="ตั้งชื่อโฟลเดอร์ของคุณ"
+              placeholder="${escHtml(pickLang("ตั้งชื่อโฟลเดอร์ของคุณ", "Name your folder"))}"
               data-bind-inline-folder-name="1"
             />
           </div>
 
           <div class="figma-privacy-info-card">
-            <strong>มองเห็นได้เฉพาะคุณ</strong>
-            <p>แชร์ให้เพื่อนได้ภายหลังจากหน้าโฟลเดอร์</p>
+            <strong>${escHtml(pickLang("มองเห็นได้เฉพาะคุณ", "Visible only to you"))}</strong>
+            <p>${escHtml(pickLang("แชร์ให้เพื่อนได้ภายหลังจากหน้าโฟลเดอร์", "You can share with friends later from the folder page"))}</p>
           </div>
 
-          <button type="button" class="figma-sheet-submit-btn" data-action="create-folder-inline">
-            สร้างโฟลเดอร์
-          </button>
+          <button type="button" class="figma-sheet-submit-btn" data-action="create-folder-inline">${escHtml(pickLang("สร้างโฟลเดอร์", "Create folder"))}</button>
         </div>
       </div>`
       : "";
@@ -2053,12 +2069,12 @@ export function renderSaveAndReminderSheets(state) {
 
           <div class="figma-add-sheet-scroll">
             <div class="figma-add-sheet-head">
-              <h2 class="figma-add-sheet-title">เพิ่มลิงก์</h2>
-              <button type="button" class="figma-share-close-btn" data-close-sheet="1" aria-label="ปิด">×</button>
+              <h2 class="figma-add-sheet-title">${escHtml(pickLang("เพิ่มลิงก์", "Add link"))}</h2>
+              <button type="button" class="figma-share-close-btn" data-close-sheet="1" aria-label="${escHtml(t("close"))}">×</button>
             </div>
 
             <div class="figma-sheet-field">
-              <label class="figma-sheet-label">ลิงก์ที่ต้องการบันทึก</label>
+              <label class="figma-sheet-label">${escHtml(pickLang("ลิงก์ที่ต้องการบันทึก", "Link to save"))}</label>
               <div class="figma-url-control">
                 <input
                   type="url"
@@ -2068,31 +2084,31 @@ export function renderSaveAndReminderSheets(state) {
                   data-bind-save-url="1"
                 />
                 <button type="button" class="figma-red-inline-action" data-action="paste-clipboard-url">
-                  วางลิงก์
+                  ${escHtml(pickLang("วางลิงก์", "Paste link"))}
                 </button>
               </div>
               <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders)}</div>
             </div>
 
             <div class="figma-sheet-field">
-              <label class="figma-sheet-label">บันทึกในโฟลเดอร์</label>
+              <label class="figma-sheet-label">${escHtml(pickLang("บันทึกในโฟลเดอร์", "Save to folder"))}</label>
               <button
                 type="button"
                 class="figma-select-control"
                 data-action="open-folder-picker-sheet"
               >
                 <span class="${selectedFolder ? "has-value" : "placeholder"}">
-                  ${selectedFolder ? escHtml(selectedFolder.name) : "ยังไม่เลือกโฟลเดอร์"}
+                  ${selectedFolder ? escHtml(selectedFolder.name) : escHtml(pickLang("ยังไม่เลือกโฟลเดอร์", "No folder selected"))}
                 </span>
                 <span class="caret">⌄</span>
               </button>
               <button type="button" class="figma-sheet-inline-link" data-action="open-create-folder-sheet">
-                + สร้างโฟลเดอร์ใหม่
+                ${escHtml(pickLang("+ สร้างโฟลเดอร์ใหม่", "+ New folder"))}
               </button>
             </div>
 
             <div class="figma-sheet-field">
-              <label class="figma-sheet-label">แท็ก (ไม่บังคับ)</label>
+              <label class="figma-sheet-label">${escHtml(pickLang("แท็ก (ไม่บังคับ)", "Tags (optional)"))}</label>
               <div class="figma-tag-selector-box">
                 ${quickTags
                   .map((tag) => {
@@ -2109,10 +2125,10 @@ export function renderSaveAndReminderSheets(state) {
             </div>
 
             <div class="figma-sheet-field">
-              <label class="figma-sheet-label">โน้ต (ไม่บังคับ)</label>
+              <label class="figma-sheet-label">${escHtml(pickLang("โน้ต (ไม่บังคับ)", "Note (optional)"))}</label>
               <textarea
                 class="figma-note-control"
-                placeholder="จดสิ่งที่อยากกลับมาดู…"
+                placeholder="${escHtml(pickLang("จดสิ่งที่อยากกลับมาดู…", "Jot down why you saved this…"))}"
                 data-bind-save-note="1"
               >${escHtml(d.note || "")}</textarea>
             </div>
@@ -2122,32 +2138,32 @@ export function renderSaveAndReminderSheets(state) {
               class="figma-sheet-inline-link"
               data-action="toggle-add-link-expand"
             >
-              ${isExpanded ? "ซ่อนตัวเลือกเพิ่มเติม" : "+ ตัวเลือกเพิ่มเติม (ชื่อโพสต์ / ตั้งเตือน)"}
+              ${isExpanded ? escHtml(pickLang("ซ่อนตัวเลือกเพิ่มเติม", "Hide extra options")) : escHtml(pickLang("+ ตัวเลือกเพิ่มเติม (ชื่อโพสต์ / ตั้งเตือน)", "+ More options (Title / Reminder)"))}
             </button>
 
             ${
               isExpanded
                 ? `
               <div class="figma-sheet-field">
-                <label class="figma-sheet-label">ชื่อโพสต์ (ไม่บังคับ · ดึงอัตโนมัติได้)</label>
+                <label class="figma-sheet-label">${escHtml(pickLang("ชื่อโพสต์ (ไม่บังคับ · ดึงอัตโนมัติได้)", "Post title (optional · auto-fetched)"))}</label>
                 <div class="figma-url-control">
                   <input
                     type="text"
                     class="figma-url-input"
                     value="${escHtml(d.title || "")}"
-                    placeholder="ชื่อเรื่องหรือคำอธิบายโพสต์"
+                    placeholder="${escHtml(pickLang("ชื่อเรื่องหรือคำอธิบายโพสต์", "Post title or description"))}"
                     data-bind-save-title="1"
                   />
                 </div>
               </div>
               <div class="figma-sheet-field">
-                <label class="figma-sheet-label">ตั้งเตือนด่วน</label>
+                <label class="figma-sheet-label">${escHtml(pickLang("ตั้งเตือนด่วน", "Quick reminder"))}</label>
                 <button
                   type="button"
                   class="figma-pill-choice ${d.reminder ? "selected" : ""}"
                   data-toggle-draft-reminder="1"
                 >
-                  ${icons.clock(14)} ${escHtml(d.reminder || "เตือนวันนี้ 18:00")}
+                  ${icons.clock(14)} ${escHtml(d.reminder || pickLang("เตือนวันนี้ 18:00", "Remind today 18:00"))}
                 </button>
               </div>`
                 : ""
@@ -2155,9 +2171,7 @@ export function renderSaveAndReminderSheets(state) {
           </div>
 
           <div class="figma-sheet-sticky-footer">
-            <button type="button" class="figma-sheet-submit-btn" data-submit-save-link="1">
-              บันทึกลิงก์
-            </button>
+            <button type="button" class="figma-sheet-submit-btn" data-submit-save-link="1">${escHtml(pickLang("บันทึกลิงก์", "Save link"))}</button>
           </div>
         </div>
       </div>
@@ -2170,7 +2184,7 @@ export function renderSaveAndReminderSheets(state) {
   if (sheet.type === "reminder") {
     const cal = buildMonthCalendarDays(sheet.yearMonth);
     const daySelected = Math.min(Number(sheet.day || 1), cal.days.length);
-    const dows = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
+    const dows = getLang() === "en" ? ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] : ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
     const scheduleType = sheet.scheduleType || state.ui.reminderScheduleType || "once";
     const repeatDays = Number(sheet.repeatEveryDays || state.ui.reminderRepeatDays || 3);
 
@@ -2178,12 +2192,12 @@ export function renderSaveAndReminderSheets(state) {
       <div class="modal-backdrop" data-close-sheet="1">
         <div class="bottom-sheet figma-reminder-sheet" data-node-id="319:5142">
           <div class="figma-sheet-handle"></div>
-          <h3 class="figma-reminder-title">ตั้งเตือน</h3>
+          <h3 class="figma-reminder-title">${escHtml(pickLang("ตั้งเตือน", "Set Reminder"))}</h3>
 
           <div class="figma-cal-month-row">
-            <button type="button" class="figma-cal-nav-btn" data-cal-month="-1" aria-label="เดือนก่อนหน้า">${icons.back(18)}</button>
+            <button type="button" class="figma-cal-nav-btn" data-cal-month="-1" aria-label="${escHtml(pickLang("เดือนก่อนหน้า", "Previous month"))}">${icons.back(18)}</button>
             <strong class="figma-cal-month-label">${escHtml(sheet.monthLabel || cal.monthLabel)}</strong>
-            <button type="button" class="figma-cal-nav-btn" data-cal-month="1" aria-label="เดือนถัดไป">${icons.chevronRight(18)}</button>
+            <button type="button" class="figma-cal-nav-btn" data-cal-month="1" aria-label="${escHtml(pickLang("เดือนถัดไป", "Next month"))}">${icons.chevronRight(18)}</button>
           </div>
 
           <div class="figma-cal-grid">
@@ -2214,38 +2228,34 @@ export function renderSaveAndReminderSheets(state) {
           </div>
 
           <div class="figma-recurrence-row">
-            <div class="figma-recurrence-tabs" role="group" aria-label="รูปแบบการเตือน">
+            <div class="figma-recurrence-tabs" role="group" aria-label="${escHtml(pickLang("รูปแบบการเตือน", "Recurrence"))}">
               <button
                 type="button"
                 class="figma-recur-pill ${scheduleType !== "every_n_days" ? "active" : ""}"
                 data-action="set-reminder-schedule-type"
                 data-schedule-type="once"
-              >ครั้งเดียว</button>
+              >${escHtml(pickLang("ครั้งเดียว", "Once"))}</button>
               <button
                 type="button"
                 class="figma-recur-pill ${scheduleType === "every_n_days" ? "active" : ""}"
                 data-action="set-reminder-schedule-type"
                 data-schedule-type="every_n_days"
-              >ซ้ำทุก N วัน</button>
+              >${escHtml(pickLang("ซ้ำทุก N วัน", "Every N days"))}</button>
             </div>
             ${
               scheduleType === "every_n_days"
                 ? `<div class="figma-recur-stepper">
-                     <button type="button" class="figma-step-btn" data-action="step-reminder-repeat-days" data-delta="-1" aria-label="ลดจำนวนวัน">−</button>
-                     <span>ทุก ${repeatDays} วัน</span>
-                     <button type="button" class="figma-step-btn" data-action="step-reminder-repeat-days" data-delta="1" aria-label="เพิ่มจำนวนวัน">+</button>
+                     <button type="button" class="figma-step-btn" data-action="step-reminder-repeat-days" data-delta="-1" aria-label="${escHtml(pickLang("ลดจำนวนวัน", "Decrease days"))}">−</button>
+                     <span>${escHtml(pickLang(`ทุก ${repeatDays} วัน`, `Every ${repeatDays} days`))}</span>
+                     <button type="button" class="figma-step-btn" data-action="step-reminder-repeat-days" data-delta="1" aria-label="${escHtml(pickLang("เพิ่มจำนวนวัน", "Increase days"))}">+</button>
                    </div>`
                 : ""
             }
           </div>
 
           <div class="figma-reminder-actions">
-            <button type="button" class="figma-btn-outline-48" data-clear-reminder="${escHtml(sheet.linkId)}">
-              ลบเตือน
-            </button>
-            <button type="button" class="figma-btn-red-48" data-save-reminder="${escHtml(sheet.linkId)}">
-              ตั้งเตือน
-            </button>
+            <button type="button" class="figma-btn-outline-48" data-clear-reminder="${escHtml(sheet.linkId)}">${escHtml(pickLang("ลบเตือน", "Delete"))}</button>
+            <button type="button" class="figma-btn-red-48" data-save-reminder="${escHtml(sheet.linkId)}">${escHtml(pickLang("ตั้งเตือน", "Set reminder"))}</button>
           </div>
         </div>
       </div>

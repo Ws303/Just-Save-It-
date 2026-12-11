@@ -221,7 +221,7 @@ export default function FoldersScreen() {
       if (isStaleUpload() || result.canceled || !result.assets?.length) return;
       const asset = result.assets[0];
       if (!asset.base64) {
-        Alert.alert("อ่านไฟล์รูปไม่สำเร็จ", "กรุณาเลือกรูปภาพใหม่อีกครั้ง");
+        Alert.alert(tr("อ่านไฟล์รูปไม่สำเร็จ", "Failed to read image file"), tr("กรุณาเลือกรูปภาพใหม่อีกครั้ง", "Please select an image again"));
         return;
       }
       const mime = asset.mimeType && asset.mimeType.startsWith("image/") ? asset.mimeType : "image/jpeg";
@@ -231,7 +231,7 @@ export default function FoldersScreen() {
       if (isStaleUpload()) return;
       setCoverUploading(false);
       if (!res.ok || !res.data?.cover_url) {
-        Alert.alert("อัปโหลดภาพปกไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(tr("อัปโหลดภาพปกไม่สำเร็จ", "Failed to upload cover"), res.error || tr("กรุณาลองใหม่", "Please try again"));
         return;
       }
       setCoverDraft(res.data.cover_url);
@@ -239,7 +239,10 @@ export default function FoldersScreen() {
     } catch {
       if (isStaleUpload()) return;
       setCoverUploading(false);
-      Alert.alert("ไม่สามารถเปิดคลังรูปภาพได้", "กรุณาตรวจสอบสิทธิ์การเข้าถึงรูปภาพในเครื่อง");
+      Alert.alert(
+        tr("ไม่สามารถเปิดคลังรูปภาพได้", "Unable to open photo library"),
+        tr("กรุณาตรวจสอบสิทธิ์การเข้าถึงรูปภาพในเครื่อง", "Please check photo library permissions"),
+      );
     }
   }
 
@@ -247,10 +250,13 @@ export default function FoldersScreen() {
     const targetEditId = editingFolderId;
     if (!targetEditId || saving) return;
     const modalGen = getAuthGeneration();
-    Alert.alert("ลบโฟลเดอร์นี้?", "ลิงก์ภายในโฟลเดอร์จะยังคงอยู่ในคลังของคุณ (ย้ายเป็นยังไม่จัดหมวด)", [
-      { text: "ยกเลิก", style: "cancel" },
-      {
-        text: "ลบโฟลเดอร์",
+    Alert.alert(
+      tr("ลบโฟลเดอร์นี้?", "Delete this folder?"),
+      tr("ลิงก์ภายในโฟลเดอร์จะยังคงอยู่ในคลังของคุณ (ย้ายเป็นยังไม่จัดหมวด)", "Links inside will remain in your library (moved to Uncategorized)."),
+      [
+        { text: tr("ยกเลิก", "Cancel"), style: "cancel" },
+        {
+          text: tr("ลบโฟลเดอร์", "Delete folder"),
         style: "destructive",
         onPress: () => {
           if (getAuthGeneration() !== modalGen) return;
@@ -258,7 +264,7 @@ export default function FoldersScreen() {
             const res = await deleteFolder(targetEditId);
             if (isStale()) return;
             if (!res.ok) {
-              Alert.alert("ลบโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+              Alert.alert(tr("ลบโฟลเดอร์ไม่สำเร็จ", "Failed to delete folder"), res.error || tr("กรุณาลองใหม่", "Please try again"));
               return;
             }
             closeModal();
@@ -276,11 +282,11 @@ export default function FoldersScreen() {
 
   async function handleSaveFolder() {
     if (!newName.trim()) {
-      Alert.alert("กรุณาระบุชื่อโฟลเดอร์");
+      Alert.alert(tr("กรุณาระบุชื่อโฟลเดอร์", "Please enter a folder name"));
       return;
     }
     if (coverUploading) {
-      Alert.alert("กำลังอัปโหลดภาพปก", "กรุณารอสักครู่");
+      Alert.alert(tr("กำลังอัปโหลดภาพปก", "Uploading cover image"), tr("กรุณารอสักครู่", "Please wait"));
       return;
     }
     const targetEditId = editingFolderId;
@@ -293,7 +299,10 @@ export default function FoldersScreen() {
         : await createFolder(newName, "", coverDraft ? coverDraft : undefined);
       if (isStale()) return;
       if (!res.ok) {
-        Alert.alert(targetEditId ? "แก้ไขโฟลเดอร์ไม่สำเร็จ" : "สร้างโฟลเดอร์ไม่สำเร็จ", res.error || "กรุณาลองใหม่");
+        Alert.alert(
+          targetEditId ? tr("แก้ไขโฟลเดอร์ไม่สำเร็จ", "Failed to update folder") : tr("สร้างโฟลเดอร์ไม่สำเร็จ", "Failed to create folder"),
+          res.error || tr("กรุณาลองใหม่", "Please try again"),
+        );
         return;
       }
       setNewName("");
@@ -487,13 +496,13 @@ export default function FoldersScreen() {
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               <View style={styles.modalHeadRow}>
                 <Text style={styles.modalTitle}>
-                  {isEditing ? "แก้ไขโฟลเดอร์" : "+ สร้างโฟลเดอร์ใหม่"}
+                  {isEditing ? tr("แก้ไขโฟลเดอร์", "Edit folder") : tr("+ สร้างโฟลเดอร์ใหม่", "+ New folder")}
                 </Text>
                 <Pressable hitSlop={8} onPress={closeModal}>
                   <Ionicons name="close" size={20} color={ink.inkSecondary} />
                 </Pressable>
               </View>
-              <Text style={styles.label}>ภาพปกโฟลเดอร์ (อัปโหลดเองหรือใช้อัตโนมัติ)</Text>
+              <Text style={styles.label}>{tr("ภาพปกโฟลเดอร์ (อัปโหลดเองหรือใช้อัตโนมัติ)", "Folder cover (custom or auto)")}</Text>
               <View style={styles.modalCoverRow}>
                 <View style={styles.modalCoverPreview}>
                   {coverDraft && !resetCover ? (
@@ -511,29 +520,29 @@ export default function FoldersScreen() {
                     <View style={styles.coverPickInner}>
                       <Ionicons name="image-outline" size={14} color={ink.aiInk} />
                       <Text style={styles.coverPickBtnText}>
-                        {coverUploading ? "กำลังอัปโหลด..." : "เลือกรูปจากเครื่อง"}
+                        {coverUploading ? tr("กำลังอัปโหลด...", "Uploading...") : tr("เลือกรูปจากเครื่อง", "Choose from device")}
                       </Text>
                     </View>
                   </Pressable>
                   {coverDraft || (hasExistingCustomCover && !resetCover) ? (
                     <Pressable style={styles.coverResetBtn} onPress={handleResetCover}>
-                      <Text style={styles.coverResetBtnText}>ใช้ภาพปกอัตโนมัติ</Text>
+                      <Text style={styles.coverResetBtnText}>{tr("ใช้ภาพปกอัตโนมัติ", "Use auto cover")}</Text>
                     </Pressable>
                   ) : null}
                 </View>
               </View>
 
-              <Text style={styles.label}>ชื่อโฟลเดอร์</Text>
+              <Text style={styles.label}>{tr("ชื่อโฟลเดอร์", "Folder name")}</Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น คาเฟ่ห้ามพลาด"
+                placeholder={tr("เช่น คาเฟ่ห้ามพลาด", "e.g. Must-visit cafes")}
                 placeholderTextColor={ink.inkSecondary}
                 value={newName}
                 onChangeText={setNewName}
               />
               <View style={styles.modalActions}>
                 <Pressable style={styles.cancelBtn} onPress={closeModal}>
-                  <Text style={styles.cancelBtnText}>ยกเลิก</Text>
+                  <Text style={styles.cancelBtnText}>{tr("ยกเลิก", "Cancel")}</Text>
                 </Pressable>
                 <Pressable
                   style={[
@@ -545,7 +554,7 @@ export default function FoldersScreen() {
                   onPress={() => void handleSaveFolder()}
                 >
                   <Text style={styles.confirmBtnText}>
-                    {saving ? "กำลังบันทึก..." : isEditing ? "บันทึก" : "สร้าง"}
+                    {saving ? tr("กำลังบันทึก...", "Saving...") : isEditing ? tr("บันทึก", "Save") : tr("สร้าง", "Create")}
                   </Text>
                 </Pressable>
               </View>
@@ -556,7 +565,7 @@ export default function FoldersScreen() {
                   onPress={handleDeleteEditingFolder}
                 >
                   <Ionicons name="trash-outline" size={15} color={ink.dangerText} />
-                  <Text style={styles.deleteFolderBtnText}>ลบโฟลเดอร์นี้</Text>
+                  <Text style={styles.deleteFolderBtnText}>{tr("ลบโฟลเดอร์นี้", "Delete this folder")}</Text>
                 </Pressable>
               ) : null}
             </ScrollView>

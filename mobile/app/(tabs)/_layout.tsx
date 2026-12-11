@@ -136,11 +136,11 @@ export default function TabsLayout() {
         />
       )}
     >
-      <Tabs.Screen name="index" options={{ title: "หน้าหลัก" }} />
-      <Tabs.Screen name="folders" options={{ title: "โฟลเดอร์" }} />
+      <Tabs.Screen name="index" options={{ title: t("navHome") }} />
+      <Tabs.Screen name="folders" options={{ title: t("navFolders") }} />
       <Tabs.Screen name="ai" options={{ title: "AI" }} />
-      <Tabs.Screen name="profile" options={{ title: "โปรไฟล์" }} />
-      <Tabs.Screen name="favorites" options={{ href: null, title: "ชื่นชอบ" }} />
+      <Tabs.Screen name="profile" options={{ title: t("navProfile") }} />
+      <Tabs.Screen name="favorites" options={{ href: null, title: t("favorites") }} />
     </Tabs>
   );
 }

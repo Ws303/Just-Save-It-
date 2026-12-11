@@ -1469,3 +1469,150 @@ def test_c3_beta_feedback_submission_and_listing(mock_db, test_client):
 
     assert len(test_client.get("/api/feedback", headers=hdr_a).json()["feedback"]) == 1
     assert len(test_client.get("/api/feedback", headers=hdr_b).json()["feedback"]) == 0
+
+
+def test_workstream_a_duplicate_23505_on_insert_returns_deduplicated_201(mock_db, test_client, monkeypatch):
+    """Workstream A: 23505 uniq_owner_url on insert re-queries and bumps existing item instead of 500."""
+    hdr = make_auth_headers("usr-ws-a1")
+    url = "https://example.com/ws-a-dup"
+    first = test_client.post("/api/items", json={"url": url, "title": "First"}, headers=hdr)
+    assert first.status_code == 201
+    existing_id = first.json()["id"]
+
+    orig_table = mock_db.table
+    insert_attempts = {"count": 0}
+
+    class _ConflictTable:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def insert(self, payload):
+            insert_attempts["count"] += 1
+            if insert_attempts["count"] == 1:
+                class _FailExec:
+                    def execute(self):
+                        raise Exception('duplicate key value violates unique constraint "uniq_owner_url" (23505)')
+                return _FailExec()
+            return self._inner.insert(payload)
+
+    def _patched_table(name):
+        tbl = orig_table(name)
+        if name == "items":
+            return _ConflictTable(tbl)
+        return tbl
+
+    # Force initial lookup to miss by patching url_hash/canonical_url lookup once
+    from Database import repository as repo_mod
+    orig_find = repo_mod._find_existing_item_for_user
+    find_calls = {"count": 0}
+
+    def _patched_find(db, uid, uh, cu, raw_url=None):
+        find_calls["count"] += 1
+        if find_calls["count"] == 1:
+            return None
+        return orig_find(db, uid, uh, cu, raw_url)
+
+    monkeypatch.setattr(mock_db, "table", _patched_table)
+    monkeypatch.setattr(repo_mod, "_find_existing_item_for_user", _patched_find)
+
+    second = test_client.post("/api/items", json={"url": url, "title": "Second"}, headers=hdr)
+    assert second.status_code == 201
+    body = second.json()
+    assert body["id"] == existing_id
+    assert body["deduplicated"] is True
+    assert insert_attempts["count"] == 1
+
+
+def test_workstream_a_folder_id_normalization_and_uuid_validation(mock_db, test_client, monkeypatch):
+    """Workstream A: empty/virtual-inbox folder_id normalizes to None; non-UUID rejected with 422 on Supabase mode."""
+    hdr = make_auth_headers("usr-ws-a2")
+
+    for alias in ("", "virtual-inbox", "inbox", "  "):
+        res = test_client.post(
+            "/api/items",
+            json={"url": f"https://example.com/alias-{alias.strip() or 'empty'}", "folder_id": alias},
+            headers=hdr,
+        )
+        assert res.status_code == 201
+        assert res.json()["folder_id"] is None
+
+    from Database import schemas as schemas_mod
+    monkeypatch.setattr(schemas_mod, "is_supabase_configured", lambda: True)
+    bad = test_client.post(
+        "/api/items",
+        json={"url": "https://example.com/bad-folder", "folder_id": "not-a-uuid"},
+        headers=hdr,
+    )
+    assert bad.status_code == 422
+
+
+def test_workstream_a_pgrst204_is_pinned_fallback(mock_db, test_client, monkeypatch):
+    """Workstream A: PGRST204 for missing is_pinned/pinned_at column strips them and succeeds."""
+    hdr = make_auth_headers("usr-ws-a3")
+    folder = test_client.post("/api/folders", json={"name": "PinFolder"}, headers=hdr).json()
+
+    orig_table = mock_db.table
+    seen_payloads = []
+
+    class _PgrstTable:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def insert(self, payload):
+            seen_payloads.append(dict(payload))
+            if "is_pinned" in payload:
+                class _FailExec:
+                    def execute(self):
+                        raise Exception("PGRST204: Could not find the 'is_pinned' column of 'items' in the schema cache")
+                return _FailExec()
+            return self._inner.insert(payload)
+
+    monkeypatch.setattr(mock_db, "table", lambda name: _PgrstTable(orig_table(name)) if name == "items" else orig_table(name))
+
+    res = test_client.post(
+        "/api/items",
+        json={"url": "https://example.com/pinned-fallback", "folder_id": folder["id"], "is_pinned": True},
+        headers=hdr,
+    )
+    assert res.status_code == 201
+    assert len(seen_payloads) == 2
+    assert "is_pinned" in seen_payloads[0]
+    assert "is_pinned" not in seen_payloads[1]
+    assert "pinned_at" not in seen_payloads[1]
+
+
+def test_workstream_a_23503_missing_profile_auto_provisions_and_retries(mock_db, test_client, monkeypatch):
+    """Workstream A: 23503 items_owner_id_fkey auto-provisions public.profiles row and retries insert."""
+    uid = "usr-ws-a4"
+    hdr = make_auth_headers(uid)
+    orig_table = mock_db.table
+    attempts = {"count": 0}
+
+    class _FkTable:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def insert(self, payload):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                class _FailExec:
+                    def execute(self):
+                        raise Exception('insert or update on table "items" violates foreign key constraint "items_owner_id_fkey" (23503)')
+                return _FailExec()
+            return self._inner.insert(payload)
+
+    monkeypatch.setattr(mock_db, "table", lambda name: _FkTable(orig_table(name)) if name == "items" else orig_table(name))
+
+    res = test_client.post("/api/items", json={"url": "https://example.com/fk-retry"}, headers=hdr)
+    assert res.status_code == 201
+    assert attempts["count"] == 2
+    assert any(p.get("id") == uid for p in mock_db.tables["profiles"])

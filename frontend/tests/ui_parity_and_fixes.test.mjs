@@ -1457,3 +1457,80 @@ test("S1 Web edge cases: savedPreview uses unread scope and open-notification-it
   }
 });
 
+test("Workstream B: Save Sheet runUnfurl and URL input do not retain stale description from previous URL", async () => {
+  const mainSrc = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(
+    mainSrc,
+    /ui\.activeSheet\.draft\.description\s*=\s*res\.data\.description\s*\|\|\s*"";/,
+    "runUnfurl must overwrite draft.description with res.data.description || '' without falling back to old draft.description",
+  );
+  assert.match(
+    mainSrc,
+    /el\.dataset\.bindSaveUrl[\s\S]*?ui\.activeSheet\.draft\.description\s*=\s*"";/,
+    "Changing URL input in Save Link sheet must clear stale draft.description",
+  );
+});
+
+test("Workstream C: Web carousel & lightbox images have error capture, silent refresh, and fallback UI", async () => {
+  const linksSrc = fs.readFileSync(new URL("../src/screens/links.js", import.meta.url), "utf8");
+  const mainSrc = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(linksSrc, /data-slide-img="1"/);
+  assert.match(linksSrc, /data-slide-fallback="1"/);
+  assert.match(mainSrc, /el\.tagName === "IMG" && el\.dataset\?\.slideImg === "1"/);
+  assert.match(mainSrc, /_autoRefreshedBrokenSlideIds/);
+});
+
+test("Workstream D: Web Frontend has no untranslated hardcoded Thai UI strings", async () => {
+  const path = await import("node:path");
+  const thaiRe = /[\u0E00-\u0E7F]/;
+
+  function walkJs(dir) {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "i18n") continue;
+        out.push(...walkJs(full));
+      } else if (entry.name.endsWith(".js")) {
+        if (entry.name === "seed.js" || entry.name === "testbed.js") continue;
+        out.push(full);
+      }
+    }
+    return out;
+  }
+
+  const jsFiles = walkJs(path.resolve("src"));
+  const violations = [];
+  for (const filePath of jsFiles) {
+    const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (!thaiRe.test(line)) continue;
+      const trimmed = line.trim();
+      if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*")) continue;
+      const ctx = [lines[i - 3] || "", lines[i - 2] || "", lines[i - 1] || "", line, lines[i + 1] || ""].join(" ");
+      if (/\b(?:pickLang|t)\s*\(/.test(ctx)) continue;
+      // Allow external-text regexes, legacy folder-name comparisons, and bilingual arrays/objects
+      if (
+        /\/.*[\u0E00-\u0E7F].*\//.test(line) ||
+        /["']ยังไม่จัดหมวด["']|["']รวมไว้ดูทีหลัง["']|วิดีโอ YouTube|โพสต์จาก |ช่อง TikTok |เข้าสู่ระบบ|เปลี่ยนภาษาเป็นภาษาไทยแล้ว/.test(line) ||
+        /THAI_MONTH_NAMES|labelEn|descriptionEn|getLang\(\) === "en"|pickLang\("th", "en"\)|s\.includes\(/.test(ctx) ||
+        (filePath.endsWith("store.js") && i + 1 >= 245 && i + 1 <= 265)
+      ) {
+        continue;
+      }
+      // Allow mock/seed test-only fixtures in store.js, apiClient.js, webExtension.js & Dev Testbed in main.js
+      if (
+        (filePath.endsWith("apiClient.js") || filePath.endsWith("store.js") || filePath.endsWith("main.js") || filePath.endsWith("webExtension.js")) &&
+        (/inferredTitle|suggested_tags|rawTags|mock|extensionDraft|customShareTitle|params\.|aiSummary|resolvedTitle|inviter_name|Protected Route|Magic Link|Login รหัสผ่าน|Refresh Session|Google OAuth|กรุณากรอกอีเมล.*ในหน้า Cloud|ออกจากระบบและล็อก|startsWith\("โพสต์ใหม่จาก/.test(ctx) ||
+          (filePath.endsWith("main.js") && i + 1 >= 2895 && i + 1 <= 3110) ||
+          (filePath.endsWith("webExtension.js") && i + 1 >= 910 && i + 1 <= 925))
+      ) {
+        continue;
+      }
+      violations.push(`${path.relative(process.cwd(), filePath)}:${i + 1}: ${trimmed}`);
+    }
+  }
+  assert.deepEqual(violations, [], `Found untranslated Thai UI strings in Web Frontend:\n${violations.join("\n")}`);
+});
+

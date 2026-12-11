@@ -122,12 +122,22 @@
   const mTtUserPath = hostLower.includes("tiktok.com") ? pathNow.match(/^\/@([A-Za-z0-9._-]+)/i) : null;
 
   const ogUrlMeta = readMeta(['meta[property="og:url"]']);
-  const isStaleIgSpa = Boolean(
-    hostLower.includes("instagram.com") &&
+  const isSpaHost = /instagram\.com|facebook\.com|tiktok\.com|x\.com|twitter\.com|youtube\.com/.test(hostLower);
+  const isStaleSpaMeta = Boolean(
+    isSpaHost &&
       ogUrlMeta &&
       (() => {
         try {
-          return (new URL(ogUrlMeta, window.location.href).pathname.replace(/\/+$/, "") || "/") !== normPathNow;
+          const parsedOg = new URL(ogUrlMeta, window.location.href);
+          const parsedNow = new URL(window.location.href);
+          const ogPath = parsedOg.pathname.replace(/\/+$/, "") || "/";
+          if (ogPath !== normPathNow) return true;
+          for (const key of ["v", "story_fbid", "fbid", "id"]) {
+            const ogParam = parsedOg.searchParams.get(key) || "";
+            const nowParam = parsedNow.searchParams.get(key) || "";
+            if (ogParam !== nowParam) return true;
+          }
+          return false;
         } catch (_err) {
           return false;
         }
@@ -145,7 +155,7 @@
   }
 
   let title =
-    (!isStaleIgSpa ? readMeta(['meta[property="og:title"]', 'meta[name="twitter:title"]']) : "") ||
+    (!isStaleSpaMeta ? readMeta(['meta[property="og:title"]', 'meta[name="twitter:title"]']) : "") ||
     (document.title || "").trim();
   if (
     /^(?:instagram|facebook|tiktok|tiktok - make your day|watch trending videos for you \| tiktok|youtube|- youtube|x|twitter|home \/ x|reddit|[^|\n]+\s+(?:on|บน)\s+tiktok)$/i.test(
@@ -155,7 +165,7 @@
     title = "";
   }
 
-  let description = isStaleIgSpa
+  let description = isStaleSpaMeta
     ? ""
     : readMeta([
         'meta[property="og:description"]',
@@ -276,7 +286,7 @@
   }
 
   const skipMetaImages =
-    isStaleIgSpa ||
+    isStaleSpaMeta ||
     hasTtStructuredMedia ||
     (isYtPostDom && mediaItems.length > 0);
   if (!skipMetaImages) {
@@ -305,7 +315,7 @@
 
   if (
     !description ||
-    isStaleIgSpa ||
+    isStaleSpaMeta ||
     /log in|เข้าสู่ระบบ (?:facebook|instagram)|ยินดีต้อนรับสู่ instagram/i.test(description)
   ) {
     const domMsgEl =
@@ -321,7 +331,7 @@
       const msgText = String(domMsgEl.innerText || domMsgEl.textContent || "").trim();
       if (msgText.length >= 4) {
         description = msgText.slice(0, 1000);
-        if ((!title || isStaleIgSpa) && hostLower.includes("instagram.com")) {
+        if ((!title || isStaleSpaMeta) && hostLower.includes("instagram.com")) {
           title = msgText.split(/\r?\n/)[0].slice(0, 80);
         }
       }
@@ -329,7 +339,7 @@
   }
 
   const canonicalUrl =
-    (!isStaleIgSpa ? toHttpUrl(readMeta(['link[rel="canonical"]', 'meta[property="og:url"]'])) : "") ||
+    (!isStaleSpaMeta ? toHttpUrl(readMeta(['link[rel="canonical"]', 'meta[property="og:url"]'])) : "") ||
     window.location.href;
 
   const siteName =

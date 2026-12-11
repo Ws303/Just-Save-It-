@@ -433,7 +433,7 @@ begin
     return scheme || '://' || authority || path_part;
   end if;
 
-  select array_agg(kv order by lower(split_part(kv, '=', 1)), kv)
+  select array_agg(kv order by lower(split_part(kv, '=', 1)) collate "C", kv collate "C")
     into filtered_params
     from unnest(string_to_array(query_part, '&')) as kv
    where kv <> ''

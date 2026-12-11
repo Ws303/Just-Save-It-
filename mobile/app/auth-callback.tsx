@@ -5,8 +5,10 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { completeOAuthWithTokens, exchangeOAuthCode } from "../src/api";
 import { parseOAuthCallbackUrl } from "../src/shareIntent";
 import { loadSession, recordAuthDebugEvent } from "../src/storage";
+import { useI18n } from "../src/useI18n";
 
 export default function AuthCallbackScreen() {
+  const { tr } = useI18n();
   const router = useRouter();
   const params = useLocalSearchParams<{
     code?: string;
@@ -17,7 +19,9 @@ export default function AuthCallbackScreen() {
   }>();
   const liveUrl = Linking.useURL();
   const handledRef = useRef(false);
-  const [statusText, setStatusText] = useState("กำลังตรวจสอบข้อมูลการเข้าสู่ระบบ...");
+  const [statusText, setStatusText] = useState(() =>
+    tr("กำลังตรวจสอบข้อมูลการเข้าสู่ระบบ...", "Verifying sign-in details..."),
+  );
   const [errorText, setErrorText] = useState("");
 
   useEffect(() => {
@@ -52,7 +56,7 @@ export default function AuthCallbackScreen() {
       if (accessToken) {
         handledRef.current = true;
         recordAuthDebugEvent("callback_implicit_token", "received access_token");
-        setStatusText("กำลังบันทึกเซสชันเข้าสู่ระบบ...");
+        setStatusText(tr("กำลังบันทึกเซสชันเข้าสู่ระบบ...", "Saving sign-in session..."));
         const res = await completeOAuthWithTokens(accessToken, refreshToken);
         if (!active) return;
         if (res.ok) {
@@ -64,7 +68,9 @@ export default function AuthCallbackScreen() {
           } else {
             router.replace({
               pathname: "/login",
-              params: { oauthError: res.error || "เข้าสู่ระบบด้วย Google ไม่สำเร็จ" },
+              params: {
+                oauthError: res.error || tr("เข้าสู่ระบบด้วย Google ไม่สำเร็จ", "Google sign-in failed"),
+              },
             });
           }
         }
@@ -74,7 +80,7 @@ export default function AuthCallbackScreen() {
       if (code) {
         handledRef.current = true;
         recordAuthDebugEvent("callback_pkce_code", "exchanging authorization code");
-        setStatusText("กำลังแลกรหัสยืนยันตัวตน Google (PKCE)...");
+        setStatusText(tr("กำลังแลกรหัสยืนยันตัวตน Google (PKCE)...", "Exchanging Google verification code (PKCE)..."));
         const res = await exchangeOAuthCode(code);
         if (!active) return;
         if (res.ok) {
@@ -86,7 +92,9 @@ export default function AuthCallbackScreen() {
           } else {
             router.replace({
               pathname: "/login",
-              params: { oauthError: res.error || "แลกรหัสเข้าสู่ระบบ Google ไม่สำเร็จ" },
+              params: {
+                oauthError: res.error || tr("แลกรหัสเข้าสู่ระบบ Google ไม่สำเร็จ", "Failed to exchange Google sign-in code"),
+              },
             });
           }
         }
@@ -113,7 +121,12 @@ export default function AuthCallbackScreen() {
             handledRef.current = true;
             router.replace("/(tabs)");
           } else {
-            setErrorText("ไม่ได้รับข้อมูลยืนยันตัวตนจาก Google กรุณาลองใหม่อีกครั้ง");
+            setErrorText(
+              tr(
+                "ไม่ได้รับข้อมูลยืนยันตัวตนจาก Google กรุณาลองใหม่อีกครั้ง",
+                "Did not receive verification data from Google. Please try again.",
+              ),
+            );
           }
         });
       }
@@ -129,7 +142,9 @@ export default function AuthCallbackScreen() {
     <View style={styles.root}>
       <View style={styles.card}>
         <ActivityIndicator size="large" color="#9B2C2C" />
-        <Text style={styles.title}>{errorText ? "เข้าสู่ระบบไม่สำเร็จ" : statusText}</Text>
+        <Text style={styles.title}>
+          {errorText ? tr("เข้าสู่ระบบไม่สำเร็จ", "Sign-in failed") : statusText}
+        </Text>
         {errorText ? (
           <>
             <Text style={styles.errText}>{errorText}</Text>
@@ -137,7 +152,7 @@ export default function AuthCallbackScreen() {
               style={styles.retryBtn}
               onPress={() => router.replace({ pathname: "/login", params: { oauthError: errorText } })}
             >
-              <Text style={styles.retryText}>กลับหน้าเข้าสู่ระบบ</Text>
+              <Text style={styles.retryText}>{tr("กลับหน้าเข้าสู่ระบบ", "Back to Sign In")}</Text>
             </Pressable>
           </>
         ) : null}

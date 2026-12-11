@@ -159,9 +159,9 @@ function renderSimulatedHostApp(appName) {
     <div class="simulated-host-app">
       <div class="sim-host-topbar">
         <button style="background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:20px;padding:5px 12px;font-size:11.5px;cursor:pointer;" data-close-host-app="1">
-          ปิดโหมดจำลองแอป
+          ${escHtml(pickLang("ปิดโหมดจำลองแอป", "Exit App Preview"))}
         </button>
-        <span style="font-weight:700;">${isTikTok ? "TikTok (กำลังเล่นคลิป)" : isIG ? "Instagram Reels" : isYT ? "YouTube" : "𝕏 X"}</span>
+        <span style="font-weight:700;">${isTikTok ? pickLang("TikTok (กำลังเล่นคลิป)", "TikTok (Playing)") : isIG ? "Instagram Reels" : isYT ? "YouTube" : "𝕏 X"}</span>
         <span style="font-size:11px;opacity:0.85;">Host App</span>
       </div>
       <div class="sim-host-content" style="background-image:url('./assets/covers/coffee.png');">
@@ -176,13 +176,13 @@ function renderSimulatedHostApp(appName) {
           </div>
           <div class="sim-host-action-btn">
             <div class="sim-host-action-icon" style="background:#fed053;color:#000;border:1.5px solid #000;">${icons.share(18)}</div>
-            <span style="font-weight:800;color:#fed053;">แชร์</span>
+            <span style="font-weight:800;color:#fed053;">${escHtml(pickLang("แชร์", "Share"))}</span>
           </div>
         </div>
         <div class="sim-host-meta">
           <strong style="font-size:15px;">${isTikTok ? "@minimal.lifestyle" : isIG ? "@cafe.hopping" : "@traveler.bkk"}</strong>
           <p style="margin:0;font-size:13px;line-height:1.4;opacity:0.95;">
-            ${isTikTok ? "TikTok - Make Your Day — แนะนำคลิปไวรัลยอดนิยม" : "รีวิวคาเฟ่มินิมอลย่านอารีย์ 2026"}
+            ${isTikTok ? pickLang("TikTok - Make Your Day — แนะนำคลิปไวรัลยอดนิยม", "TikTok - Make Your Day — Trending Clips") : pickLang("รีวิวคาเฟ่มินิมอลย่านอารีย์ 2026", "Minimalist Cafe Review in Ari 2026")}
           </p>
         </div>
       </div>
@@ -301,7 +301,7 @@ function renderApp() {
         ${renderViewportContent(state)}
         ${
           showQaToggle
-            ? `<button class="qa-floating-toggle" data-action="toggle-qa-panel" title="เปิด QA & API Testbed Panel" style="display:inline-flex;align-items:center;gap:6px;">
+            ? `<button class="qa-floating-toggle" data-action="toggle-qa-panel" title="${escHtml(pickLang("เปิด QA & API Testbed Panel", "Open QA & API Testbed Panel"))}" style="display:inline-flex;align-items:center;gap:6px;">
           ${icons.shield(14)} <span>QA &amp; API</span>
         </button>`
             : ""
@@ -330,7 +330,7 @@ function renderApp() {
           </div>
 
           <div class="tb-topbar-actions">
-            <button class="tb-status-pill" data-ping-health="1" title="คลิกเพื่อตรวจสอบ Backend Health">
+            <button class="tb-status-pill" data-ping-health="1" title="${escHtml(pickLang("คลิกเพื่อตรวจสอบ Backend Health", "Click to check Backend Health"))}">
               <span class="tb-dot ${healthDotClass}"></span>
               <span>
                 ${
@@ -343,10 +343,10 @@ function renderApp() {
               </span>
             </button>
             <button class="tb-btn" data-toggle-inspector="1">
-              ${state.ui.inspectorVisible ? "ซ่อน Inspector" : "แสดง Inspector"}
+              ${state.ui.inspectorVisible ? escHtml(pickLang("ซ่อน Inspector", "Hide Inspector")) : escHtml(pickLang("แสดง Inspector", "Show Inspector"))}
             </button>
             <button class="tb-btn" data-action="toggle-qa-panel">
-              ย่อเป็นโหมด Figma 1:1
+              ${escHtml(pickLang("ย่อเป็นโหมด Figma 1:1", "Minimize to Figma 1:1"))}
             </button>
           </div>
         </header>
@@ -582,7 +582,7 @@ function buildDetailNavContext(targetId) {
     detailContextLabel = f?.name || "";
   } else if (inFavView) {
     list = filterLinks(list.filter((l) => Boolean(l.favorite)), ui.homeSearch, "all");
-    detailContextLabel = "ชื่นชอบ";
+    detailContextLabel = pickLang("ชื่นชอบ", "Favorites");
   } else if (ui.screen === "savedPreview") {
     const unread = list.filter((l) => l.status === "unread");
     list = unread.length ? unread : list;
@@ -678,7 +678,13 @@ appEl.addEventListener("input", (e) => {
   } else if (el.dataset.bindPasswordConfirm !== undefined) {
     ui.authPasswordConfirm = el.value;
   } else if (el.dataset.bindSaveUrl && ui.activeSheet?.type === "saveLink") {
+    const prevUrl = String(ui.activeSheet.draft.url || "");
     ui.activeSheet.draft.url = el.value;
+    if (prevUrl.trim() !== String(el.value || "").trim()) {
+      ui.activeSheet.draft.description = "";
+      ui.activeSheet.draft.coverUrl = null;
+      ui.activeSheet.draft.media_items = [];
+    }
     const { platform, domain } = inferPlatform(el.value);
     ui.activeSheet.draft.platform = platform;
     ui.activeSheet.draft.domain = domain;
@@ -742,7 +748,7 @@ appEl.addEventListener("change", async (e) => {
     const targetSheet = ui.activeSheet;
     if (!file || !targetSheet) return;
     if (file.size > 5 * 1024 * 1024) {
-      ui.folderCoverError = "ไฟล์รูปต้องมีขนาดไม่เกิน 5 MB";
+      ui.folderCoverError = pickLang("ไฟล์รูปต้องมีขนาดไม่เกิน 5 MB", "Image file must be 5 MB or smaller");
       store.emit();
       return;
     }
@@ -759,13 +765,13 @@ appEl.addEventListener("change", async (e) => {
       if (res?.ok && res.data?.cover_url) {
         targetSheet.coverDraft = res.data.cover_url;
         targetSheet.resetCover = false;
-        store.showToast("อัปโหลดรูปปกเรียบร้อย");
+        store.showToast(pickLang("อัปโหลดรูปปกเรียบร้อย", "Cover image uploaded"));
       } else {
-        ui.folderCoverError = res?.error || "อัปโหลดรูปปกไม่สำเร็จ";
+        ui.folderCoverError = res?.error || pickLang("อัปโหลดรูปปกไม่สำเร็จ", "Failed to upload cover");
       }
     } catch (err) {
       if (ui.activeSheet === targetSheet && isSameAuthSnapshot(startAuth)) {
-        ui.folderCoverError = err?.message || "อัปโหลดรูปปกไม่สำเร็จ";
+        ui.folderCoverError = err?.message || pickLang("อัปโหลดรูปปกไม่สำเร็จ", "Failed to upload cover");
       }
     } finally {
       if (uploadSeq === _folderCoverUploadSeq && isSameAuthSnapshot(startAuth)) {
@@ -805,7 +811,7 @@ appEl.addEventListener("change", async (e) => {
       apiClient.patchLink(el.dataset.toggleSeen, { status: el.checked ? "read" : "unread" });
     } else {
       el.checked = !el.checked;
-      store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+      store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
     }
   } else if (el.dataset.csvFolder !== undefined) {
     ui.csvExportFolderId = el.value || "all";
@@ -906,7 +912,7 @@ async function submitCommentGuarded(targetId, rawDraft) {
   if (!targetId || _commentSubmitInFlightIds.has(targetId)) return;
   const trimmed = String(rawDraft || "").trim();
   if (!trimmed) {
-    store.showToast("กรุณาพิมพ์ความคิดเห็นก่อนส่ง");
+    store.showToast(pickLang("กรุณาพิมพ์ความคิดเห็นก่อนส่ง", "Please enter a comment before sending"));
     return;
   }
   _commentSubmitInFlightIds.add(targetId);
@@ -953,12 +959,27 @@ function findInteractiveTarget(startEl) {
   return null;
 }
 
-// Fallback cleanly to official embed iframe if a resolved CDN <video> stream expires or fails to play.
+const _autoRefreshedBrokenSlideIds = new Set();
+
+// Fallback cleanly to official embed iframe if a resolved CDN <video> stream expires or fails to play,
+// and handle broken multi-image slide <img> elements with silent refresh + fallback UI.
 appEl.addEventListener(
   "error",
   (e) => {
     const el = e.target;
-    if (!el || el.tagName !== "VIDEO" || !el.classList?.contains("figma-preview-video")) return;
+    if (!el) return;
+    if (el.tagName === "IMG" && el.dataset?.slideImg === "1") {
+      el.style.display = "none";
+      const fallback = el.parentElement?.querySelector?.('[data-slide-fallback="1"]');
+      if (fallback) fallback.hidden = false;
+      const itemId = String(el.dataset.itemId || "").trim();
+      if (itemId && store.state.api.mode === "live" && !_autoRefreshedBrokenSlideIds.has(itemId)) {
+        _autoRefreshedBrokenSlideIds.add(itemId);
+        apiClient.refreshItemPreview(itemId, { silent: true }).catch(() => {});
+      }
+      return;
+    }
+    if (el.tagName !== "VIDEO" || !el.classList?.contains("figma-preview-video")) return;
     const ui = store.state.ui;
     if (ui.activeLinkId) {
       _failedDirectVideoIds.add(ui.activeLinkId);
@@ -1030,35 +1051,35 @@ appEl.addEventListener("click", async (e) => {
       const res = await apiClient.createMcpToken(tokenName);
       if (res?.ok) {
         if (nameInput) nameInput.value = "";
-        store.showToast(`สร้าง MCP Token "${tokenName}" แล้ว`);
+        store.showToast(pickLang(`สร้าง MCP Token "${tokenName}" แล้ว`, `Created MCP Token "${tokenName}"`));
       } else {
-        store.showToast(res?.error || "สร้าง MCP Token ไม่สำเร็จ");
+        store.showToast(res?.error || pickLang("สร้าง MCP Token ไม่สำเร็จ", "Failed to create MCP Token"));
       }
       return;
     }
     if (act === "refresh-mcp-tokens") {
       const res = await apiClient.listMcpTokens();
       if (res?.ok) {
-        store.showToast("รีเฟรชรายการ MCP Token แล้ว");
+        store.showToast(pickLang("รีเฟรชรายการ MCP Token แล้ว", "MCP Token list refreshed"));
       } else {
-        store.showToast(res?.error || "โหลดรายการ MCP Token ไม่สำเร็จ");
+        store.showToast(res?.error || pickLang("โหลดรายการ MCP Token ไม่สำเร็จ", "Failed to load MCP Token list"));
       }
       return;
     }
     if (act === "copy-mcp-raw-token") {
       const raw = (ui.latestMcpRawToken || store.state.api.mcpApiToken || "").trim();
       if (!raw) {
-        store.showToast("ยังไม่มี Token ให้คัดลอก");
+        store.showToast(pickLang("ยังไม่มี Token ให้คัดลอก", "No token to copy yet"));
         return;
       }
       const copied = await copyText(raw);
-      store.showToast(copied ? "คัดลอก MCP Token แล้ว" : "คัดลอกอัตโนมัติไม่สำเร็จ");
+      store.showToast(copied ? pickLang("คัดลอก MCP Token แล้ว", "MCP Token copied") : pickLang("คัดลอกอัตโนมัติไม่สำเร็จ", "Auto-copy failed"));
       return;
     }
     if (act === "copy-mcp-config") {
       const raw = (ui.latestMcpRawToken || store.state.api.mcpApiToken || "").trim();
       if (!raw) {
-        store.showToast("กรุณาสร้าง Token ก่อนคัดลอก Config");
+        store.showToast(pickLang("กรุณาสร้าง Token ก่อนคัดลอก Config", "Please create a token before copying config"));
         return;
       }
       const base = (store.state.api.baseUrl || "https://just-save-it-api.onrender.com").replace(/\/+$/, "");
@@ -1077,7 +1098,7 @@ appEl.addEventListener("click", async (e) => {
         2
       );
       const copied = await copyText(cfgSnippet);
-      store.showToast(copied ? "คัดลอก MCP Config (JSON) แล้ว" : "คัดลอกอัตโนมัติไม่สำเร็จ");
+      store.showToast(copied ? pickLang("คัดลอก MCP Config (JSON) แล้ว", "MCP Config (JSON) copied") : pickLang("คัดลอกอัตโนมัติไม่สำเร็จ", "Auto-copy failed"));
       return;
     }
     if (act === "revoke-mcp-token") {
@@ -1085,16 +1106,16 @@ appEl.addEventListener("click", async (e) => {
       if (!tokId) return;
       const res = await apiClient.revokeMcpToken(tokId);
       if (res?.ok) {
-        store.showToast("เพิกถอน MCP Token แล้ว");
+        store.showToast(pickLang("เพิกถอน MCP Token แล้ว", "MCP Token revoked"));
       } else {
-        store.showToast(res?.error || "เพิกถอน MCP Token ไม่สำเร็จ");
+        store.showToast(res?.error || pickLang("เพิกถอน MCP Token ไม่สำเร็จ", "Failed to revoke MCP Token"));
       }
       return;
     }
     if (act === "connect-extension") {
       const token = (store.state.api.bearerToken || "").trim();
       if (!token) {
-        store.showToast("ยังไม่มี Live Access Token (โปรดเข้าสู่ระบบก่อน)");
+        store.showToast(pickLang("ยังไม่มี Live Access Token (โปรดเข้าสู่ระบบก่อน)", "No Live Access Token yet (please sign in first)"));
         return;
       }
       if (typeof window !== "undefined") {
@@ -1117,8 +1138,8 @@ appEl.addEventListener("click", async (e) => {
       const copied = await copyText(token);
       store.showToast(
         copied
-          ? "ส่ง Session ไปยัง Extension และคัดลอก Token แล้ว"
-          : "ส่ง Session ไปยังหน้าต่าง Extension แล้ว"
+          ? pickLang("ส่ง Session ไปยัง Extension และคัดลอก Token แล้ว", "Session sent to Extension and token copied")
+          : pickLang("ส่ง Session ไปยังหน้าต่าง Extension แล้ว", "Session sent to Extension window")
       );
       return;
     }
@@ -1134,7 +1155,7 @@ appEl.addEventListener("click", async (e) => {
       if (ui.deleteAccountBusy) return;
       const confirmVal = (document.getElementById("deleteAccountConfirmInput")?.value || "").trim();
       if (confirmVal !== "DELETE") {
-        store.showToast("กรุณาพิมพ์ DELETE ให้ถูกต้องเพื่อยืนยัน");
+        store.showToast(pickLang("กรุณาพิมพ์ DELETE ให้ถูกต้องเพื่อยืนยัน", "Please type DELETE accurately to confirm"));
         return;
       }
       const startGen = store.state.api?.authGeneration || 0;
@@ -1147,7 +1168,7 @@ appEl.addEventListener("click", async (e) => {
         }
         if (!res?.ok) {
           if ((store.state.api?.authGeneration || 0) === startGen) {
-            store.showToast(res?.error || "ลบบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง");
+            store.showToast(res?.error || pickLang("ลบบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง", "Failed to delete account. Please try again."));
           }
           return;
         }
@@ -1178,7 +1199,7 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "mark-all-notifications-read") {
       store.markAllNotificationsRead();
-      store.showToast("อ่านแจ้งเตือนทั้งหมดแล้ว");
+      store.showToast(pickLang("อ่านแจ้งเตือนทั้งหมดแล้ว", "All notifications marked read"));
       return;
     }
     if (act === "open-notification-item") {
@@ -1242,19 +1263,19 @@ appEl.addEventListener("click", async (e) => {
     if (act === "send-reset-link") {
       const email = (ui.authEmail || data.user.email || "").trim();
       if (!email) {
-        ui.authError = "กรุณากรอกอีเมลที่ใช้สมัคร";
+        ui.authError = pickLang("กรุณากรอกอีเมลที่ใช้สมัคร", "Please enter your registered email");
         store.emit();
         return;
       }
       const res = await apiClient.sendPasswordReset(email);
       if (res && !res.ok) {
-        ui.authError = res.error || "ส่งลิงก์ตั้งรหัสผ่านไม่สำเร็จ";
+        ui.authError = res.error || pickLang("ส่งลิงก์ตั้งรหัสผ่านไม่สำเร็จ", "Failed to send password reset link");
         store.emit();
         store.showToast(ui.authError);
         return;
       }
       ui.authMode = "login";
-      store.showToast(`ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${email} แล้ว`);
+      store.showToast(pickLang(`ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${email} แล้ว`, `Password reset link sent to ${email}`));
       store.navigate("checkEmail", { allowGuestSwitch: true });
       return;
     }
@@ -1271,7 +1292,7 @@ appEl.addEventListener("click", async (e) => {
       } catch {}
       const trimmedClip = clip.trim();
       if (!/^https?:\/\//i.test(trimmedClip)) {
-        store.showToast("ไม่พบลิงก์ในคลิปบอร์ด กรุณาวางลิงก์เอง (Ctrl+V)");
+        store.showToast(pickLang("ไม่พบลิงก์ในคลิปบอร์ด กรุณาวางลิงก์เอง (Ctrl+V)", "No link found in clipboard. Please paste manually (Ctrl+V)"));
         return;
       }
       ui.activeSheet.draft.url = trimmedClip;
@@ -1313,7 +1334,7 @@ appEl.addEventListener("click", async (e) => {
       return;
     }
     if (act === "create-folder-inline") {
-      const name = (ui.inlineFolderName || "").trim() || "โฟลเดอร์ใหม่";
+      const name = (ui.inlineFolderName || "").trim() || pickLang("โฟลเดอร์ใหม่", "New Folder");
     const created = await apiClient.saveFolder({ name, emoji: ui.inlineFolderEmoji || "" });
     if (!created) return;
     ui.createFolderSheetOpen = false;
@@ -1321,13 +1342,13 @@ appEl.addEventListener("click", async (e) => {
     if (ui.activeSheet?.type === "saveLink") {
       ui.activeSheet.draft.folderId = created.id;
     }
-    store.showToast(`สร้างโฟลเดอร์ "${name}" แล้ว`);
+    store.showToast(pickLang(`สร้างโฟลเดอร์ "${name}" แล้ว`, `Created folder "${name}"`));
     return;
     }
     if (act === "open-ai-confirm") {
       const item = getLinkById(d.id || ui.activeLinkId);
       if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
-        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
         return;
       }
       ui.aiConfirmModalOpen = true;
@@ -1352,13 +1373,13 @@ appEl.addEventListener("click", async (e) => {
       });
       if (!res || res.aborted || ui.aiRequestId !== reqId || ui.activeLinkId !== targetId) return;
       ui.aiSummaryStatus = res.ok ? "success" : "error";
-      store.showToast(res.ok ? "สรุปเนื้อหาด้วย AI สำเร็จ" : `สรุปไม่สำเร็จ: ${res.error || "ลองใหม่"}`);
+      store.showToast(res.ok ? pickLang("สรุปเนื้อหาด้วย AI สำเร็จ", "AI summary completed") : pickLang(`สรุปไม่สำเร็จ: ${res.error || "ลองใหม่"}`, `Summary failed: ${res.error || "Try again"}`));
       return;
     }
     if (act === "open-edit-title") {
       const item = getLinkById(d.id || ui.activeLinkId);
       if (!item || !canEditItemTitle(item, data.folders, data.user?.id)) {
-        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
         return;
       }
       ui.titleEditing = true;
@@ -1371,18 +1392,18 @@ appEl.addEventListener("click", async (e) => {
       if (!targetId || _titleSaveInFlightIds.has(targetId)) return;
       const nextTitle = String(ui.titleDraft || "").trim();
       if (!nextTitle) {
-        store.showToast("กรุณากรอกชื่อลิงก์");
+        store.showToast(pickLang("กรุณากรอกชื่อลิงก์", "Please enter link title"));
         return;
       }
       _titleSaveInFlightIds.add(targetId);
       try {
         const updated = await apiClient.patchLink(targetId, { title: nextTitle });
         if (!updated) {
-          if (!store.state.ui.toast) store.showToast("อัปเดตชื่อลิงก์ไม่สำเร็จ กรุณาลองอีกครั้ง");
+          if (!store.state.ui.toast) store.showToast(pickLang("อัปเดตชื่อลิงก์ไม่สำเร็จ กรุณาลองอีกครั้ง", "Failed to update title. Please try again."));
           return;
         }
         ui.titleEditing = false;
-        store.showToast("อัปเดตชื่อลิงก์แล้ว");
+        store.showToast(pickLang("อัปเดตชื่อลิงก์แล้ว", "Link title updated"));
       } finally {
         _titleSaveInFlightIds.delete(targetId);
       }
@@ -1396,7 +1417,7 @@ appEl.addEventListener("click", async (e) => {
     if (act === "toggle-note-edit") {
       const item = getLinkById(d.id || ui.activeLinkId);
       if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
-        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
         return;
       }
       ui.noteEditing = !ui.noteEditing;
@@ -1409,16 +1430,16 @@ appEl.addEventListener("click", async (e) => {
       const targetItem = getLinkById(targetId);
       if (!targetItem || !canEditItemContent(targetItem, data.folders, data.user?.id)) {
         ui.noteEditing = false;
-        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
         return;
       }
       const updated = await apiClient.patchLink(targetId, { note: ui.noteDraft ?? "" });
       if (!updated) {
-        store.showToast("บันทึกโน้ตไม่สำเร็จ กรุณาลองอีกครั้ง");
+        store.showToast(pickLang("บันทึกโน้ตไม่สำเร็จ กรุณาลองอีกครั้ง", "Failed to save note. Please try again."));
         return;
       }
       ui.noteEditing = false;
-      store.showToast("บันทึกโน้ตแล้ว");
+      store.showToast(pickLang("บันทึกโน้ตแล้ว", "Note saved"));
       return;
     }
     if (act === "cancel-note-edit") {
@@ -1429,7 +1450,7 @@ appEl.addEventListener("click", async (e) => {
     if (act === "toggle-tag-popover") {
       const item = getLinkById(d.id || ui.activeLinkId);
       if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
-        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
         return;
       }
       ui.tagPopoverOpen = !ui.tagPopoverOpen;
@@ -1440,7 +1461,7 @@ appEl.addEventListener("click", async (e) => {
     if (act === "add-tag-inline") {
       const item = getLinkById(d.id || ui.activeLinkId);
       if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
-        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
         return;
       }
       const raw = (d.tag || ui.tagDraft || "").trim();
@@ -1449,19 +1470,19 @@ appEl.addEventListener("click", async (e) => {
         const nextTags = item.tags.includes(formatted) ? item.tags : [...item.tags, formatted];
         const updated = await apiClient.patchLink(item.id, { tags: nextTags });
         if (!updated) {
-          store.showToast("เพิ่มแท็กไม่สำเร็จ กรุณาลองอีกครั้ง");
+          store.showToast(pickLang("เพิ่มแท็กไม่สำเร็จ กรุณาลองอีกครั้ง", "Failed to add tag. Please try again."));
           return;
         }
         ui.tagDraft = "";
         ui.tagPopoverOpen = false;
-        store.showToast(`เพิ่มแท็ก ${formatted} แล้ว`);
+        store.showToast(pickLang(`เพิ่มแท็ก ${formatted} แล้ว`, `Added tag ${formatted}`));
       }
       return;
     }
     if (act === "remove-tag-inline") {
       const item = getLinkById(d.id || ui.activeLinkId);
       if (!item || !canEditItemContent(item, data.folders, data.user?.id)) {
-        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
         return;
       }
       if (item && d.tag) {
@@ -1588,7 +1609,7 @@ appEl.addEventListener("click", async (e) => {
           ui.folderMembers = ui.folderMembers || {};
           ui.folderMembers[folderId] = m.data;
         }
-        store.showToast("สร้างลิงก์คำเชิญใหม่แล้ว");
+        store.showToast(pickLang("สร้างลิงก์คำเชิญใหม่แล้ว", "New invite link created"));
       }
       if (ui.activeSheet?.type === "invite" && ui.activeSheet?.folderId === folderId) {
         ui.shareSheetState = res.ok ? "idle" : "error";
@@ -1767,22 +1788,22 @@ appEl.addEventListener("click", async (e) => {
     if (ui.pendingInviteToken) savePendingInvite(ui.pendingInviteToken, ui.pendingInviteRole || "viewer");
     const res = await apiClient.signInGoogle();
     if (!res.ok) {
-      store.showToast(res.error || "ไม่รองรับ Google OAuth ในการตั้งค่านี้");
+      store.showToast(res.error || pickLang("ไม่รองรับ Google OAuth ในการตั้งค่านี้", "Google OAuth is not supported in this configuration"));
       return;
     }
     if (res.data?.url && !res.isMock) {
-      store.showToast("กำลังเปลี่ยนเส้นทางไปยัง Google OAuth...");
+      store.showToast(pickLang("กำลังเปลี่ยนเส้นทางไปยัง Google OAuth...", "Redirecting to Google OAuth..."));
       window.location.assign(res.data.url);
       return;
     }
     completePostAuthNavigation(d.oauthGoogle === "invite" ? "inviteLanding" : "home");
-    store.showToast("เข้าสู่ระบบด้วย Google สำเร็จ");
+    store.showToast(pickLang("เข้าสู่ระบบด้วย Google สำเร็จ", "Signed in with Google"));
     return;
   }
   if (d.submitEmailLogin) {
     const email = (ui.authEmail || (api.useDevBypass ? data.user.email || "may@example.com" : "")).trim();
     if (!email) {
-      ui.authError = "กรุณากรอกอีเมลก่อนดำเนินการต่อ";
+      ui.authError = pickLang("กรุณากรอกอีเมลก่อนดำเนินการต่อ", "Please enter your email first");
       store.emit();
       store.showToast(ui.authError);
       return;
@@ -1793,12 +1814,12 @@ appEl.addEventListener("click", async (e) => {
     if (authMode === "supabase") {
       const res = await apiClient.signInEmail(email);
       if (!res.ok) {
-        ui.authError = res.error || "ส่ง Magic Link ไม่สำเร็จ";
+        ui.authError = res.error || pickLang("ส่ง Magic Link ไม่สำเร็จ", "Failed to send Magic Link");
         store.emit();
         store.showToast(ui.authError);
         return;
       }
-      store.showToast("ส่ง Magic Link จริงไปทางอีเมลแล้ว");
+      store.showToast(pickLang("ส่ง Magic Link จริงไปทางอีเมลแล้ว", "Magic Link sent to your email"));
     }
     store.navigate("checkEmail", { allowGuestSwitch: true });
     return;
@@ -1809,13 +1830,13 @@ appEl.addEventListener("click", async (e) => {
     const confirmPw = ui.authPasswordConfirm ?? "";
     const displayName = (ui.authDisplayName || "").trim();
     if (!email || !password || password.length < 8) {
-      ui.authError = "กรุณากรอกอีเมลและรหัสผ่านอย่างน้อย 8 ตัวอักษร";
+      ui.authError = pickLang("กรุณากรอกอีเมลและรหัสผ่านอย่างน้อย 8 ตัวอักษร", "Please enter email and password (at least 8 characters)");
       store.emit();
       store.showToast(ui.authError);
       return;
     }
     if (ui.authMode === "signup" && confirmPw !== password) {
-      ui.authError = "รหัสผ่านและการยืนยันรหัสผ่านไม่ตรงกัน";
+      ui.authError = pickLang("รหัสผ่านและการยืนยันรหัสผ่านไม่ตรงกัน", "Passwords do not match");
       store.emit();
       store.showToast(ui.authError);
       return;
@@ -1823,23 +1844,23 @@ appEl.addEventListener("click", async (e) => {
     const res = await apiClient.registerUser(email, password, displayName);
     if (res?.stale) return;
     if (!res.ok) {
-      store.showToast(res.error || "สมัครสมาชิกไม่สำเร็จ");
+      store.showToast(res.error || pickLang("สมัครสมาชิกไม่สำเร็จ", "Sign-up failed"));
       return;
     }
     if (res.data?.needs_email_confirmation) {
       store.navigate("checkEmail", { allowGuestSwitch: true });
-      store.showToast("สมัครสำเร็จ! กรุณายืนยันอีเมลในกล่องข้อความ");
+      store.showToast(pickLang("สมัครสำเร็จ! กรุณายืนยันอีเมลในกล่องข้อความ", "Signed up! Please verify your email in your inbox."));
       return;
     }
     completePostAuthNavigation("home");
-    store.showToast("สมัครใช้งานและเข้าสู่ระบบสำเร็จ");
+    store.showToast(pickLang("สมัครใช้งานและเข้าสู่ระบบสำเร็จ", "Signed up and signed in"));
     return;
   }
   if (d.submitPasswordLogin) {
     const email = (ui.authEmail || (api.useDevBypass ? data.user.email || "may@example.com" : "")).trim();
     const password = ui.authPassword || (api.useDevBypass ? "password123" : "");
     if (!email || !password) {
-      ui.authError = "กรุณากรอกอีเมลและรหัสผ่านก่อนเข้าสู่ระบบ";
+      ui.authError = pickLang("กรุณากรอกอีเมลและรหัสผ่านก่อนเข้าสู่ระบบ", "Please enter both email and password");
       store.emit();
       store.showToast(ui.authError);
       return;
@@ -1848,9 +1869,9 @@ appEl.addEventListener("click", async (e) => {
     if (res?.stale) return;
     if (res.ok && hasValidSession(store.state)) {
       completePostAuthNavigation("home");
-      store.showToast("เข้าสู่ระบบด้วยรหัสผ่านสำเร็จ");
+      store.showToast(pickLang("เข้าสู่ระบบด้วยรหัสผ่านสำเร็จ", "Signed in with password"));
     } else {
-      store.showToast(res.error || "อีเมลหรือรหัสผ่านไม่ถูกต้อง");
+      store.showToast(res.error || pickLang("อีเมลหรือรหัสผ่านไม่ถูกต้อง", "Incorrect email or password"));
     }
     return;
   }
@@ -1859,11 +1880,11 @@ appEl.addEventListener("click", async (e) => {
     if (res.ok && hasValidSession(store.state)) {
       ui.authVerifyFailed = false;
       completePostAuthNavigation("home");
-      store.showToast("ยืนยันเซสชัน Supabase สำเร็จ");
+      store.showToast(pickLang("ยืนยันเซสชัน Supabase สำเร็จ", "Supabase session verified"));
     } else {
       ui.authVerifyFailed = true;
       store.emit();
-      store.showToast(res.error || "ยังไม่มีเซสชันที่ยืนยันแล้ว");
+      store.showToast(res.error || pickLang("ยังไม่มีเซสชันที่ยืนยันแล้ว", "No verified session yet"));
     }
     return;
   }
@@ -1872,11 +1893,11 @@ appEl.addEventListener("click", async (e) => {
     if (res.ok && hasValidSession(store.state)) {
       ui.authVerifyFailed = false;
       completePostAuthNavigation(d.simulateMagicLink === "invite" ? "inviteLanding" : "home");
-      store.showToast("ยืนยัน Magic Link สำเร็จ");
+      store.showToast(pickLang("ยืนยัน Magic Link สำเร็จ", "Magic Link verified"));
     } else {
       ui.authVerifyFailed = true;
       store.emit();
-      store.showToast(res.error || "ยืนยันไม่สำเร็จ");
+      store.showToast(res.error || pickLang("ยืนยันไม่สำเร็จ", "Verification failed"));
     }
     return;
   }
@@ -1893,7 +1914,7 @@ appEl.addEventListener("click", async (e) => {
         allowGuestSwitch: true,
         viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
       });
-      store.showToast("กรุณาเข้าสู่ระบบก่อนเพื่อเข้าร่วมโฟลเดอร์");
+      store.showToast(pickLang("กรุณาเข้าสู่ระบบก่อนเพื่อเข้าร่วมโฟลเดอร์", "Please sign in first to join this folder"));
       return;
     }
     const startAuthGen = store.state.api.authGeneration || 0;
@@ -1906,7 +1927,7 @@ appEl.addEventListener("click", async (e) => {
       return;
     }
     if (!joined) {
-      store.showToast("ไม่สามารถเข้าร่วมโฟลเดอร์ได้ กรุณาตรวจสอบสิทธิ์หรือลิงก์คำเชิญ");
+      store.showToast(pickLang("ไม่สามารถเข้าร่วมโฟลเดอร์ได้ กรุณาตรวจสอบสิทธิ์หรือลิงก์คำเชิญ", "Unable to join folder. Please check your permissions or invite link."));
       return;
     }
     ui.pendingInviteToken = null;
@@ -1917,7 +1938,7 @@ appEl.addEventListener("click", async (e) => {
       activeFolderId: joined.id || d.acceptInvite,
       viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
     });
-    store.showToast(`เข้าร่วมโฟลเดอร์ "${joined.name || ""}" สำเร็จ`);
+    store.showToast(pickLang(`เข้าร่วมโฟลเดอร์ "${joined.name || ""}" สำเร็จ`, `Joined folder "${joined.name || ""}"`));
     return;
   }
 
@@ -1955,7 +1976,7 @@ appEl.addEventListener("click", async (e) => {
     const item = getLinkById(d.togglePin);
     if (item && !_pinInFlightIds.has(item.id)) {
       if (!canPinItemInFolder(item, data.folders)) {
-        store.showToast("สามารถปักหมุดได้เฉพาะโพสต์ในโฟลเดอร์ที่มีสิทธิ์แก้ไข");
+        store.showToast(pickLang("สามารถปักหมุดได้เฉพาะโพสต์ในโฟลเดอร์ที่มีสิทธิ์แก้ไข", "Only posts in editable folders can be pinned"));
         return;
       }
       _pinInFlightIds.add(item.id);
@@ -1963,10 +1984,10 @@ appEl.addEventListener("click", async (e) => {
         const nextPinned = !Boolean(item.isPinned);
         const updated = await apiClient.patchLink(item.id, { isPinned: nextPinned });
         if (!updated) {
-          if (!store.state.ui.toast) store.showToast("ปักหมุดโพสต์ไม่สำเร็จ");
+          if (!store.state.ui.toast) store.showToast(pickLang("ปักหมุดโพสต์ไม่สำเร็จ", "Failed to pin post"));
           return;
         }
-        store.showToast(updated.isPinned ? "ปักหมุดโพสต์ในโฟลเดอร์แล้ว" : "ถอนหมุดโพสต์แล้ว");
+        store.showToast(updated.isPinned ? pickLang("ปักหมุดโพสต์ในโฟลเดอร์แล้ว", "Pinned post in folder") : pickLang("ถอนหมุดโพสต์แล้ว", "Unpinned post"));
       } finally {
         _pinInFlightIds.delete(item.id);
       }
@@ -1977,15 +1998,15 @@ appEl.addEventListener("click", async (e) => {
     const item = getLinkById(d.toggleFav);
     if (item) {
       if (!canEditItemContent(item, data.folders, data.user?.id)) {
-        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
         return;
       }
       const updated = await apiClient.patchLink(item.id, { favorite: !item.favorite });
       if (!updated) {
-        store.showToast("อัปเดตรายการชื่นชอบไม่สำเร็จ");
+        store.showToast(pickLang("อัปเดตรายการชื่นชอบไม่สำเร็จ", "Failed to update favorites"));
         return;
       }
-      store.showToast(item.favorite ? "เพิ่มในรายการชื่นชอบแล้ว" : "นำออกจากรายการชื่นชอบ");
+      store.showToast(item.favorite ? pickLang("เพิ่มในรายการชื่นชอบแล้ว", "Added to favorites") : pickLang("นำออกจากรายการชื่นชอบ", "Removed from favorites"));
     }
     return;
   }
@@ -2015,7 +2036,7 @@ appEl.addEventListener("click", async (e) => {
     const inputEl = appEl.querySelector(`[data-custom-emoji-input="${escId}"]`);
     const emoji = extractFirstStandardEmoji(inputEl?.value || "");
     if (!emoji) {
-      store.showToast("กรุณาเลือกหรือพิมพ์อิโมจิมาตรฐาน 1 ตัว");
+      store.showToast(pickLang("กรุณาเลือกหรือพิมพ์อิโมจิมาตรฐาน 1 ตัว", "Please select or enter 1 standard emoji"));
       return;
     }
     await toggleReactionGuarded(targetId, emoji);
@@ -2052,7 +2073,7 @@ appEl.addEventListener("click", async (e) => {
     const inputEl = appEl.querySelector(`[data-edit-comment-input="${escCid}"]`);
     const nextBody = (inputEl ? inputEl.value : ui.editingCommentDraft) || "";
     if (!nextBody.trim()) {
-      store.showToast("ข้อความคอมเมนต์ห้ามว่าง");
+      store.showToast(pickLang("ข้อความคอมเมนต์ห้ามว่าง", "Comment cannot be empty"));
       return;
     }
     _commentSaveEditInFlightIds.add(commentId);
@@ -2070,7 +2091,7 @@ appEl.addEventListener("click", async (e) => {
     if (
       typeof window !== "undefined" &&
       typeof window.confirm === "function" &&
-      !window.confirm("ลบความคิดเห็นนี้ถาวรหรือไม่?")
+      !window.confirm(pickLang("ลบความคิดเห็นนี้ถาวรหรือไม่?", "Delete this comment permanently?"))
     ) {
       return;
     }
@@ -2105,12 +2126,12 @@ appEl.addEventListener("click", async (e) => {
     if (targetId) {
       const updated = await apiClient.patchLink(targetId, { folderId: nextFolderId });
       if (!updated) {
-        store.showToast("ย้ายโฟลเดอร์ไม่สำเร็จ");
+        store.showToast(pickLang("ย้ายโฟลเดอร์ไม่สำเร็จ", "Failed to move folder"));
         return;
       }
       store.closeSheet();
       const targetFolder = nextFolderId ? getFolderById(nextFolderId) : null;
-      store.showToast(targetFolder ? `ย้ายไป "${targetFolder.name}" แล้ว` : "ย้ายไป รวมไว้ดูทีหลัง แล้ว");
+      store.showToast(targetFolder ? pickLang(`ย้ายไป "${targetFolder.name}" แล้ว`, `Moved to "${targetFolder.name}"`) : pickLang("ย้ายไป รวมไว้ดูทีหลัง แล้ว", "Moved to Watch Later"));
     }
     return;
   }
@@ -2142,7 +2163,7 @@ appEl.addEventListener("click", async (e) => {
     if (item) {
       const updated = await apiClient.patchLink(item.id, { status: item.status === "read" ? "unread" : "read" });
       if (!updated) {
-        store.showToast("อัปเดตสถานะไม่สำเร็จ");
+        store.showToast(pickLang("อัปเดตสถานะไม่สำเร็จ", "Failed to update status"));
         return;
       }
       store.closeSheet();
@@ -2154,11 +2175,11 @@ appEl.addEventListener("click", async (e) => {
     if (itemId) {
       const updated = await apiClient.patchLink(itemId, { status: d.setWorkflowStatus });
       if (!updated) {
-        store.showToast("อัปเดตสถานะไม่สำเร็จ");
+        store.showToast(pickLang("อัปเดตสถานะไม่สำเร็จ", "Failed to update status"));
         return;
       }
       store.closeSheet();
-      store.showToast("อัปเดตสถานะรายการแล้ว");
+      store.showToast(pickLang("อัปเดตสถานะรายการแล้ว", "Status updated"));
     }
     return;
   }
@@ -2191,7 +2212,7 @@ appEl.addEventListener("click", async (e) => {
       const updated = await apiClient.patchLink(d.executeDeletePost, { folderId: null });
       if (!updated) return;
       store.closeSheet();
-      store.showToast("นำโพสต์ออกจากโฟลเดอร์แล้ว");
+      store.showToast(pickLang("นำโพสต์ออกจากโฟลเดอร์แล้ว", "Removed post from folder"));
       return;
     }
     const ok = await apiClient.deleteLink(d.executeDeletePost);
@@ -2200,7 +2221,7 @@ appEl.addEventListener("click", async (e) => {
     if (ui.screen === "linkDetail" && ui.activeLinkId === d.executeDeletePost) {
       store.navigate("home", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
     }
-    store.showToast("ลบโพสต์เรียบร้อย");
+    store.showToast(pickLang("ลบโพสต์เรียบร้อย", "Post deleted"));
     return;
   }
 
@@ -2215,7 +2236,7 @@ appEl.addEventListener("click", async (e) => {
     const res = await apiClient.previewUrl(ui.activeSheet.draft.url);
     if (res.ok && res.data) {
       ui.activeSheet.draft.title = res.data.title || ui.activeSheet.draft.title;
-      ui.activeSheet.draft.description = res.data.description || ui.activeSheet.draft.description || "";
+      ui.activeSheet.draft.description = res.data.description || "";
       ui.activeSheet.draft.platform = res.data.platform || ui.activeSheet.draft.platform;
       ui.activeSheet.draft.domain = res.data.domain || ui.activeSheet.draft.domain;
       ui.activeSheet.draft.media_items = Array.isArray(res.data.media_items) ? res.data.media_items : [];
@@ -2224,9 +2245,9 @@ appEl.addEventListener("click", async (e) => {
       ui.activeSheet.draft.embed_type = res.data.embed_type || "none";
       if (res.data.suggested_tags?.length) ui.activeSheet.draft.tags = [...res.data.suggested_tags];
       store.emit();
-      store.showToast("ดึงข้อมูลตัวอย่างลิงก์แล้ว");
+      store.showToast(pickLang("ดึงข้อมูลตัวอย่างลิงก์แล้ว", "Link preview fetched"));
     } else {
-      store.showToast(res.error || "ไม่สามารถดึงข้อมูลจาก /api/preview ได้");
+      store.showToast(res.error || pickLang("ไม่สามารถดึงข้อมูลจาก /api/preview ได้", "Unable to fetch preview from /api/preview"));
     }
     return;
   }
@@ -2262,8 +2283,8 @@ appEl.addEventListener("click", async (e) => {
     store.navigate("home", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
     store.showToast(
       created.deduplicated
-        ? "ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)"
-        : `บันทึกลิงก์เข้าคอลเลกชันสำเร็จ! (${created.platform})`
+        ? pickLang("ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)", "Link already saved (moved to top)")
+        : pickLang(`บันทึกลิงก์เข้าคอลเลกชันสำเร็จ! (${created.platform})`, `Saved link! (${created.platform})`)
     );
     return;
   }
@@ -2278,7 +2299,7 @@ appEl.addEventListener("click", async (e) => {
     const item = getLinkById(d.toggleSeen);
     if (item) {
       if (!canEditItemContent(item, data.folders, data.user?.id)) {
-        store.showToast("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้");
+        store.showToast(pickLang("คุณมีสิทธิ์ดูอย่างเดียวในโฟลเดอร์นี้", "You have view-only access in this folder"));
         return;
       }
       await apiClient.patchLink(item.id, { status: item.status === "read" ? "unread" : "read" });
@@ -2288,8 +2309,8 @@ appEl.addEventListener("click", async (e) => {
   if (d.runAiSummarize) {
     const res = await apiClient.summarizeLink(d.runAiSummarize);
     if (!res || res.aborted) return;
-    if (res.ok) store.showToast("สรุปเนื้อหาด้วย AI สำเร็จ");
-    else store.showToast(`AI Error: ${res.error || "ไม่สำเร็จ"}`);
+    if (res.ok) store.showToast(pickLang("สรุปเนื้อหาด้วย AI สำเร็จ", "AI summary completed"));
+    else store.showToast(`AI Error: ${res.error || pickLang("ไม่สำเร็จ", "Failed")}`);
     return;
   }
   if (d.openReminder) {
@@ -2315,11 +2336,11 @@ appEl.addEventListener("click", async (e) => {
     const res = await apiClient.deleteReminder(d.clearReminder);
     if (!res || res.aborted) return;
     if (!res.ok && store.state.api.mode === "live") {
-      store.showToast(res.error || "ลบการตั้งเตือนไม่สำเร็จ กรุณาลองอีกครั้ง");
+      store.showToast(res.error || pickLang("ลบการตั้งเตือนไม่สำเร็จ กรุณาลองอีกครั้ง", "Failed to delete reminder. Please try again."));
       return;
     }
     store.closeSheet();
-    store.showToast("ลบการตั้งเตือนแล้ว");
+    store.showToast(pickLang("ลบการตั้งเตือนแล้ว", "Reminder deleted"));
     return;
   }
   if (d.saveReminder && ui.activeSheet?.type === "reminder") {
@@ -2335,21 +2356,21 @@ appEl.addEventListener("click", async (e) => {
     });
     if (!res || res.aborted) return;
     if (!res.ok && store.state.api.mode === "live") {
-      store.showToast(res.error || "ตั้งเตือนไม่สำเร็จ กรุณาลองอีกครั้ง");
+      store.showToast(res.error || pickLang("ตั้งเตือนไม่สำเร็จ กรุณาลองอีกครั้ง", "Failed to set reminder. Please try again."));
       return;
     }
     const label = scheduleType === "every_n_days" ? `ทุก ${repeatEveryDays} วัน ${ui.activeSheet.time}` : `วันที่ ${ui.activeSheet.day} · ${ui.activeSheet.time}`;
     store.closeSheet();
-    store.showToast(`ตั้งเตือน ${label} เรียบร้อย`);
+    store.showToast(pickLang(`ตั้งเตือน ${label} เรียบร้อย`, `Reminder set for ${label}`));
     return;
   }
   if (d.previewMarkRead) {
     const updated = await apiClient.patchLink(d.previewMarkRead, { status: "read" });
     if (!updated) {
-      store.showToast("อัปเดตสถานะไม่สำเร็จ");
+      store.showToast(pickLang("อัปเดตสถานะไม่สำเร็จ", "Failed to update status"));
       return;
     }
-    store.showToast("ทำเครื่องหมายว่าดูแล้ว");
+    store.showToast(pickLang("ทำเครื่องหมายว่าดูแล้ว", "Marked as viewed"));
     return;
   }
   if (d.previewStep) {
@@ -2379,7 +2400,7 @@ appEl.addEventListener("click", async (e) => {
   }
   if (d.openPickCover && ui.activeSheet) {
     if (ui.folderCoverUploading) {
-      store.showToast("กำลังอัปโหลดรูปปก กรุณารอสักครู่");
+      store.showToast(pickLang("กำลังอัปโหลดรูปปก กรุณารอสักครู่", "Uploading cover image, please wait"));
       return;
     }
     store.openSheet({
@@ -2401,10 +2422,10 @@ appEl.addEventListener("click", async (e) => {
   }
   if (d.saveFolderSheet && ui.activeSheet) {
     if (ui.folderCoverUploading) {
-      store.showToast("กำลังอัปโหลดรูปปก กรุณารอสักครู่");
+      store.showToast(pickLang("กำลังอัปโหลดรูปปก กรุณารอสักครู่", "Uploading cover image, please wait"));
       return;
     }
-    const cleanName = (ui.activeSheet.nameDraft || "").trim() || "โฟลเดอร์ใหม่";
+    const cleanName = (ui.activeSheet.nameDraft || "").trim() || pickLang("โฟลเดอร์ใหม่", "New Folder");
     const saved = await apiClient.saveFolder({
       folderId: ui.activeSheet.folderId || null,
       name: cleanName,
@@ -2414,7 +2435,7 @@ appEl.addEventListener("click", async (e) => {
     if (!saved) return;
     ui.activeFolderId = saved.id;
     store.closeSheet();
-    store.showToast("บันทึกโฟลเดอร์เรียบร้อย");
+    store.showToast(pickLang("บันทึกโฟลเดอร์เรียบร้อย", "Folder saved"));
     return;
   }
   if (d.confirmDeleteFolder) {
@@ -2435,7 +2456,7 @@ appEl.addEventListener("click", async (e) => {
     if (!res?.ok && store.state.api.mode === "live") return;
     store.closeSheet();
     store.navigate("folders", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
-    store.showToast("ลบโฟลเดอร์เรียบร้อย");
+    store.showToast(pickLang("ลบโฟลเดอร์เรียบร้อย", "Folder deleted"));
     return;
   }
   if (d.openInviteSheet) {
@@ -2493,9 +2514,9 @@ appEl.addEventListener("click", async (e) => {
         ui.folderMembers = ui.folderMembers || {};
         ui.folderMembers[folderId] = m.data;
       }
-      store.showToast("อัปเดตสิทธิ์สมาชิกแล้ว");
+      store.showToast(pickLang("อัปเดตสิทธิ์สมาชิกแล้ว", "Member role updated"));
     } else {
-      store.showToast(res.error || "อัปเดตสิทธิ์ไม่สำเร็จ");
+      store.showToast(res.error || pickLang("อัปเดตสิทธิ์ไม่สำเร็จ", "Failed to update role"));
     }
     store.emit();
     return;
@@ -2513,9 +2534,9 @@ appEl.addEventListener("click", async (e) => {
         ui.folderMembers = ui.folderMembers || {};
         ui.folderMembers[folderId] = m.data;
       }
-      store.showToast("นำสมาชิกออกจากโฟลเดอร์แล้ว");
+      store.showToast(pickLang("นำสมาชิกออกจากโฟลเดอร์แล้ว", "Member removed from folder"));
     } else {
-      store.showToast(res.error || "ลบสมาชิกไม่สำเร็จ");
+      store.showToast(res.error || pickLang("ลบสมาชิกไม่สำเร็จ", "Failed to remove member"));
     }
     store.emit();
     return;
@@ -2533,16 +2554,16 @@ appEl.addEventListener("click", async (e) => {
         ui.folderMembers = ui.folderMembers || {};
         ui.folderMembers[folderId] = m.data;
       }
-      store.showToast("เพิกถอนลิงก์คำเชิญแล้ว");
+      store.showToast(pickLang("เพิกถอนลิงก์คำเชิญแล้ว", "Invite link revoked"));
     } else {
-      store.showToast(res.error || "เพิกถอนลิงก์ไม่สำเร็จ");
+      store.showToast(res.error || pickLang("เพิกถอนลิงก์ไม่สำเร็จ", "Failed to revoke invite link"));
     }
     store.emit();
     return;
   }
   if (d.copyInvite) {
     copyText(d.copyInvite);
-    store.showToast("คัดลอกลิงก์คำเชิญแล้ว");
+    store.showToast(pickLang("คัดลอกลิงก์คำเชิญแล้ว", "Invite link copied"));
     return;
   }
   if (d.openInviteApps) {
@@ -2600,13 +2621,13 @@ appEl.addEventListener("click", async (e) => {
       ui.aiTesting = false;
       data.aiConfig.connected = Boolean(res.ok);
       data.aiConfig.lastTestedAt = new Date().toISOString();
-      data.aiConfig.lastTestError = res.ok ? "" : res.error || "เชื่อมต่อไม่สำเร็จ";
+      data.aiConfig.lastTestError = res.ok ? "" : res.error || pickLang("เชื่อมต่อไม่สำเร็จ", "Connection failed");
       store.save();
       store.emit();
       store.showToast(
         res.ok
-          ? `ทดสอบและเชื่อมต่อ ${data.aiConfig.provider} สำเร็จ`
-          : `ทดสอบการเชื่อมต่อไม่สำเร็จ: ${res.error || "ตรวจสอบ API Key / Endpoint"}`
+          ? pickLang(`ทดสอบและเชื่อมต่อ ${data.aiConfig.provider} สำเร็จ`, `Tested and connected ${data.aiConfig.provider}`)
+          : pickLang(`ทดสอบการเชื่อมต่อไม่สำเร็จ: ${res.error || "ตรวจสอบ API Key / Endpoint"}`, `Connection test failed: ${res.error || "Check API Key / Endpoint"}`)
       );
     } finally {
       if (isSameAuthSnapshot(startAuth) && testSeq === _aiTestSeq && ui.aiTesting) {
@@ -2625,16 +2646,16 @@ appEl.addEventListener("click", async (e) => {
   if (d.saveNickname && ui.activeSheet?.type === "editNickname") {
     const val = (ui.activeSheet.value || "").trim();
     if (!val) {
-      store.showToast("กรุณากรอกชื่อที่ต้องการแสดง");
+      store.showToast(pickLang("กรุณากรอกชื่อที่ต้องการแสดง", "Please enter a display name"));
       return;
     }
     const res = await apiClient.updateProfile({ displayName: val });
     if (store.state.api.mode === "live" && !res?.ok) {
-      store.showToast(res?.error || "อัปเดตชื่อเล่นไม่สำเร็จ");
+      store.showToast(res?.error || pickLang("อัปเดตชื่อเล่นไม่สำเร็จ", "Failed to update nickname"));
       return;
     }
     store.closeSheet();
-    store.showToast("อัปเดตชื่อเล่นเรียบร้อย");
+    store.showToast(pickLang("อัปเดตชื่อเล่นเรียบร้อย", "Nickname updated"));
     return;
   }
   if (d.toggleNotifSetting) {
@@ -2644,7 +2665,7 @@ appEl.addEventListener("click", async (e) => {
       store.emit();
       store.showToast(
         pickLang(
-          "เบราว์เซอร์บล็อกการแจ้งเตือนไว้ — กรุณาอนุญาตในการตั้งค่าไซต์",
+          pickLang("เบราว์เซอร์บล็อกการแจ้งเตือนไว้ — กรุณาอนุญาตในการตั้งค่าไซต์", "Notifications are blocked — please allow them in site settings"),
           "Notifications are blocked in browser site settings",
         ),
       );
@@ -2665,38 +2686,38 @@ appEl.addEventListener("click", async (e) => {
           data.user.notificationsEnabled = false;
           store.save();
           store.emit();
-          store.showToast(pushRes.message || "ไม่สามารถเปิด Web Push ได้");
+          store.showToast(pushRes.message || pickLang("ไม่สามารถเปิด Web Push ได้", "Unable to enable Web Push"));
           return;
         }
       }
-      store.showToast("เปิดการแจ้งเตือน Web Push แล้ว");
+      store.showToast(pickLang("เปิดการแจ้งเตือน Web Push แล้ว", "Web Push notifications enabled"));
     } else {
       if (store.state.api.mode === "live") {
         await disableWebPush({
           deactivateDevice: (p) => apiClient.deactivateWebPushDevice(p),
         });
       }
-      store.showToast("ปิดการแจ้งเตือนแล้ว");
+      store.showToast(pickLang("ปิดการแจ้งเตือนแล้ว", "Notifications turned off"));
     }
     return;
   }
   if (d.copyExtensionToken) {
     const token = (store.state.api.bearerToken || "").trim();
     if (!token) {
-      store.showToast("ยังไม่มี Live Access Token (โปรดเข้าสู่ระบบก่อน)");
+      store.showToast(pickLang("ยังไม่มี Live Access Token (โปรดเข้าสู่ระบบก่อน)", "No Live Access Token yet (please sign in first)"));
       return;
     }
     const copied = await copyText(token);
     store.showToast(
       copied
-        ? "คัดลอก Extension Token แล้ว (เก็บเป็นความลับ ห้ามแชร์)"
-        : "ไม่สามารถคัดลอกอัตโนมัติได้ กรุณาลองใหม่"
+        ? pickLang("คัดลอก Extension Token แล้ว (เก็บเป็นความลับ ห้ามแชร์)", "Extension Token copied (keep it secret)")
+        : pickLang("ไม่สามารถคัดลอกอัตโนมัติได้ กรุณาลองใหม่", "Unable to auto-copy. Please try again.")
     );
     return;
   }
   if (d.revokeMcpToken) {
     const res = await apiClient.revokeMcpToken(d.revokeMcpToken);
-    store.showToast(res?.ok ? "เพิกถอน MCP Token แล้ว" : res?.error || "เพิกถอน Token ไม่สำเร็จ");
+    store.showToast(res?.ok ? pickLang("เพิกถอน MCP Token แล้ว", "MCP Token revoked") : res?.error || pickLang("เพิกถอน Token ไม่สำเร็จ", "Failed to revoke token"));
     return;
   }
   if (d.setTextSize) {
@@ -2713,29 +2734,29 @@ appEl.addEventListener("click", async (e) => {
     const input = document.getElementById("newEmailInput");
     const val = input?.value?.trim();
     if (!val) {
-      store.showToast("กรุณากรอกอีเมลใหม่");
+      store.showToast(pickLang("กรุณากรอกอีเมลใหม่", "Please enter a new email"));
       return;
     }
     const res = await apiClient.updateAccountEmail(val);
-    store.showToast(res.ok ? "อัปเดตอีเมลบัญชีเรียบร้อย" : `${res.error}`);
+    store.showToast(res.ok ? pickLang("อัปเดตอีเมลบัญชีเรียบร้อย", "Account email updated") : `${res.error}`);
     return;
   }
   if (d.sendPasswordReset) {
     const res = await apiClient.sendPasswordReset(data.user.email);
     store.showToast(
-      res.ok ? `ส่งลิงก์ตั้งรหัสผ่านไปที่ ${data.user.email} แล้ว` : `${res.error}`
+      res.ok ? pickLang(`ส่งลิงก์ตั้งรหัสผ่านไปที่ ${data.user.email} แล้ว`, `Password reset link sent to ${data.user.email}`) : `${res.error}`
     );
     return;
   }
   if (d.submitSupport) {
-    const topic = document.getElementById("supportTopicInput")?.value?.trim() || "รายงานปัญหาการใช้งาน";
-    const detail = document.getElementById("supportDetailInput")?.value?.trim() || "รายงานจากผู้ใช้";
+    const topic = document.getElementById("supportTopicInput")?.value?.trim() || pickLang("รายงานปัญหาการใช้งาน", "Issue report");
+    const detail = document.getElementById("supportDetailInput")?.value?.trim() || pickLang("รายงานจากผู้ใช้", "User report");
     const res = await apiClient.submitSupportReport({ topic, detail });
     if (!res?.ok && store.state.api.mode === "live") {
-      store.showToast(res?.error || "ส่งรายงานปัญหาไม่สำเร็จ กรุณาลองอีกครั้ง");
+      store.showToast(res?.error || pickLang("ส่งรายงานปัญหาไม่สำเร็จ กรุณาลองอีกครั้ง", "Failed to submit report. Please try again."));
       return;
     }
-    store.showToast("ส่งรายงานปัญหาเรียบร้อย ขอบคุณครับ");
+    store.showToast(pickLang("ส่งรายงานปัญหาเรียบร้อย ขอบคุณครับ", "Report submitted. Thank you!"));
     store.navigate("profile", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
     return;
   }
@@ -2775,13 +2796,13 @@ appEl.addEventListener("click", async (e) => {
     const csv = "\uFEFF" + [headers.join(","), ...rows].join("\n");
     downloadFile("sharely-links-export.csv", csv, "text/csv;charset=utf-8");
     store.closeSheet();
-    store.showToast(`ส่งออกไฟล์ CSV เรียบร้อย (${filteredLinks.length} รายการ)`);
+    store.showToast(pickLang(`ส่งออกไฟล์ CSV เรียบร้อย (${filteredLinks.length} รายการ)`, `Exported CSV (${filteredLinks.length} items)`));
     return;
   }
   if (d.downloadJson) {
     const res = await apiClient.exportWorkspaceJson();
     if (!res?.ok || !res.data) {
-      store.showToast(res?.error || "ส่งออกไฟล์ JSON ไม่สำเร็จ");
+      store.showToast(res?.error || pickLang("ส่งออกไฟล์ JSON ไม่สำเร็จ", "Failed to export JSON"));
       return;
     }
     const dateStamp = getBangkokTodayIso();
@@ -2791,7 +2812,7 @@ appEl.addEventListener("click", async (e) => {
       "application/json;charset=utf-8"
     );
     store.closeSheet();
-    store.showToast("ส่งออกไฟล์ JSON เรียบร้อยแล้ว");
+    store.showToast(pickLang("ส่งออกไฟล์ JSON เรียบร้อยแล้ว", "Exported JSON"));
     return;
   }
   if (d.openLogoutDialog) {
@@ -2889,8 +2910,8 @@ appEl.addEventListener("click", async (e) => {
     store.navigate("home", { viewportMode: ui.viewportMode });
     store.showToast(
       created.deduplicated
-        ? "ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)"
-        : "บันทึกจาก Extension เรียบร้อย"
+        ? pickLang("ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)", "Link already saved (moved to top)")
+        : pickLang("บันทึกจาก Extension เรียบร้อย", "Saved from Extension")
     );
     return;
   }
@@ -3047,7 +3068,7 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.simCustomShare) {
-    const titleVal = document.getElementById("customShareTitle")?.value?.trim() || "โพสต์ที่แชร์เข้ามา";
+    const titleVal = document.getElementById("customShareTitle")?.value?.trim() || pickLang("โพสต์ที่แชร์เข้ามา", "Shared post");
     const urlVal = document.getElementById("customShareUrl")?.value?.trim() || "https://vt.tiktok.com/ZSjXample/";
     const withBackdrop = document.getElementById("tbToggleHostBackdrop")?.checked ?? false;
     const { platform, domain } = inferPlatform(urlVal);
@@ -3188,7 +3209,7 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
       if (emoji) {
         void toggleReactionGuarded(targetId, emoji);
       } else {
-        store.showToast("กรุณาเลือกหรือพิมพ์อิโมจิมาตรฐาน 1 ตัว");
+        store.showToast(pickLang("กรุณาเลือกหรือพิมพ์อิโมจิมาตรฐาน 1 ตัว", "Please select or enter 1 standard emoji"));
       }
       return;
     }
@@ -3539,7 +3560,7 @@ supabaseAuth
         } else if (refRes && !refRes.ok && !refRes.stale && (refRes.status === 400 || refRes.status === 401 || refRes.status === 403)) {
           store.clearSession({
             redirectToLogin: store.state.ui.authGuardEnabled !== false,
-            authError: refRes.error || "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่",
+            authError: refRes.error || pickLang("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่", "Session expired. Please sign in again."),
           });
         }
       }

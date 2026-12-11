@@ -4,6 +4,7 @@ export interface FigmaAccentTheme {
   id: FigmaAccentThemeId;
   name: string;
   subtitle: string;
+  subtitleEn: string;
   accent: string;
   accentStrong: string;
   accentText: string;
@@ -18,6 +19,7 @@ export const FIGMA_THEME_PRESETS: Record<FigmaAccentThemeId, FigmaAccentTheme> =
     id: "sharely",
     name: "Sherlink",
     subtitle: "ธีมมาตรฐาน",
+    subtitleEn: "Default theme",
     accent: "#C72D2D",
     accentStrong: "#BE1429",
     accentText: "#A81C1C",
@@ -37,6 +39,7 @@ export const APPEARANCE_MODE_OPTIONS = [
     id: "light" as const,
     name: "Light Mode",
     subtitle: "เหมาะสำหรับเวลากลางวัน",
+    subtitleEn: "Best for daytime",
     swatch: "#C52732",
     softBg: "#FDF0F1",
   },
@@ -44,6 +47,7 @@ export const APPEARANCE_MODE_OPTIONS = [
     id: "dark" as const,
     name: "Dark Mode",
     subtitle: "เหมาะสำหรับเวลากลางคืน",
+    subtitleEn: "Best for nighttime",
     swatch: "#000000",
     softBg: "#FCEEF7",
   },
