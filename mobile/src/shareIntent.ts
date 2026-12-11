@@ -152,6 +152,38 @@ export function extractSharedUrlFromIntent(rawInput: string | null | undefined):
   };
 }
 
+export interface ShareRouteParamsInput {
+  url?: string | string[];
+  text?: string | string[];
+  title?: string | string[];
+}
+
+function firstParamString(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return String(value[0] || "").trim();
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export function extractSharedPayloadFromRoute(
+  params: ShareRouteParamsInput | null | undefined,
+  fallbackUrl?: string | null,
+): ExtractedSharePayload | null {
+  const paramUrl = firstParamString(params?.url);
+  const paramText = firstParamString(params?.text);
+  const paramTitle = firstParamString(params?.title);
+
+  if (paramUrl || paramText) {
+    const queryParts: string[] = [];
+    if (paramUrl) queryParts.push(`url=${encodeURIComponent(paramUrl)}`);
+    if (paramText) queryParts.push(`text=${encodeURIComponent(paramText)}`);
+    if (paramTitle) queryParts.push(`title=${encodeURIComponent(paramTitle)}`);
+    const synthetic = `sharely://share?${queryParts.join("&")}`;
+    const fromParams = extractSharedUrlFromIntent(synthetic);
+    if (fromParams?.url) return fromParams;
+  }
+
+  return extractSharedUrlFromIntent(fallbackUrl);
+}
+
 export function extractInviteTokenFromUrl(rawInput: string | null | undefined): string | null {
   if (!rawInput || typeof rawInput !== "string") return null;
   const trimmed = rawInput.trim();

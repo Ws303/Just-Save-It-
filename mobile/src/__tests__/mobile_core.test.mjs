@@ -54,6 +54,7 @@ const {
 
 const {
   extractInviteTokenFromUrl,
+  extractSharedPayloadFromRoute,
   extractSharedUrlFromIntent,
   parseOAuthCallbackUrl,
 } = await import("../shareIntent.ts");
@@ -4430,6 +4431,38 @@ test("S2/S3a/S3b: Mobile Web skips SecureStore, saveSession trims session < 1500
     __setStorageBackendsForTests(null);
     __setSharedAuthBackendForTests(undefined);
   }
+});
+
+test("Mobile sharely://share route exists and extracts URL from route params before fallback URL", () => {
+  const fromTextParams = extractSharedPayloadFromRoute(
+    { text: "https://youtu.be/abc123XYZ", title: "How One Dev" },
+    "sharely://share?text=https%3A%2F%2Fexample.com%2Fold",
+  );
+  assert.deepEqual(
+    { url: fromTextParams?.url, title: fromTextParams?.title },
+    { url: "https://youtu.be/abc123XYZ", title: "How One Dev" },
+  );
+
+  const fromFallback = extractSharedPayloadFromRoute(
+    {},
+    "sharely://share?text=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ&title=Test+Video",
+  );
+  assert.equal(fromFallback?.url, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.equal(fromFallback?.title, "Test Video");
+
+  assert.equal(extractSharedPayloadFromRoute({}, "sharely:///share"), null);
+
+  const here = dirname(fileURLToPath(import.meta.url));
+  const shareRouteSrc = readFileSync(resolve(here, "../../app/share.tsx"), "utf8");
+  assert.match(shareRouteSrc, /extractSharedPayloadFromRoute/);
+  assert.match(shareRouteSrc, /pathname:\s*hasSession\s*\?\s*"\/\(tabs\)"\s*:\s*"\/login"/);
+
+  const layoutSrc = readFileSync(resolve(here, "../../app/_layout.tsx"), "utf8");
+  assert.match(layoutSrc, /<Stack\.Screen\s+name="share"/);
+  assert.match(layoutSrc, /routeHead === "share"/);
+
+  const homeSrc = readFileSync(resolve(here, "../../app/(tabs)/index.tsx"), "utf8");
+  assert.match(homeSrc, /router\.setParams\(\{\s*sharedUrl:\s*undefined,\s*sharedTitle:\s*undefined\s*\}\)/);
 });
 
 

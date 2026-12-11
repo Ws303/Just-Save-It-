@@ -340,8 +340,9 @@ export default function HomeFeedScreen() {
       setPreviewData(null);
       setModalOpen(true);
       void handleFetchPreview(sharedClean);
+      router.setParams({ sharedUrl: undefined, sharedTitle: undefined });
     }
-  }, [params.sharedUrl, params.sharedTitle, handleFetchPreview]);
+  }, [params.sharedUrl, params.sharedTitle, handleFetchPreview, router]);
 
   useEffect(() => {
     if (typeof params.addToFolderId === "string" && params.addToFolderId.trim()) {

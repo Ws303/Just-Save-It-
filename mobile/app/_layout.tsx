@@ -252,11 +252,12 @@ function RootLayoutContent() {
         if (!active) return;
         const inLogin = routeHead === "login";
         const inAuthCallback = routeHead === "auth-callback";
+        const inShare = routeHead === "share";
 
         if (!session?.access_token) {
           hydratedUserRef.current = "";
           setBootState((prev) => (prev.hasSession ? { ...prev, hasSession: false } : prev));
-          if (!inLogin && !inAuthCallback) {
+          if (!inLogin && !inAuthCallback && !inShare) {
             const coldShare = pendingColdShareRef.current;
             pendingColdShareRef.current = null;
             if (coldShare) {
@@ -495,6 +496,7 @@ function RootLayoutContent() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="auth-callback" options={{ headerShown: false }} />
+        <Stack.Screen name="share" options={{ headerShown: false }} />
         <Stack.Screen name="item/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="folder/[id]" options={{ headerShown: false }} />
       </Stack>
