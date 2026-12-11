@@ -53,13 +53,13 @@ begin
     return scheme || '://' || authority || path_part;
   end if;
 
-  select array_agg(kv order by lower(split_part(kv, '=', 1)) collate "C", kv collate "C")
+  select array_agg(kv order by btrim(lower(split_part(kv, '=', 1))) collate "C", kv collate "C")
     into filtered_params
     from unnest(string_to_array(query_part, '&')) as kv
    where kv <> ''
-     and lower(split_part(kv, '=', 1)) <> ''
-     and lower(split_part(kv, '=', 1)) not like 'utm\_%' escape '\'
-     and lower(split_part(kv, '=', 1)) not in (
+     and btrim(lower(split_part(kv, '=', 1))) <> ''
+     and btrim(lower(split_part(kv, '=', 1))) not like 'utm\_%' escape '\'
+     and btrim(lower(split_part(kv, '=', 1))) not in (
        'fbclid', 'gclid', 'dclid', 'msclkid',
        'mc_cid', 'mc_eid',
        'igshid', 'igsh', 'si',

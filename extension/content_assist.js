@@ -318,7 +318,13 @@
     isStaleSpaMeta ||
     /log in|เข้าสู่ระบบ (?:facebook|instagram)|ยินดีต้อนรับสู่ instagram/i.test(description)
   ) {
+    const openDialog = document.querySelector('[role="dialog"]');
     const domMsgEl =
+      (openDialog &&
+        (openDialog.querySelector('[data-ad-preview="message"]') ||
+          openDialog.querySelector('[data-ad-comet-preview="message"]') ||
+          openDialog.querySelector('span[dir="auto"]') ||
+          openDialog.querySelector('div[dir="auto"]'))) ||
       document.querySelector('[data-ad-preview="message"]') ||
       document.querySelector('[data-ad-comet-preview="message"]') ||
       document.querySelector('[data-e2e="browse-video-desc"]') ||

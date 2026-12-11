@@ -608,7 +608,7 @@ async def test_extract_youtube_and_x_fetch_real_html_description_and_images():
 
 
 def test_duplicate_bump_missing_preview_triggers_re_enrichment_and_safe_default_cors(isolated_db, monkeypatch):
-    """Bumping a deduplicated item lacking image/description/embed marks enrich_status='pending'; default CORS is non-wildcard."""
+    """Saving a duplicate copy creates a fresh item with enrich_status='pending' while leaving existing unfurled row intact; default CORS is non-wildcard."""
     from main import parse_cors_settings
 
     monkeypatch.delenv("CORS_ALLOW_ORIGINS", raising=False)
@@ -629,20 +629,26 @@ def test_duplicate_bump_missing_preview_triggers_re_enrichment_and_safe_default_
         {"enrich_status": "unfurled", "platform": "youtube", "description": "By OldAuthor"}
     ).eq("id", created["id"]).execute()
 
-    bumped = create_or_bump_item(
+    second = create_or_bump_item(
         isolated_db,
         user_id,
         ItemCreateRequest(
             url="https://www.youtube.com/watch?v=abcDEF12345",
-            title="YT Raw",
+            title="YT Raw Copy",
             embed_type="youtube",
             platform="youtube",
             content_type="video",
         ),
     )
-    assert bumped["deduplicated"] is True
-    assert bumped["enrich_status"] == "pending"
-    assert bumped["embed_type"] == "youtube"
+    assert second["id"] != created["id"]
+    assert second["deduplicated"] is False
+    assert second["is_duplicate"] is True
+    assert second["duplicate_count"] == 1
+    assert second["total_copies"] == 2
+    assert second["enrich_status"] == "pending"
+    assert second["embed_type"] == "youtube"
+    orig_after = isolated_db.table("items").select("*").eq("id", created["id"]).execute().data[0]
+    assert orig_after["enrich_status"] == "unfurled"
 
 
 @pytest.mark.asyncio
@@ -911,7 +917,7 @@ async def test_cycle2_isolated_anon_client_stateless_logout_and_fail_closed_auth
     res = await svc.logout_user("caller-jwt-999")
     assert res == {"logged_out": True}
     assert len(logout_calls) == 1
-    assert logout_calls[0][0] == "https://demo-pool.supabase.co/auth/v1/logout"
+    assert logout_calls[0][0] == "https://demo-pool.supabase.co/auth/v1/logout?scope=local"
     assert logout_calls[0][1]["Authorization"] == "Bearer caller-jwt-999"
 
     # 3. M1: _verify_live_user_exists fails closed (503) when uncached lookup raises unexpected error

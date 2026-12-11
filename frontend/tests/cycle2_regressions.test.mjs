@@ -334,16 +334,19 @@ test("Frontend H2, M3 & M4: deduplicated createLink + activeLinkId reconciliatio
       { id: "dup-1", folderId: "f1", url: "https://example.com/dup", title: "Existing Dup", tags: [] },
     ];
 
-    // 1) H2 deduplicated createLink must not duplicate row or inflate baseExternalCount
+    // 1) H2 separate-copy duplicate createLink creates a second row and increments baseExternalCount
     globalThis.fetch = async (url, init = {}) => {
       const u = String(url);
       if (u.endsWith("/api/items") && init.method === "POST") {
         return mockResp(201, {
-          id: "dup-1",
+          id: "dup-2",
           folder_id: "f1",
           url: "https://example.com/dup",
-          title: "Existing Dup Updated",
-          deduplicated: true,
+          title: "Second Copy",
+          deduplicated: false,
+          is_duplicate: true,
+          duplicate_count: 1,
+          total_copies: 2,
           tags: [],
         });
       }
@@ -359,9 +362,13 @@ test("Frontend H2, M3 & M4: deduplicated createLink + activeLinkId reconciliatio
       folderId: "f1",
       skipPreview: true,
     });
-    assert.equal(dupSaved.id, "dup-1");
-    assert.equal(store.state.data.links.filter((l) => l.id === "dup-1").length, 1);
-    assert.equal(store.state.data.folders[0].baseExternalCount, 1, "Deduplicated save must revert optimistic +1 count");
+    assert.equal(dupSaved.id, "dup-2");
+    assert.equal(dupSaved.deduplicated, false);
+    assert.equal(dupSaved.is_duplicate, true);
+    assert.equal(dupSaved.total_copies, 2);
+    assert.equal(store.state.data.links.some((l) => l.id === "dup-1"), true);
+    assert.equal(store.state.data.links.some((l) => l.id === "dup-2"), true);
+    assert.equal(store.state.data.folders[0].baseExternalCount, 2, "Separate-copy duplicate save must keep incremented folder count");
 
     // 2) H2 activeLinkId updates when user clicks optimistic row while POST /api/items is in flight
     let resolveCreate;
@@ -2327,6 +2334,8 @@ test("Cycle 8 [HIGH-1, MED-1, MED-2, MED-4]: handleConnectMessage rollback, quic
     delaySb.JustSaveItApi.enqueueOfflineSave({ url: "https://rmw.test/2", title: "2" }, "offline"),
   ]);
   assert.equal((await delaySb.JustSaveItApi.getOfflineQueue("u-c13-a")).length, 2, "Concurrent enqueueOfflineSave calls must not overwrite each other");
+  await delaySb.JustSaveItApi.enqueueOfflineSave({ url: "https://rmw.test/1", title: "1 Second Copy" }, "offline");
+  assert.equal((await delaySb.JustSaveItApi.getOfflineQueue("u-c13-a")).length, 3, "Repeated enqueueOfflineSave with same URL must keep separate queue entries");
 
   await Promise.all([
     delaySb.JustSaveItApi.enqueueOfflineSave({ url: "https://leak-a.test/1", title: "LeakA" }, "offline"),

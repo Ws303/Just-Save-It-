@@ -211,7 +211,19 @@ interface SecureStoreModuleShape {
   deleteItemAsync?: (key: string) => Promise<void>;
 }
 
-function toSecureStorageBackend(mod: unknown): StorageBackend | null {
+function isWebRuntime(): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require("react-native") as { Platform?: { OS?: string } };
+    if (rn?.Platform?.OS === "web") return true;
+  } catch {
+    // Ignore when react-native is unavailable in Node test environment
+  }
+  return typeof window !== "undefined" && typeof document !== "undefined";
+}
+
+export function toSecureStorageBackend(mod: unknown): StorageBackend | null {
+  if (isWebRuntime()) return null;
   if (!mod || typeof mod !== "object") return null;
   const candidate = ((mod as { default?: unknown })?.default ?? mod) as SecureStoreModuleShape;
   if (
@@ -376,6 +388,9 @@ async function getSharedIosAuthBackend(): Promise<SharedIosAuthBackend | null> {
 async function getSecureSessionBackend(): Promise<StorageBackend> {
   if (_testSecureBackend) return _testSecureBackend;
   if (_testStandardBackend) return _testStandardBackend;
+  if (isWebRuntime()) {
+    return getStorageBackend();
+  }
   if (!secureStoragePromise) {
     secureStoragePromise = import("expo-secure-store")
       .then((mod) => toSecureStorageBackend(mod))
@@ -491,7 +506,7 @@ async function _loadSessionUnlocked(): Promise<StoredSession | null> {
       localSess.refresh_token !== sharedSess.refresh_token ||
       localUid !== sharedUid;
     if (needsLocalUpdate) {
-      await secureBackend.setItem(KEYS.session, JSON.stringify(sharedSess));
+      await secureBackend.setItem(KEYS.session, _serializeSlimSession(sharedSess));
       if (secureBackend !== fallbackBackend) {
         await fallbackBackend.removeItem(KEYS.session);
       }
@@ -634,6 +649,34 @@ export function isAuthEpochStale(epoch?: { expectedClearEpoch?: number; expected
   return false;
 }
 
+function _serializeSlimSession(session: StoredSession): string {
+  const rawUser = session.user;
+  const slimUser: StoredUser | null = rawUser
+    ? {
+        id: String(rawUser.id || "").trim(),
+        email: String(rawUser.email || "").trim(),
+        ...(typeof rawUser.display_name === "string" && rawUser.display_name.trim()
+          ? { display_name: rawUser.display_name.trim().slice(0, 120) }
+          : {}),
+      }
+    : null;
+  const slimPayload: StoredSession = {
+    access_token: String(session.access_token || ""),
+    refresh_token: String(session.refresh_token || ""),
+    ...(typeof session.expires_at === "number" ? { expires_at: session.expires_at } : {}),
+    user: slimUser,
+  };
+  let serialized = JSON.stringify(slimPayload);
+  if (serialized.length >= 1500 && slimPayload.user) {
+    slimPayload.user = {
+      id: slimPayload.user.id,
+      email: slimPayload.user.email,
+    };
+    serialized = JSON.stringify(slimPayload);
+  }
+  return serialized;
+}
+
 export async function saveSession(
   session: StoredSession,
   options?: {
@@ -685,7 +728,7 @@ export async function saveSession(
       if (activeExpectedGen !== undefined) activeExpectedGen = _authGeneration;
     }
     _activeUserId = nextUid;
-    await secureBackend.setItem(KEYS.session, JSON.stringify(session));
+    await secureBackend.setItem(KEYS.session, _serializeSlimSession(session));
     if (secureBackend !== fallbackBackend) {
       await fallbackBackend.removeItem(KEYS.session);
     }
@@ -833,7 +876,7 @@ export async function enqueueOfflineItem(
       client_id: payload.client_id || `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       queued_at: payload.queued_at || new Date().toISOString(),
     };
-    const deduped = ownCurrent.filter((item) => item.url !== entry.url);
+    const deduped = ownCurrent.filter((item) => item.client_id !== entry.client_id);
     const next = [entry, ...deduped, ...foreignRows].slice(0, 100);
     await _setOfflineQueueUnlocked(next);
     return [entry, ...deduped].slice(0, 100);

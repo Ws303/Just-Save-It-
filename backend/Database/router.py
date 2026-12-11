@@ -27,6 +27,7 @@ from .repository import (
     delete_item_for_user,
     delete_tag_for_user,
     export_user_data,
+    find_duplicate_items_for_user,
     get_item_engagement_for_user,
     get_item_for_user,
     list_and_search_items,
@@ -48,6 +49,7 @@ from .repository import (
 )
 from .schemas import (
     DeviceRegisterRequest,
+    DuplicateCheckResponse,
     FeedbackCreateRequest,
     FolderCoverUploadRequest,
     FolderCreateRequest,
@@ -174,6 +176,17 @@ def list_items_endpoint(
     if len(items) == limit and items and items[-1].get("saved_at") and items[-1].get("id"):
         next_cursor = f"{items[-1]['saved_at']}|{items[-1]['id']}"
     return {"items": items, "count": len(items), "next_cursor": next_cursor}
+
+
+@router.get("/items/duplicates", response_model=DuplicateCheckResponse)
+def check_duplicate_items_endpoint(
+    url: str = Query(..., min_length=1, max_length=2048),
+    limit: int = Query(default=5, ge=1, le=20),
+    user_id: str = Depends(get_current_user_id),
+    db: Any = Depends(get_db),
+) -> Dict[str, Any]:
+    """Check whether canonical URL already exists in accessible or owned items."""
+    return find_duplicate_items_for_user(db, user_id, url, limit=limit)
 
 
 @router.get("/items/{item_id}")

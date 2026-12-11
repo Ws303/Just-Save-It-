@@ -50,7 +50,7 @@ import {
 import { useAppColors } from "../../src/useAppColors";
 import { getAvatarInitial } from "../../src/i18n";
 import { useI18n } from "../../src/useI18n";
-import { cancelAllLocalRemindersSafe, registerMobilePushToken } from "../../src/notifications";
+import { cancelAllLocalRemindersSafe, registerMobilePushToken, syncLocalRemindersWithOs } from "../../src/notifications";
 import {
   buildBoundedCsvExport,
   clearRegisteredPushDevice,
@@ -828,7 +828,15 @@ export default function ProfileScreen() {
                     justifyContent: "center",
                     backgroundColor: lang === "th" ? theme.accent : "transparent",
                   }}
-                  onPress={() => void setLang("th")}
+                  onPress={() => {
+                    void (async () => {
+                      await setLang("th");
+                      const ws = getMemoryCachedWorkspace() || (await loadCachedWorkspace().catch(() => null));
+                      if (ws?.reminders?.length) {
+                        await syncLocalRemindersWithOs(ws.reminders).catch(() => {});
+                      }
+                    })();
+                  }}
                 >
                   <Text style={{ fontSize: 12, fontWeight: "700", color: lang === "th" ? "#FFFFFF" : ink.inkSecondary }}>
                     TH
@@ -844,7 +852,15 @@ export default function ProfileScreen() {
                     justifyContent: "center",
                     backgroundColor: lang === "en" ? theme.accent : "transparent",
                   }}
-                  onPress={() => void setLang("en")}
+                  onPress={() => {
+                    void (async () => {
+                      await setLang("en");
+                      const ws = getMemoryCachedWorkspace() || (await loadCachedWorkspace().catch(() => null));
+                      if (ws?.reminders?.length) {
+                        await syncLocalRemindersWithOs(ws.reminders).catch(() => {});
+                      }
+                    })();
+                  }}
                 >
                   <Text style={{ fontSize: 12, fontWeight: "700", color: lang === "en" ? "#FFFFFF" : ink.inkSecondary }}>
                     EN
@@ -1431,7 +1447,7 @@ export default function ProfileScreen() {
                           active && { color: theme.accentText, fontWeight: "700" },
                         ]}
                       >
-                        {f.name}
+                        {f.name === "ยังไม่จัดหมวด" ? tr("รวมไว้ดูทีหลัง", "Watch Later") : f.name}
                       </Text>
                     </Pressable>
                   );

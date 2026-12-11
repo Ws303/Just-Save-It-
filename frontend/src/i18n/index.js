@@ -205,6 +205,12 @@ export const STRINGS = {
     createFolder: "สร้างโฟลเดอร์",
     folderName: "ชื่อโฟลเดอร์",
     chooseCover: "เลือกภาพปก",
+    save: "บันทึก",
+    close: "ปิด",
+    confirm: "ยืนยัน",
+    favorites: "ชื่นชอบ",
+    viewOnly: "ดูอย่างเดียว",
+    uncategorized: "ยังไม่จัดหมวด",
   },
   en: {
     brandSlogan: "Save what you love. Come back to it anytime.",
@@ -316,8 +322,25 @@ export const STRINGS = {
     createFolder: "Create folder",
     folderName: "Folder name",
     chooseCover: "Choose cover",
+    save: "Save",
+    close: "Close",
+    confirm: "Confirm",
+    favorites: "Favorites",
+    viewOnly: "View only",
+    uncategorized: "Uncategorized",
   },
 };
+
+export function localizeSystemFolderName(name, { asWatchLater = false } = {}) {
+  const clean = String(name || "").trim();
+  if (clean === "ยังไม่จัดหมวด") {
+    return asWatchLater ? pickLang("รวมไว้ดูทีหลัง", "Watch Later") : t("uncategorized");
+  }
+  if (clean === "รวมไว้ดูทีหลัง") {
+    return pickLang("รวมไว้ดูทีหลัง", "Watch Later");
+  }
+  return String(name || "");
+}
 
 export function t(key, vars = undefined, langOverride = null) {
   const lang = langOverride ? normalizeLang(langOverride) : getLang();

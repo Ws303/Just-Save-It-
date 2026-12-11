@@ -4,40 +4,66 @@
   const api = window.JustSaveItApi;
   const CLOUD_WEB_URL = "https://just-save-it-web.onrender.com";
 
-  const THAI_MONTH_NAMES = [
-    "มกราคม",
-    "กุมภาพันธ์",
-    "มีนาคม",
-    "เมษายน",
-    "พฤษภาคม",
-    "มิถุนายน",
-    "กรกฎาคม",
-    "สิงหาคม",
-    "กันยายน",
-    "ตุลาคม",
-    "พฤศจิกายน",
-    "ธันวาคม",
-  ];
-  const THAI_MONTH_SHORT = [
-    "ม.ค.",
-    "ก.พ.",
-    "มี.ค.",
-    "เม.ย.",
-    "พ.ค.",
-    "มิ.ย.",
-    "ก.ค.",
-    "ส.ค.",
-    "ก.ย.",
-    "ต.ค.",
-    "พ.ย.",
-    "ธ.ค.",
-  ];
-  const STATUS_LABEL = {
-    inbox: "กล่องเข้า",
-    todo: "ต้องอ่าน",
-    done: "อ่านแล้ว",
-    archived: "เก็บถาวร",
-  };
+  function getExtI18n() {
+    return typeof globalThis !== "undefined" ? globalThis.SherlinkExtI18n || null : null;
+  }
+
+  function getUiLang() {
+    const mod = getExtI18n();
+    return mod && typeof mod.getLang === "function" ? mod.getLang() : "th";
+  }
+
+  function pickExtLang(th, en) {
+    return getUiLang() === "en" ? en : th;
+  }
+
+  function getStatusLabel(statusKey) {
+    const map = {
+      inbox: pickExtLang("กล่องเข้า", "Inbox"),
+      todo: pickExtLang("ต้องอ่าน", "To-do"),
+      done: pickExtLang("อ่านแล้ว", "Done"),
+      archived: pickExtLang("เก็บถาวร", "Archived"),
+    };
+    return map[statusKey] || statusKey;
+  }
+
+  function syncLanguageSwitcherButtons() {
+    const isEn = getUiLang() === "en";
+    if (els.langThBtn) els.langThBtn.classList.toggle("btn-chip-dark", !isEn);
+    if (els.langEnBtn) els.langEnBtn.classList.toggle("btn-chip-dark", isEn);
+  }
+
+  function applyExtensionLanguageUi() {
+    const mod = getExtI18n();
+    if (mod && typeof mod.applyDomTranslations === "function") {
+      mod.applyDomTranslations(document);
+    }
+    syncLanguageSwitcherButtons();
+    if (els.authSubmitBtn) {
+      els.authSubmitBtn.textContent =
+        state.authMode === "register"
+          ? pickExtLang("สร้างบัญชีและเข้าสู่ระบบ", "Create account & sign in")
+          : pickExtLang("เข้าสู่ระบบ", "Sign in");
+    }
+    if (els.aiSummarizeLabel) {
+      els.aiSummarizeLabel.textContent = pickExtLang("สรุปด้วย AI", "Summarize with AI");
+    }
+    if (els.saveItemBtn) {
+      const blockedBySocialFeed =
+        els.socialFeedWarningCard && !els.socialFeedWarningCard.classList.contains("hidden");
+      if (blockedBySocialFeed) {
+        els.saveItemBtn.textContent = pickExtLang("กรุณาวางลิงก์แชร์ของโพสต์ก่อนบันทึก", "Paste post share link before saving");
+      } else if (!els.saveItemBtn.disabled) {
+        els.saveItemBtn.textContent = pickExtLang("บันทึก", "Save");
+      }
+    }
+    renderFoldersDropdown(state.cachedFolders || []);
+    renderRecentItems(state.allRecentItems || [], { updateDupIndex: false });
+    renderReminderPicker();
+    if (els.urlInput) {
+      refreshDuplicateWarningUi(els.urlInput.value);
+    }
+  }
 
   function getSessionGen() {
     return typeof api.getSessionGeneration === "function" ? api.getSessionGeneration() : 0;
@@ -61,13 +87,16 @@
     }
     renderOfflineQueueCount([]);
     enterAuthView();
-    showBanner("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง", "error");
+    showBanner(pickExtLang("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง", "Session expired. Please sign in again."), "error");
     return true;
   }
 
   async function shouldIgnoreErrorAfterExpiryCheck(err, startGen, startAccessToken) {
     if (err && err.aborted) {
       return true;
+    }
+    if (err && (err.transient === true || err.status === 503 || err.status === 0)) {
+      return isSessionStale(startGen, err);
     }
     if (err && err.status === 401) {
       await handleExpiredSessionAfter401(startAccessToken);
@@ -143,13 +172,28 @@
     const [yStr, mStr] = String(ym || getTodayIsoForTimezone().slice(0, 7)).split("-");
     const y = Number(yStr) || new Date().getFullYear();
     const m = Math.max(1, Math.min(12, Number(mStr) || 1));
-    return `${THAI_MONTH_NAMES[m - 1]} ${y + 543}`;
+    const mod = getExtI18n();
+    const monthName =
+      mod && typeof mod.formatMonthName === "function"
+        ? mod.formatMonthName(m - 1)
+        : new Intl.DateTimeFormat(getUiLang() === "en" ? "en-US" : "th-TH", { month: "long" }).format(
+            new Date(Date.UTC(2026, m - 1, 1)),
+          );
+    const displayYear = getUiLang() === "en" ? y : y + 543;
+    return `${monthName} ${displayYear}`;
   }
 
   function formatThaiDateShort(isoDate) {
     const parts = String(isoDate || "").split("-").map(Number);
     if (parts.length !== 3 || !parts[1] || !parts[2]) return isoDate;
-    return `${parts[2]} ${THAI_MONTH_SHORT[parts[1] - 1] || ""}`.trim();
+    const mod = getExtI18n();
+    const shortName =
+      mod && typeof mod.formatShortMonth === "function"
+        ? mod.formatShortMonth(parts[1] - 1)
+        : new Intl.DateTimeFormat(getUiLang() === "en" ? "en-US" : "th-TH", { month: "short" }).format(
+            new Date(Date.UTC(2026, parts[1] - 1, 1)),
+          );
+    return getUiLang() === "en" ? `${shortName} ${parts[2]}`.trim() : `${parts[2]} ${shortName}`.trim();
   }
 
   function formatDomainDisplay(rawUrl, siteName = "") {
@@ -162,7 +206,7 @@
       const path = parsed.pathname && parsed.pathname !== "/" ? "/..." : "";
       return `${host}${path}`;
     } catch (_err) {
-      return rawUrl || "ลิงก์เว็บ";
+      return rawUrl || pickExtLang("ลิงก์เว็บ", "Web link");
     }
   }
 
@@ -224,6 +268,8 @@
     toggleSettingsBtn: document.getElementById("toggleSettingsBtn"),
     settingsPanel: document.getElementById("settingsPanel"),
     submenuAccountRow: document.getElementById("submenuAccountRow"),
+    langThBtn: document.getElementById("langThBtn"),
+    langEnBtn: document.getElementById("langEnBtn"),
     presetCloudBtn: document.getElementById("presetCloudBtn"),
     presetLocalBtn: document.getElementById("presetLocalBtn"),
     backendUrlInput: document.getElementById("backendUrlInput"),
@@ -382,7 +428,9 @@
     els.tabLoginBtn.classList.toggle("active", !isRegister);
     els.tabRegisterBtn.classList.toggle("active", isRegister);
     els.displayNameGroup.classList.toggle("hidden", !isRegister);
-    els.authSubmitBtn.textContent = isRegister ? "สร้างบัญชีและเข้าสู่ระบบ" : "เข้าสู่ระบบ";
+    els.authSubmitBtn.textContent = isRegister
+      ? pickExtLang("สร้างบัญชีและเข้าสู่ระบบ", "Create account & sign in")
+      : pickExtLang("เข้าสู่ระบบ", "Sign in");
     clearBanner();
   }
 
@@ -489,6 +537,13 @@
     return svg;
   }
 
+  function localizeExtFolderName(name) {
+    const fName = String(name || "");
+    if (fName === "ยังไม่จัดหมวด") return pickExtLang("ยังไม่จัดหมวด", "Uncategorized");
+    if (fName === "รวมไว้ดูทีหลัง") return pickExtLang("รวมไว้ดูทีหลัง", "Watch Later");
+    return fName;
+  }
+
   function renderFoldersDropdown(folders) {
     state.cachedFolders = Array.isArray(folders) ? folders : [];
     const currentId = state.selectedFolderId;
@@ -496,11 +551,11 @@
     state.selectedFolderId = validCurrent;
 
     if (els.folderSelect) {
-      els.folderSelect.innerHTML = '<option value="">-- ยังไม่เลือกโฟลเดอร์ --</option>';
+      els.folderSelect.innerHTML = `<option value="">${pickExtLang("-- ยังไม่เลือกโฟลเดอร์ --", "-- No folder selected --")}</option>`;
       for (const folder of state.cachedFolders) {
         const opt = document.createElement("option");
         opt.value = folder.id;
-        opt.textContent = String(folder.name || "");
+        opt.textContent = localizeExtFolderName(folder.name);
         els.folderSelect.appendChild(opt);
       }
       els.folderSelect.value = validCurrent;
@@ -538,9 +593,9 @@
       }
     };
 
-    insertFolderChip(createBtn("ไม่ใส่โฟลเดอร์", "", false));
+    insertFolderChip(createBtn(pickExtLang("ไม่ใส่โฟลเดอร์", "No folder"), "", false));
     for (const folder of state.cachedFolders) {
-      insertFolderChip(createBtn(String(folder.name || ""), folder.id, true));
+      insertFolderChip(createBtn(localizeExtFolderName(folder.name), folder.id, true));
     }
   }
 
@@ -568,7 +623,7 @@
       const hintChip = document.createElement("button");
       hintChip.type = "button";
       hintChip.className = "figma-pill-choice";
-      hintChip.textContent = "+ สร้างแท็กแรกของคุณ";
+      hintChip.textContent = pickExtLang("+ สร้างแท็กแรกของคุณ", "+ Create your first tag");
       hintChip.addEventListener("click", () => {
         if (els.quickTagRow) {
           els.quickTagRow.classList.remove("hidden");
@@ -653,32 +708,62 @@
     return `${scheme}://${authority}${path}?${kept.join("&")}`;
   }
 
-  function findDuplicateRecentItem(rawUrl, recentItems = state.duplicateCheckItems) {
+  function findDuplicateRecentItems(rawUrl, recentItems = state.duplicateCheckItems) {
     const target = normalizeUrlForDuplicateCheck(rawUrl);
-    if (!target || !/^https?:\/\//i.test(target)) return null;
+    if (!target || !/^https?:\/\//i.test(target)) return [];
+    const matches = [];
     for (const item of recentItems || []) {
       if (!item) continue;
       const itemNorm = normalizeUrlForDuplicateCheck(item.url || "");
       const canonNorm = item.canonical_url ? normalizeUrlForDuplicateCheck(item.canonical_url) : "";
       if (itemNorm === target || (canonNorm && canonNorm === target)) {
-        return item;
+        matches.push(item);
       }
     }
-    return null;
+    return matches;
+  }
+
+  function findDuplicateRecentItem(rawUrl, recentItems = state.duplicateCheckItems) {
+    return findDuplicateRecentItems(rawUrl, recentItems)[0] || null;
   }
 
   function refreshDuplicateWarningUi(rawUrl) {
     if (!els.dupLinkWarningCard || !els.dupLinkWarningText) return;
-    const dup = findDuplicateRecentItem(rawUrl, state.duplicateCheckItems);
-    if (!dup) {
+    const cleanUrl = String(rawUrl || "").trim();
+    const localMatches = findDuplicateRecentItems(cleanUrl, state.duplicateCheckItems);
+    const previewMatchesPreview = Boolean(state.previewMeta && state.previewUrl === cleanUrl);
+    const previewItems = previewMatchesPreview && Array.isArray(state.previewMeta?.existing_items)
+      ? state.previewMeta.existing_items
+      : [];
+    const previewCount = previewMatchesPreview ? Number(state.previewMeta?.existing_count || previewItems.length || 0) : 0;
+    const seen = new Map();
+    for (const item of [...localMatches, ...previewItems]) {
+      if (item && item.id && !seen.has(item.id)) seen.set(item.id, item);
+    }
+    const totalCount = Math.max(seen.size, localMatches.length, previewCount);
+    if (totalCount <= 0) {
       els.dupLinkWarningCard.classList.add("hidden");
       els.dupLinkWarningText.textContent = "";
       return;
     }
-    const matchedFolder = (state.cachedFolders || []).find((f) => f && f.id === dup.folder_id);
-    const folderLabel = matchedFolder?.name === "ยังไม่จัดหมวด" ? "รวมไว้ดูทีหลัง" : matchedFolder?.name || "รวมไว้ดูทีหลัง";
-    const titleLabel = String(dup.title || dup.url || "").trim();
-    els.dupLinkWarningText.textContent = `พบในคลัง: ${titleLabel} · ${folderLabel} (หากกดบันทึกจะอัปเดตขึ้นมาอยู่ด้านบน)`;
+    const primary = [...seen.values()][0] || localMatches[0] || previewItems[0] || null;
+    const matchedFolder = (state.cachedFolders || []).find((f) => f && f.id === primary?.folder_id);
+    const rawFolderName = primary?.folder_name || matchedFolder?.name || "";
+    const defaultWatchLater = pickExtLang("รวมไว้ดูทีหลัง", "Watch Later");
+    const folderLabel =
+      rawFolderName === "ยังไม่จัดหมวด" || rawFolderName === "รวมไว้ดูทีหลัง"
+        ? defaultWatchLater
+        : rawFolderName || defaultWatchLater;
+    const titleLabel = String(primary?.title || primary?.url || cleanUrl || "").trim();
+    els.dupLinkWarningText.textContent = titleLabel
+      ? pickExtLang(
+          `พบในคลังแล้ว ${totalCount} รายการ (${titleLabel} · ${folderLabel}) — หากบันทึกต่อจะสร้างเป็นอีกรายการแยกกัน`,
+          `Already saved ${totalCount} time(s) (${titleLabel} · ${folderLabel}) — saving again will create a separate item`
+        )
+      : pickExtLang(
+          `พบในคลังแล้ว ${totalCount} รายการ — หากบันทึกต่อจะสร้างเป็นอีกรายการแยกกัน`,
+          `Already saved ${totalCount} time(s) — saving again will create a separate item`
+        );
     els.dupLinkWarningCard.classList.remove("hidden");
   }
 
@@ -695,7 +780,10 @@
     if (!state.allRecentItems.length) {
       const empty = document.createElement("p");
       empty.className = "hint";
-      empty.textContent = "ยังไม่มีลิงก์ที่บันทึกไว้ — ลองกดบันทึกลิงก์แรกด้านบนได้เลย";
+      empty.textContent = pickExtLang(
+        "ยังไม่มีลิงก์ที่บันทึกไว้ — ลองกดบันทึกลิงก์แรกด้านบนได้เลย",
+        "No saved links yet — save your first link above"
+      );
       els.recentList.appendChild(empty);
       return;
     }
@@ -725,7 +813,7 @@
       statusBtn.type = "button";
       statusBtn.className = "recent-status-btn";
       const curStatus = item.status || "inbox";
-      statusBtn.textContent = STATUS_LABEL[curStatus] || curStatus;
+      statusBtn.textContent = getStatusLabel(curStatus);
       statusBtn.addEventListener("click", async () => {
         const startGen = getSessionGen();
         const startSess = await api.getSessionState();
@@ -736,10 +824,10 @@
           await api.updateItemStatus(item.id, next);
           if (isSessionStale(startGen)) return;
           item.status = next;
-          statusBtn.textContent = STATUS_LABEL[next] || next;
+          statusBtn.textContent = getStatusLabel(next);
         } catch (err) {
           if (await shouldIgnoreErrorAfterExpiryCheck(err, startGen, startSess.accessToken)) return;
-          showBanner(`เปลี่ยนสถานะไม่สำเร็จ: ${err.message}`, "error");
+          showBanner(pickExtLang(`เปลี่ยนสถานะไม่สำเร็จ: ${err.message}`, `Failed to update status: ${err.message}`), "error");
         } finally {
           statusBtn.disabled = false;
         }
@@ -754,23 +842,23 @@
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "btn-chip";
-      copyBtn.textContent = "คัดลอกลิงก์";
+      copyBtn.textContent = pickExtLang("คัดลอกลิงก์", "Copy URL");
       copyBtn.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(item.url || "");
-          copyBtn.textContent = "คัดลอกแล้ว";
+          copyBtn.textContent = pickExtLang("คัดลอกแล้ว", "Copied");
           setTimeout(() => {
-            copyBtn.textContent = "คัดลอกลิงก์";
+            copyBtn.textContent = pickExtLang("คัดลอกลิงก์", "Copy URL");
           }, 1500);
         } catch (_err) {
-          showBanner("ไม่สามารถคัดลอก URL ได้", "error");
+          showBanner(pickExtLang("ไม่สามารถคัดลอก URL ได้", "Could not copy URL"), "error");
         }
       });
 
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "btn-chip";
-      openBtn.textContent = "เปิดดู ↗";
+      openBtn.textContent = pickExtLang("เปิดดู ↗", "Open ↗");
       openBtn.addEventListener("click", () => {
         chrome.tabs.create({ url: `${getWebAppOrigin()}/?item=${encodeURIComponent(item.id)}` });
       });
@@ -798,9 +886,12 @@
     }
     if (els.reminderSummaryLabel) {
       if (!hasActive) {
-        els.reminderSummaryLabel.textContent = "ไม่ตั้งเตือน";
+        els.reminderSummaryLabel.textContent = pickExtLang("ไม่ตั้งเตือน", "No reminder");
       } else if (r.scheduleType === "every_n_days") {
-        els.reminderSummaryLabel.textContent = `ซ้ำทุก ${r.repeatEveryDays} วัน · ${r.time}`;
+        els.reminderSummaryLabel.textContent = pickExtLang(
+          `ซ้ำทุก ${r.repeatEveryDays} วัน · ${r.time}`,
+          `Every ${r.repeatEveryDays} days · ${r.time}`
+        );
       } else {
         els.reminderSummaryLabel.textContent = `${formatThaiDateShort(r.selectedDate)} · ${r.time}`;
       }
@@ -818,7 +909,7 @@
       els.recurRepeatBtn.classList.toggle("active", isRepeat);
       els.repeatStepperGroup.classList.toggle("hidden", !isRepeat);
       if (els.repeatDaysValue) {
-        els.repeatDaysValue.textContent = `${r.repeatEveryDays} วัน`;
+        els.repeatDaysValue.textContent = pickExtLang(`${r.repeatEveryDays} วัน`, `${r.repeatEveryDays}d`);
       }
     }
 
@@ -937,7 +1028,7 @@
     const isoWithOffset = `${r.selectedDate}T${hh}:${mm}:00${offsetIso}`;
     const remindAtDate = new Date(isoWithOffset);
     if (Number.isNaN(remindAtDate.getTime())) {
-      throw new Error("รูปแบบวันเวลาที่ต้องการแจ้งเตือนไม่ถูกต้อง");
+      throw new Error(pickExtLang("รูปแบบวันเวลาที่ต้องการแจ้งเตือนไม่ถูกต้อง", "Invalid reminder date/time format"));
     }
 
     if (r.scheduleType === "every_n_days") {
@@ -966,7 +1057,7 @@
       return;
     }
     try {
-      const itemsRes = await api.fetchRecentItems({ search, limit: 30 });
+      const itemsRes = await api.fetchRecentItems({ search, limit: 100 });
       if (isSessionStale(startGen)) {
         return;
       }
@@ -984,11 +1075,11 @@
       if (await shouldIgnoreErrorAfterExpiryCheck(err, startGen, startSess.accessToken)) {
         return;
       }
-      showBanner(`โหลดรายการล่าสุดไม่สำเร็จ: ${err.message}`, "error");
+      showBanner(pickExtLang(`โหลดรายการล่าสุดไม่สำเร็จ: ${err.message}`, `Failed to load recent items: ${err.message}`), "error");
     }
   }
 
-  function applyWorkspaceSnapshot(ws, fallbackDisplay = "บัญชี Sherlink") {
+  function applyWorkspaceSnapshot(ws, fallbackDisplay = pickExtLang("บัญชี Sherlink", "Sherlink Account")) {
     const folders = Array.isArray(ws && ws.folders) ? ws.folders : [];
     const tags = Array.isArray(ws && ws.tags) ? ws.tags : [];
     const items = Array.isArray(ws && ws.items) ? ws.items : [];
@@ -1009,7 +1100,9 @@
 
     const name = profile.display_name || profile.email || fallbackDisplay;
     const quotaLeft =
-      ws && ws.ai_quota && typeof ws.ai_quota.remaining === "number" ? ` · AI เหลือ ${ws.ai_quota.remaining}` : "";
+      ws && ws.ai_quota && typeof ws.ai_quota.remaining === "number"
+        ? pickExtLang(` · AI เหลือ ${ws.ai_quota.remaining}`, ` · ${ws.ai_quota.remaining} AI left`)
+        : "";
     if (els.userLabel) {
       els.userLabel.textContent = `${name}${quotaLeft}`;
     }
@@ -1051,7 +1144,7 @@
     const startGen = getSessionGen();
     const startSess = await api.getSessionState();
     if (isSessionStale(startGen) || !startSess.accessToken) return;
-    if (els.previewSourceBadge) els.previewSourceBadge.textContent = "กำลังพรีวิว...";
+    if (els.previewSourceBadge) els.previewSourceBadge.textContent = pickExtLang("กำลังพรีวิว...", "Previewing...");
     try {
       const preview = await api.apiRequest("/api/preview", {
         method: "POST",
@@ -1061,8 +1154,11 @@
       if (els.urlInput.value.trim() !== targetUrl) return;
       state.previewMeta = preview;
       state.previewUrl = targetUrl;
+      refreshDuplicateWarningUi(targetUrl);
       if (els.previewSourceBadge) {
-        els.previewSourceBadge.textContent = preview.cached ? "แคช" : "พร้อม";
+        els.previewSourceBadge.textContent = preview.cached
+          ? pickExtLang("แคช", "Cached")
+          : pickExtLang("พร้อม", "Ready");
       }
 
       if (shouldOverwritePopupTitle(els.titleInput.value.trim(), preview.title, targetUrl, forceRefresh)) {
@@ -1109,7 +1205,10 @@
   function applySocialLinkWarningUi(warn, { autoExpand = false, clearInput = false } = {}) {
     if (warn) {
       if (els.socialFeedWarningTitle) {
-        els.socialFeedWarningTitle.textContent = `กรุณาใส่ลิงก์แชร์ของโพสต์ (${warn.platform})`;
+        els.socialFeedWarningTitle.textContent = pickExtLang(
+          `กรุณาใส่ลิงก์แชร์ของโพสต์ (${warn.platform})`,
+          `Please paste the post share link (${warn.platform})`
+        );
       }
       if (els.socialFeedWarningText) {
         els.socialFeedWarningText.textContent = warn.message;
@@ -1124,11 +1223,11 @@
         els.urlInput.value = "";
       }
       if (els.urlInput) {
-        els.urlInput.placeholder = `วางลิงก์แชร์ของโพสต์ เช่น ${warn.example}`;
+        els.urlInput.placeholder = pickExtLang(`วางลิงก์แชร์ของโพสต์ เช่น ${warn.example}`, `Paste share link e.g. ${warn.example}`);
       }
       if (els.saveItemBtn) {
         els.saveItemBtn.disabled = true;
-        els.saveItemBtn.textContent = "กรุณาวางลิงก์แชร์ของโพสต์ก่อนบันทึก";
+        els.saveItemBtn.textContent = pickExtLang("กรุณาวางลิงก์แชร์ของโพสต์ก่อนบันทึก", "Paste post share link before saving");
       }
       return true;
     }
@@ -1141,7 +1240,7 @@
     }
     if (els.saveItemBtn) {
       els.saveItemBtn.disabled = false;
-      els.saveItemBtn.textContent = "บันทึก";
+      els.saveItemBtn.textContent = pickExtLang("บันทึก", "Save");
     }
     return false;
   }
@@ -1155,7 +1254,7 @@
       applySocialLinkWarningUi(null);
       els.urlInput.value = "";
       els.titleInput.value = "";
-      els.siteNameLabel.textContent = tab.title || "แท็บระบบเบราว์เซอร์";
+      els.siteNameLabel.textContent = tab.title || pickExtLang("แท็บระบบเบราว์เซอร์", "Browser system tab");
       if (els.urlEditRow) els.urlEditRow.classList.remove("hidden");
       renderPreviewThumbnail("", "L");
       refreshDuplicateWarningUi("");
@@ -1168,7 +1267,10 @@
       state.activeTabId = tab.id || null;
       applySocialLinkWarningUi(socialWarn, { autoExpand: true, clearInput: true });
       els.titleInput.value = "";
-      els.siteNameLabel.textContent = `${socialWarn.platform} · รอวางลิงก์แชร์ของโพสต์`;
+      els.siteNameLabel.textContent = pickExtLang(
+        `${socialWarn.platform} · รอวางลิงก์แชร์ของโพสต์`,
+        `${socialWarn.platform} · Waiting for post share link`
+      );
       renderPreviewThumbnail(tab.favIconUrl || "", socialWarn.platform);
       refreshDuplicateWarningUi("");
       return null;
@@ -1237,7 +1339,7 @@
       return;
     }
     try {
-      const ws = await api.fetchWorkspace({ limit: 50 });
+      const ws = await api.fetchWorkspace({ limit: 100 });
       if (isSessionStale(startGen)) {
         return;
       }
@@ -1246,14 +1348,20 @@
       if (err && err.aborted) {
         return;
       }
-      if (err && err.status === 401) {
+      if (err && err.status === 401 && !err.transient) {
         await handleExpiredSessionAfter401(startSess.accessToken);
         return;
       }
       if (isSessionStale(startGen, err)) {
         return;
       }
-      showBanner(`ซิงก์ข้อมูลพื้นหลังไม่สำเร็จ (${err.message}) — บันทึกลิงก์ได้ทันทีหรือเข้าคิวออฟไลน์`, "error");
+      showBanner(
+        pickExtLang(
+          `ซิงก์ข้อมูลพื้นหลังไม่สำเร็จ (${err.message}) — บันทึกลิงก์ได้ทันทีหรือเข้าคิวออฟไลน์`,
+          `Background sync failed (${err.message}) — you can still save immediately or queue offline`
+        ),
+        "error"
+      );
     }
   }
 
@@ -1281,7 +1389,7 @@
       state.reminder.viewYearMonth = getTodayIsoForTimezone().slice(0, 7);
     }
     renderReminderPicker();
-    const userDisplay = (cachedUser && (cachedUser.display_name || cachedUser.email)) || "บัญชี Sherlink";
+    const userDisplay = (cachedUser && (cachedUser.display_name || cachedUser.email)) || pickExtLang("บัญชี Sherlink", "Sherlink Account");
     if (els.userLabel) {
       els.userLabel.textContent = `${userDisplay}`;
     }
@@ -1315,6 +1423,8 @@
     state.lastSavedItemId = null;
     state.previewMeta = null;
     state.previewUrl = "";
+    state.domMeta = null;
+    state.domMetaUrl = "";
     state.reminder = {
       pickerOpen: false,
       enabled: false,
@@ -1369,7 +1479,13 @@
       });
       if (!tabs.length) {
         openSharelyWeb();
-        showBanner("เปิดเว็บ Sherlink แล้ว — กรุณาล็อกอินในเว็บแล้วกด 'เชื่อมต่อจากหน้าเว็บ Sherlink' อีกครั้ง", "info");
+        showBanner(
+          pickExtLang(
+            "เปิดเว็บ Sherlink แล้ว — กรุณาล็อกอินในเว็บแล้วกด 'เชื่อมต่อจากหน้าเว็บ Sherlink' อีกครั้ง",
+            "Opened Sherlink Web — sign in there and click 'Connect from Sherlink Web' again"
+          ),
+          "info"
+        );
         return;
       }
       for (const tab of tabs) {
@@ -1384,7 +1500,6 @@
                   if (sessionParsed?.accessToken) {
                     return {
                       accessToken: sessionParsed.accessToken,
-                      refreshToken: sessionParsed.refreshToken || "",
                       apiBaseUrl: sessionParsed.apiBaseUrl || "",
                     };
                   }
@@ -1399,33 +1514,53 @@
               const parsed = JSON.parse(legacyRaw);
               return {
                 accessToken: parsed?.api?.bearerToken || "",
-                refreshToken: parsed?.api?.refreshToken || "",
                 apiBaseUrl: parsed?.api?.baseUrl || "",
               };
             },
           });
           const data = res && res[0] && res[0].result;
           if (data && data.accessToken) {
-            const profile = await api.loginWithAccessToken(
-              data.accessToken,
-              data.refreshToken || "",
-              data.apiBaseUrl || ""
-            );
+            let profile = null;
+            try {
+              profile = await api.mintExtensionSessionFromAccessToken(
+                data.accessToken,
+                data.apiBaseUrl || ""
+              );
+            } catch (mintErr) {
+              if (mintErr && (mintErr.transient || mintErr.status === 503 || mintErr.status === 0)) {
+                showBanner(
+                  pickExtLang("เซิร์ฟเวอร์ Auth ไม่ตอบสนองชั่วคราว — กรุณาลองกดเชื่อมต่ออีกครั้ง", "Auth server temporarily unavailable — please try connecting again"),
+                  "error"
+                );
+                return;
+              }
+              if (mintErr && (mintErr.status === 404 || mintErr.status === 405)) {
+                profile = await api.loginWithAccessToken(data.accessToken, "", data.apiBaseUrl || "");
+              } else {
+                throw mintErr;
+              }
+            }
             const nextSession = await api.getSessionState();
             els.backendUrlInput.value = nextSession.backendUrl;
             enterSaverView({ user: profile }, await api.getWorkspaceCache(), null);
-            showBanner("เชื่อมต่อบัญชีจากหน้าเว็บ Sherlink สำเร็จแล้ว!", "success");
+            showBanner(pickExtLang("เชื่อมต่อบัญชีจากหน้าเว็บ Sherlink สำเร็จแล้ว!", "Connected account from Sherlink Web!"), "success");
             return;
           }
         } catch (err) {
           if (err && err.aborted) {
-            showBanner(err.message || "สลับบัญชีหรือออกจากระบบระหว่างเชื่อมต่อ", "error");
+            showBanner(err.message || pickExtLang("สลับบัญชีหรือออกจากระบบระหว่างเชื่อมต่อ", "Account switched or signed out during connection"), "error");
             return;
           }
           // Next tab
         }
       }
-      showBanner("พบแท็บ Sherlink แต่ยังไม่ได้เข้าสู่ระบบ — กรุณาล็อกอินในหน้าเว็บก่อน แล้วลองอีกครั้ง", "error");
+      showBanner(
+        pickExtLang(
+          "พบแท็บ Sherlink แต่ยังไม่ได้เข้าสู่ระบบ — กรุณาล็อกอินในหน้าเว็บก่อน แล้วลองอีกครั้ง",
+          "Found a Sherlink tab, but you are not signed in — please sign in on the web first and retry"
+        ),
+        "error"
+      );
     } finally {
       els.webConnectBtn.disabled = false;
     }
@@ -1457,12 +1592,12 @@
       });
       const saved = await api.saveAuthSession(authResp, authEpoch);
       if (!saved) {
-        showBanner("สลับบัญชีหรือออกจากระบบระหว่างเข้าสู่ระบบ กรุณาลองอีกครั้ง", "error");
+        showBanner(pickExtLang("สลับบัญชีหรือออกจากระบบระหว่างเข้าสู่ระบบ กรุณาลองอีกครั้ง", "Account switched or signed out during login. Please try again."), "error");
         return;
       }
       enterSaverView({ user: authResp.user }, await api.getWorkspaceCache(), null);
     } catch (err) {
-      showBanner(err.message || "ไม่สามารถเข้าสู่ระบบได้", "error");
+      showBanner(err.message || pickExtLang("ไม่สามารถเข้าสู่ระบบได้", "Unable to sign in"), "error");
     } finally {
       els.authSubmitBtn.disabled = false;
     }
@@ -1476,7 +1611,7 @@
   async function handleDemoLogin() {
     clearBanner();
     if (!api.isLocalBackendUrl(els.backendUrlInput.value)) {
-      showBanner("บัญชีทดสอบใช้ได้เฉพาะโหมด Local Dev (localhost/127.0.0.1) เท่านั้น", "error");
+      showBanner(pickExtLang("บัญชีทดสอบใช้ได้เฉพาะโหมด Local Dev (localhost/127.0.0.1) เท่านั้น", "Demo account is only available in Local Dev mode (localhost/127.0.0.1)"), "error");
       return;
     }
     els.demoLoginBtn.disabled = true;
@@ -1489,13 +1624,16 @@
       });
       const saved = await api.saveAuthSession(authResp, authEpoch);
       if (!saved) {
-        showBanner("สลับบัญชีหรือออกจากระบบระหว่างเข้าสู่ระบบ กรุณาลองอีกครั้ง", "error");
+        showBanner(pickExtLang("สลับบัญชีหรือออกจากระบบระหว่างเข้าสู่ระบบ กรุณาลองอีกครั้ง", "Account switched or signed out during login. Please try again."), "error");
         return;
       }
       enterSaverView({ user: authResp.user }, await api.getWorkspaceCache(), null);
     } catch (err) {
       showBanner(
-        `เข้าสู่ระบบบัญชีทดสอบไม่สำเร็จ (${err.message}) — ตรวจสอบว่า Backend รันอยู่ที่ ${els.backendUrlInput.value}`,
+        pickExtLang(
+          `เข้าสู่ระบบบัญชีทดสอบไม่สำเร็จ (${err.message}) — ตรวจสอบว่า Backend รันอยู่ที่ ${els.backendUrlInput.value}`,
+          `Demo sign-in failed (${err.message}) — check that Backend is running at ${els.backendUrlInput.value}`
+        ),
         "error"
       );
     } finally {
@@ -1507,16 +1645,33 @@
     clearBanner();
     const rawToken = els.tokenLoginInput ? els.tokenLoginInput.value.trim() : "";
     if (!rawToken) {
-      showBanner("กรุณาวาง Web Access Token จากหน้าโปรไฟล์", "error");
+      showBanner(pickExtLang("กรุณาวาง Web Access Token จากหน้าโปรไฟล์", "Please paste a Web Access Token from your Profile page"), "error");
       return;
     }
     els.tokenLoginBtn.disabled = true;
     try {
-      const profile = await api.loginWithAccessToken(rawToken);
+      let profile = null;
+      let accessOnlyFallback = false;
+      try {
+        profile = await api.mintExtensionSessionFromAccessToken(rawToken);
+      } catch (mintErr) {
+        if (mintErr && (mintErr.status === 404 || mintErr.status === 405)) {
+          profile = await api.loginWithAccessToken(rawToken, "");
+          accessOnlyFallback = true;
+        } else {
+          throw mintErr;
+        }
+      }
       els.tokenLoginInput.value = "";
       enterSaverView({ user: profile }, await api.getWorkspaceCache(), null);
+      if (accessOnlyFallback) {
+        showBanner(
+          pickExtLang("เชื่อมต่อด้วย Access Token แล้ว (เซิร์ฟเวอร์ยังไม่รองรับการต่ออายุอัตโนมัติ)", "Connected with Access Token (server does not yet support auto-renewal)"),
+          "info"
+        );
+      }
     } catch (err) {
-      showBanner(err.message || "Token ไม่ถูกต้อง", "error");
+      showBanner(err.message || pickExtLang("Token ไม่ถูกต้อง", "Invalid token"), "error");
     } finally {
       els.tokenLoginBtn.disabled = false;
     }
@@ -1549,7 +1704,7 @@
       });
     } catch (err) {
       if (await shouldIgnoreErrorAfterExpiryCheck(err, startGen, startSess.accessToken)) return;
-      showBanner(`สร้างโฟลเดอร์ไม่สำเร็จ: ${err.message}`, "error");
+      showBanner(pickExtLang(`สร้างโฟลเดอร์ไม่สำเร็จ: ${err.message}`, `Failed to create folder: ${err.message}`), "error");
     } finally {
       els.createFolderBtn.disabled = false;
     }
@@ -1563,7 +1718,7 @@
     const url = els.urlInput.value.trim();
     if (!api.isSaveableHttpUrl(url)) {
       if (els.urlEditRow) els.urlEditRow.classList.remove("hidden");
-      showBanner("กรุณากรอกลิงก์ของโพสต์ที่ขึ้นต้นด้วย http:// หรือ https://", "error");
+      showBanner(pickExtLang("กรุณากรอกลิงก์ของโพสต์ที่ขึ้นต้นด้วย http:// หรือ https://", "Please enter a valid post URL starting with http:// or https://"), "error");
       return;
     }
     const socialWarn =
@@ -1645,7 +1800,7 @@
     if (isSessionStale(startGen) || !startSess.accessToken) return;
 
     els.saveItemBtn.disabled = true;
-    els.saveItemBtn.textContent = "กำลังบันทึก...";
+    els.saveItemBtn.textContent = pickExtLang("กำลังบันทึก...", "Saving...");
     try {
       const saved = await api.apiRequest("/api/items", {
         method: "POST",
@@ -1655,9 +1810,11 @@
       state.lastSavedItemId = saved.id;
       els.aiResultBox.classList.add("hidden");
       els.aiResultBox.textContent = "";
-      els.savedTitleLabel.textContent = saved.deduplicated
-        ? "ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)"
-        : "บันทึกลิงก์แล้ว";
+      const isDup = Boolean(saved.is_duplicate ?? saved.deduplicated);
+      const totalCopies = Number(saved.total_copies || (Number(saved.duplicate_count || 1) + 1));
+      els.savedTitleLabel.textContent = isDup
+        ? pickExtLang(`บันทึกซ้ำเป็นรายการใหม่แล้ว (รวม ${totalCopies} รายการ)`, `Saved as a separate copy (${totalCopies} total)`)
+        : pickExtLang("บันทึกลิงก์แล้ว", "Link saved!");
       els.savedMetaText.textContent = `${saved.platform || "web"} · ${formatDomainDisplay(saved.url || url)}`;
       els.savedResultCard.classList.remove("hidden");
       els.blockedTabCard.classList.add("hidden");
@@ -1665,7 +1822,7 @@
 
       // Optimistically update in-memory & cached recent items without blocking on a repeat GET
       const baseDupItems = state.duplicateCheckItems.length ? state.duplicateCheckItems : state.allRecentItems;
-      const mergedRecent = [saved, ...baseDupItems.filter((item) => item && item.id !== saved.id)].slice(0, 50);
+      const mergedRecent = [saved, ...baseDupItems.filter((item) => item && item.id !== saved.id)].slice(0, 500);
       renderRecentItems(mergedRecent);
       if (tags.length) {
         for (const tagName of tags) {
@@ -1685,7 +1842,7 @@
       if (err && err.aborted) {
         return;
       }
-      if (err && err.status === 401) {
+      if (err && err.status === 401 && !err.transient) {
         await handleExpiredSessionAfter401(startSess.accessToken);
         return;
       }
@@ -1703,13 +1860,13 @@
         await api.enqueueOfflineSave(payload, err.message || "offline");
         if (isSessionStale(startGen)) return;
         await refreshOfflineQueueBanner();
-        showBanner("ออฟไลน์ชั่วคราว — เก็บลิงก์เข้าคิวซิงก์อัตโนมัติเรียบร้อย", "info");
+        showBanner(pickExtLang("ออฟไลน์ชั่วคราว — เก็บลิงก์เข้าคิวซิงก์อัตโนมัติเรียบร้อย", "Temporarily offline — saved link to sync queue"), "info");
       } else {
-        showBanner(`บันทึกลิงก์ไม่สำเร็จ: ${err.message}`, "error");
+        showBanner(pickExtLang(`บันทึกลิงก์ไม่สำเร็จ: ${err.message}`, `Failed to save link: ${err.message}`), "error");
       }
     } finally {
       els.saveItemBtn.disabled = false;
-      els.saveItemBtn.textContent = "บันทึก";
+      els.saveItemBtn.textContent = pickExtLang("บันทึก", "Save");
     }
   }
 
@@ -1720,34 +1877,36 @@
     if (isSessionStale(startGen) || !startSess.accessToken) return;
     els.aiSummarizeBtn.disabled = true;
     if (els.aiSummarizeLabel) {
-      els.aiSummarizeLabel.textContent = "กำลังสรุป...";
+      els.aiSummarizeLabel.textContent = pickExtLang("กำลังสรุป...", "Summarizing...");
     } else {
-      els.aiSummarizeBtn.textContent = "กำลังสรุป...";
+      els.aiSummarizeBtn.textContent = pickExtLang("กำลังสรุป...", "Summarizing...");
     }
     try {
       const resp = await api.apiRequest("/api/ai/summarize", {
         method: "POST",
         body: {
           item_id: state.lastSavedItemId,
-          summary_language: "th",
+          summary_language: getUiLang() === "en" ? "en" : "th",
           save_to_note: false,
         },
       });
       if (isSessionStale(startGen)) return;
       const { summary, tags } = api.formatAiSummaryResponse(resp);
-      const tagsText = tags.length ? `\n\nแท็กแนะนำ: ${tags.join(", ")}` : "";
+      const tagsText = tags.length
+        ? pickExtLang(`\n\nแท็กแนะนำ: ${tags.join(", ")}`, `\n\nSuggested tags: ${tags.join(", ")}`)
+        : "";
       els.aiResultBox.textContent = `${summary}${tagsText}`.trim();
       els.aiResultBox.classList.remove("hidden");
     } catch (err) {
       if (await shouldIgnoreErrorAfterExpiryCheck(err, startGen, startSess.accessToken)) return;
-      els.aiResultBox.textContent = `ไม่สามารถสรุป AI ได้ในตอนนี้: ${err.message}`;
+      els.aiResultBox.textContent = pickExtLang(`ไม่สามารถสรุป AI ได้ในตอนนี้: ${err.message}`, `Unable to generate AI summary right now: ${err.message}`);
       els.aiResultBox.classList.remove("hidden");
     } finally {
       els.aiSummarizeBtn.disabled = false;
       if (els.aiSummarizeLabel) {
-        els.aiSummarizeLabel.textContent = "สรุปด้วย AI";
+        els.aiSummarizeLabel.textContent = pickExtLang("สรุปด้วย AI", "Summarize with AI");
       } else {
-        els.aiSummarizeBtn.textContent = "สรุปด้วย AI";
+        els.aiSummarizeBtn.textContent = pickExtLang("สรุปด้วย AI", "Summarize with AI");
       }
     }
   }
@@ -1761,12 +1920,27 @@
       els.toggleSettingsBtn.setAttribute("aria-expanded", String(!isHidden));
     });
 
+    if (els.langThBtn) {
+      els.langThBtn.addEventListener("click", () => {
+        const mod = getExtI18n();
+        if (mod && typeof mod.setLang === "function") mod.setLang("th");
+        applyExtensionLanguageUi();
+      });
+    }
+    if (els.langEnBtn) {
+      els.langEnBtn.addEventListener("click", () => {
+        const mod = getExtI18n();
+        if (mod && typeof mod.setLang === "function") mod.setLang("en");
+        applyExtensionLanguageUi();
+      });
+    }
+
     els.saveSettingsBtn.addEventListener("click", async () => {
       const savedUrl = await api.setBackendUrl(els.backendUrlInput.value);
       els.backendUrlInput.value = savedUrl;
       syncLocalDemoVisibility(savedUrl);
       void updateHealthStatus(savedUrl);
-      showBanner(`อัปเดต Backend URL เป็น ${savedUrl} แล้ว`, "info");
+      showBanner(pickExtLang(`อัปเดต Backend URL เป็น ${savedUrl} แล้ว`, `Updated Backend URL to ${savedUrl}`), "info");
     });
 
     if (els.presetCloudBtn) {
@@ -1775,7 +1949,7 @@
         els.backendUrlInput.value = savedUrl;
         syncLocalDemoVisibility(savedUrl);
         void updateHealthStatus(savedUrl);
-        showBanner("สลับไปยัง Render Production Cloud แล้ว", "info");
+        showBanner(pickExtLang("สลับไปยัง Render Production Cloud แล้ว", "Switched to Render Production Cloud"), "info");
       });
     }
 
@@ -1785,7 +1959,7 @@
         els.backendUrlInput.value = savedUrl;
         syncLocalDemoVisibility(savedUrl);
         void updateHealthStatus(savedUrl);
-        showBanner("สลับไปยัง Local Dev (127.0.0.1:8000) แล้ว", "info");
+        showBanner(pickExtLang("สลับไปยัง Local Dev (127.0.0.1:8000) แล้ว", "Switched to Local Dev (127.0.0.1:8000)"), "info");
       });
     }
 
@@ -1824,10 +1998,16 @@
         await refreshOfflineQueueBanner();
         if (isSessionStale(startGen)) return;
         void refreshRecentList(els.recentSearchInput ? els.recentSearchInput.value : "");
-        showBanner(`ซิงก์คิวออฟไลน์สำเร็จ ${res.flushed} รายการ (คงเหลือ ${res.remaining})`, "success");
+        showBanner(
+          pickExtLang(
+            `ซิงก์คิวออฟไลน์สำเร็จ ${res.flushed} รายการ (คงเหลือ ${res.remaining})`,
+            `Synced ${res.flushed} queued item(s) (${res.remaining} remaining)`
+          ),
+          "success"
+        );
       } catch (err) {
         if (await shouldIgnoreErrorAfterExpiryCheck(err, startGen, startSess.accessToken)) return;
-        showBanner(`ซิงก์คิวไม่สำเร็จ: ${err.message}`, "error");
+        showBanner(pickExtLang(`ซิงก์คิวไม่สำเร็จ: ${err.message}`, `Queue sync failed: ${err.message}`), "error");
       } finally {
         els.flushQueueBtn.disabled = false;
       }
@@ -1902,7 +2082,7 @@
         if (els.socialFeedWarningCard && !els.socialFeedWarningCard.classList.contains("hidden")) {
           if (els.saveItemBtn) {
             els.saveItemBtn.disabled = true;
-            els.saveItemBtn.textContent = "กรุณาวางลิงก์แชร์ของโพสต์ก่อนบันทึก";
+            els.saveItemBtn.textContent = pickExtLang("กรุณาวางลิงก์แชร์ของโพสต์ก่อนบันทึก", "Paste post share link before saving");
           }
         }
         return;
@@ -2047,7 +2227,23 @@
   }
 
   async function init() {
+    const i18nMod = getExtI18n();
+    if (i18nMod && typeof i18nMod.loadLang === "function") {
+      await i18nMod.loadLang();
+    }
     bindEvents();
+    applyExtensionLanguageUi();
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.onChanged && typeof chrome.storage.onChanged.addListener === "function") {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName === "local" && changes && changes.jsi_ui_lang) {
+          const next = changes.jsi_ui_lang.newValue;
+          if (i18nMod && typeof i18nMod.setLang === "function") {
+            i18nMod.setLang(next, { persist: false });
+          }
+          applyExtensionLanguageUi();
+        }
+      });
+    }
     const [session, cachedWorkspace, activeTabs] = await Promise.all([
       api.getSessionState(),
       api.getWorkspaceCache(),

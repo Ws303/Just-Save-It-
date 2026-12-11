@@ -297,15 +297,22 @@ def test_ig_style_reactions_and_batched_item_summaries(shared_db):
         {"emoji": "🧋", "count": 1},
     ]
 
-    dedup_res = client.post(
+    dup_res = client.post(
         "/api/items",
         json={"url": "https://example.com/cafe-cnx?utm_source=ig", "folder_id": ctx["shared_folder"]["id"]},
         headers={"X-User-Id": ctx["owner_id"]},
     )
-    assert dedup_res.status_code == 201
-    assert dedup_res.json()["deduplicated"] is True
-    assert dedup_res.json()["comment_count"] == 1
-    assert dedup_res.json()["reaction_summary"] == [
+    assert dup_res.status_code == 201
+    assert dup_res.json()["id"] != iid
+    assert dup_res.json()["deduplicated"] is False
+    assert dup_res.json()["is_duplicate"] is True
+    assert dup_res.json()["comment_count"] == 0
+    assert dup_res.json()["reaction_summary"] == []
+
+    orig_get = client.get(f"/api/items/{iid}", headers={"X-User-Id": ctx["owner_id"]})
+    assert orig_get.status_code == 200
+    assert orig_get.json()["comment_count"] == 1
+    assert orig_get.json()["reaction_summary"] == [
         {"emoji": "❤️", "count": 2},
         {"emoji": "🧋", "count": 1},
     ]
@@ -365,15 +372,21 @@ def test_private_inbox_engagement_allowed_and_moved_item_blocks_collaborators(sh
         assert patch_res.json()["comment_count"] == 1
         assert patch_res.json()["reaction_summary"] == [{"emoji": "❤️", "count": 1}]
 
-        dedup_res = client.post(
+        dup_res = client.post(
             "/api/items",
             json={"url": item_res.json()["url"], "folder_id": ctx["private_folder"]["id"] if target_id == ctx["private_item"]["id"] else None},
             headers={"X-User-Id": ctx["owner_id"]},
         )
-        assert dedup_res.status_code == 201
-        assert dedup_res.json()["deduplicated"] is True
-        assert dedup_res.json()["comment_count"] == 1
-        assert dedup_res.json()["reaction_summary"] == [{"emoji": "❤️", "count": 1}]
+        assert dup_res.status_code == 201
+        assert dup_res.json()["id"] != target_id
+        assert dup_res.json()["deduplicated"] is False
+        assert dup_res.json()["is_duplicate"] is True
+        assert dup_res.json()["comment_count"] == 0
+
+        orig_item_res = client.get(f"/api/items/{target_id}", headers={"X-User-Id": ctx["owner_id"]})
+        assert orig_item_res.status_code == 200
+        assert orig_item_res.json()["comment_count"] == 1
+        assert orig_item_res.json()["reaction_summary"] == [{"emoji": "❤️", "count": 1}]
 
         # Clean up comment & reaction
         del_res = client.delete(

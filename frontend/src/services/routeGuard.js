@@ -145,7 +145,7 @@ export function guardNavigation({
     };
   }
 
-  const authenticated = hasValidSession(state, nowMs);
+  const authenticated = hasRefreshableSession(state, nowMs);
   const needsAuth = isProtectedScreen(nextScreen) || isProtectedViewport(nextViewport);
 
   const fallbackViewport = nextViewport === "extension" ? "mobile" : nextViewport;
@@ -194,6 +194,7 @@ export function handleSupabaseAuthChange(
     applyAuthenticatedSession,
     hydrateOnceIfNeeded,
     completePostAuthNavigation,
+    syncSdkSession,
   }
 ) {
   const state = getState();
@@ -207,11 +208,21 @@ export function handleSupabaseAuthChange(
   }
   if (session?.access_token) {
     if (state?.api) state.api.authProvider = "supabase";
+    const curToken = String(state?.api?.bearerToken || "").trim();
+    const curExp = Number(decodeJwtPayload(curToken)?.exp || 0);
+    const nextExp = Number(claims?.exp || decodeJwtPayload(session.access_token)?.exp || 0);
+    const curSub = String(decodeJwtPayload(curToken)?.sub || state?.data?.user?.id || "").trim();
+    const nextSub = String(claims?.sub || decodeJwtPayload(session.access_token)?.sub || user?.id || "").trim();
+    const keepNewerStoreToken =
+      Boolean(curToken && state?.api?.refreshToken && curExp && nextExp && curExp > nextExp && (!curSub || !nextSub || curSub === nextSub));
+    if (keepNewerStoreToken && typeof syncSdkSession === "function") {
+      syncSdkSession({ accessToken: curToken, refreshToken: state.api.refreshToken });
+    }
     applyAuthenticatedSession({
       user,
-      accessToken: session.access_token,
-      refreshToken: session.refresh_token || "",
-      claims,
+      accessToken: keepNewerStoreToken ? curToken : session.access_token,
+      refreshToken: keepNewerStoreToken ? state.api.refreshToken : session.refresh_token || "",
+      claims: keepNewerStoreToken ? state.api.jwtClaims || claims : claims,
     });
     hydrateOnceIfNeeded();
     if (["login", "emailLogin", "checkEmail"].includes(state?.ui?.screen)) {

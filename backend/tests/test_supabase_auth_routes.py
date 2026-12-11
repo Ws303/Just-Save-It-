@@ -145,3 +145,56 @@ def test_asymmetric_es256_jwks_verification_and_me_claims(monkeypatch):
         algorithm="none",
     )
     assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {alg_none_token}"}).status_code == 401
+
+
+def test_s3b_verify_supabase_jwt_returns_503_on_transient_jwks_and_get_user_timeout(monkeypatch, isolated_db):
+    """S1/S3b: verify_supabase_jwt returns 503 (never 401) when JWKS & get_user both fail transiently."""
+    from jwt.exceptions import PyJWKClientError
+
+    supabase_url = "https://qztscahszlgahsptycvc.supabase.co"
+    monkeypatch.setenv("SUPABASE_URL", supabase_url)
+    monkeypatch.delenv("SUPABASE_JWT_SECRET", raising=False)
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "srv-live-key")
+    monkeypatch.setattr(auth_dep, "is_supabase_configured", lambda: True)
+
+    class _FailingJWKClient:
+        def get_signing_key_from_jwt(self, _token: str):
+            raise PyJWKClientError("JWKS endpoint timeout")
+
+    monkeypatch.setattr(auth_dep, "_get_jwk_client", lambda _url: _FailingJWKClient())
+
+    private_key, _ = _generate_es256_jwk_pair()
+    now = datetime.now(timezone.utc)
+    es256_tok = jwt.encode(
+        {
+            "iss": f"{supabase_url}/auth/v1",
+            "sub": str(uuid.uuid4()),
+            "aud": "authenticated",
+            "exp": int((now + timedelta(minutes=30)).timestamp()),
+            "iat": int(now.timestamp()),
+            "email": "transient@example.com",
+            "role": "authenticated",
+        },
+        private_key,
+        algorithm="ES256",
+        headers={"kid": "test-es256-kid-1"},
+    )
+
+    class _TimeoutAuth:
+        def get_user(self, _token):
+            raise TimeoutError("Supabase auth timed out")
+
+    isolated_db.auth = _TimeoutAuth()
+    res_503 = client.get("/api/auth/me", headers={"Authorization": f"Bearer {es256_tok}"})
+    assert res_503.status_code == 503
+
+    class _RejectAuth:
+        def get_user(self, _token):
+            err = RuntimeError("invalid JWT signature")
+            err.status_code = 401
+            raise err
+
+    isolated_db.auth = _RejectAuth()
+    res_401 = client.get("/api/auth/me", headers={"Authorization": f"Bearer {es256_tok}"})
+    assert res_401.status_code == 401
+

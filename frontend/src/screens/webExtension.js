@@ -3,7 +3,7 @@
  * + E1 Browser Extension Quick Save Popup (51:248).
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { getAvatarInitial, pickLang, t } from "../i18n/index.js";
+import { getAvatarInitial, pickLang, t, localizeSystemFolderName } from "../i18n/index.js";
 import {
   canEditItemContent,
   filterLinks,
@@ -83,7 +83,7 @@ function renderDesktopFolderCard(folder, allLinks, activeFolderId, options = {})
   const isSharedNonOwner =
     !isWatchLater && Boolean(folder?.role && String(folder.role).trim().toLowerCase() !== "owner");
   const shareLabel = isWatchLater
-    ? "ยังไม่จัดหมวด"
+    ? pickLang("ยังไม่จัดหมวด", "Uncategorized")
     : folder.sharedCount > 0
       ? pickLang(`แชร์ ${folder.sharedCount} คน`, `Shared with ${folder.sharedCount}`)
       : isSharedNonOwner
@@ -95,7 +95,7 @@ function renderDesktopFolderCard(folder, allLinks, activeFolderId, options = {})
     <div class="pc-folder-card figma-style ${selected ? "active" : ""}" ${clickAttr} role="button" tabindex="0">
       <div class="pc-folder-info">
         <div class="pc-folder-info-text">
-          <strong>${escHtml(folder.name)}</strong>
+          <strong>${escHtml(localizeSystemFolderName(folder.name, { asWatchLater: true }))}</strong>
           <span>${count} ${escHtml(pickLang("รายการ", "items"))}</span>
           <span class="pc-folder-share-tag">${escHtml(shareLabel)}</span>
         </div>
@@ -179,7 +179,7 @@ function renderDesktopLinkDetail(state) {
   const idx = Math.max(0, navIds.indexOf(item.id));
   const isSeen = item.status === "read";
   const canEdit = canEditItemContent(item, state.data.folders, state.data.user?.id);
-  const folderLabel = ui.detailContextLabel || folder?.name || pickLang("ยังไม่จัดหมวด", "Uncategorized");
+  const folderLabel = ui.detailContextLabel || (folder?.name ? localizeSystemFolderName(folder.name, { asWatchLater: true }) : pickLang("ยังไม่จัดหมวด", "Uncategorized"));
 
   return `
     <div class="pc-detail-head-bar">
@@ -913,10 +913,10 @@ export function renderWebView(state) {
 export function renderExtensionPopup(state) {
   const draft = state.ui.extensionDraft || {
     url: "https://www.tiktok.com/@minimal.ari/video/74009911",
-    title: "คาเฟ่สายมินิมอลอารีย์",
+    title: pickLang("คาเฟ่สายมินิมอลอารีย์", "Minimalist Cafe in Ari"),
     domain: "tiktok.com",
     folderId: state.data.folders[0]?.id,
-    tags: ["#คาเฟ่"],
+    tags: [pickLang("#คาเฟ่", "#cafe")],
     note: "",
     reminder: "",
   };
@@ -955,7 +955,7 @@ export function renderExtensionPopup(state) {
             .map(
               (f) => `
             <button type="button" class="filter-chip ${draft.folderId === f.id ? "active-dark" : ""}" style="height:34px;font-size:12.5px;" data-ext-folder="${escHtml(f.id)}">
-              ${escHtml(f.name)}
+              ${escHtml(localizeSystemFolderName(f.name, { asWatchLater: true }))}
             </button>`
             )
             .join("")}

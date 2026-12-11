@@ -6,29 +6,58 @@
  * - Spec 2B Reminder Bottom Sheet: 319:5142 + compact recurrence row (once / every_n_days)
  */
 import { icons, escHtml, safeHrefUrl, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { getAvatarInitial, getLang, pickLang, t } from "../i18n/index.js";
+import { getAvatarInitial, getLang, pickLang, t, localizeSystemFolderName } from "../i18n/index.js";
 import { QUICK_REACTION_EMOJIS, EMOJI_PICKER_CATEGORIES } from "../data/emojiCatalog.js";
 import {
   getFolderById,
   getLinkById,
   buildMonthCalendarDays,
   formatPlatformDisplayName,
-  findDuplicateLinkInCollection,
+  findDuplicateLinkItems,
   canEditItemContent,
 } from "../state/store.js";
 
-export function renderDuplicateUrlWarningBanner(rawUrl, links = [], folders = []) {
-  const dup = findDuplicateLinkInCollection(rawUrl, links);
-  if (!dup) return "";
-  const folderName = (folders || []).find((f) => f.id === dup.folderId)?.name || pickLang("รวมไว้ดูทีหลัง", "Watch Later");
-  const dupTitle = formatCardDisplayTitle(dup);
+export function renderDuplicateUrlWarningBanner(rawUrl, links = [], folders = [], previewDup = null) {
+  const localMatches = findDuplicateLinkItems(rawUrl, links);
+  const previewItems = Array.isArray(previewDup?.existingItems) ? previewDup.existingItems : [];
+  const previewCount = Number(previewDup?.existingCount || previewItems.length || 0);
+  const byId = new Map();
+  for (const item of [...localMatches, ...previewItems]) {
+    if (item && item.id && !byId.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+  const merged = [...byId.values()];
+  const totalCount = Math.max(merged.length, localMatches.length, previewCount);
+  if (totalCount <= 0) return "";
+  const primary = merged[0] || localMatches[0] || previewItems[0] || null;
+  const folderId = primary?.folderId ?? primary?.folder_id ?? null;
+  const folderName =
+    primary?.folder_name ||
+    (folders || []).find((f) => f.id === folderId)?.name ||
+    pickLang("รวมไว้ดูทีหลัง", "Watch Later");
+  const dupTitle =
+    (primary
+      ? primary.title && !primary.url
+        ? String(primary.title)
+        : formatCardDisplayTitle(primary)
+      : "") || String(rawUrl || "").trim();
+  const detailText = primary
+    ? pickLang(
+        `พบในคลังแล้ว ${totalCount} รายการ (${dupTitle} · ${folderName}) — หากกดบันทึกต่อจะสร้างเป็นอีกรายการแยกกัน`,
+        `Already saved ${totalCount} time(s) (${dupTitle} · ${folderName}) — saving again will create a separate item`
+      )
+    : pickLang(
+        `พบในคลังแล้ว ${totalCount} รายการ — หากกดบันทึกต่อจะสร้างเป็นอีกรายการแยกกัน`,
+        `Already saved ${totalCount} time(s) — saving again will create a separate item`
+      );
   return `
     <div class="dup-warning-box" role="status">
       <div class="dup-warning-head">
         ${icons.alertTriangle(15)}
         <span>${escHtml(pickLang("ลิงก์นี้เคยบันทึกไว้แล้ว", "Link already saved"))}</span>
       </div>
-      <p class="dup-warning-body">${escHtml(pickLang(`พบในคลัง: ${dupTitle} · ${folderName} (หากกดบันทึกจะอัปเดตขึ้นมาอยู่ด้านบน)`, `Found in library: ${dupTitle} · ${folderName} (Saving will move it to the top)`))}</p>
+      <p class="dup-warning-body">${escHtml(detailText)}</p>
     </div>
   `;
 }
@@ -171,9 +200,9 @@ export function getPreviewMediaImages(item) {
             )
         ),
     ];
-    return filtered;
+    return filtered.slice(0, 5);
   }
-  return deduped;
+  return deduped.slice(0, 5);
 }
 
 const FB_STATS_SEG_RE =
@@ -920,7 +949,7 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
       <div class="${posterBoxClass}" data-node-id="319:6103">
         ${
           singleCover
-            ? `<img class="figma-preview-img" src="${escHtml(singleCover)}" alt="${escHtml(item?.title || "")}" />`
+            ? `<img class="figma-preview-img" src="${escHtml(singleCover)}" alt="${escHtml(item?.title || "")}" referrerpolicy="no-referrer" />`
             : `<div class="figma-preview-video-poster"></div>`
         }
         <button
@@ -951,6 +980,7 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
           class="figma-preview-img is-zoomable"
           src="${escHtml(currentSrc)}"
           alt="${escHtml(item?.title || "")}"
+          referrerpolicy="no-referrer"
           data-action="open-image-lightbox"
           data-slide-img="1"
           data-item-id="${escHtml(item?.id || "")}"
@@ -1017,15 +1047,27 @@ export function renderRichPreviewBox(item, uiState = {}, options = {}) {
 
   // Case 3: Single cover image
   if (singleCover) {
+    const safeOrigUrl = safeHrefUrl(item?.url);
     return `
       <div class="${baseBoxClass} has-media" data-node-id="319:6103">
         <img
           class="figma-preview-img is-zoomable"
           src="${escHtml(singleCover)}"
           alt="${escHtml(item?.title || "")}"
+          referrerpolicy="no-referrer"
           data-action="open-image-lightbox"
+          data-slide-img="1"
+          data-item-id="${escHtml(item?.id || "")}"
           title="${escHtml(pickLang("แตะเพื่อขยายเต็มจอ", "Tap to zoom"))}"
         />
+        <div class="figma-slide-fallback" data-slide-fallback="1" hidden>
+          <span>${escHtml(pickLang("ไม่สามารถโหลดรูปภาพนี้ได้", "Unable to load this image"))}</span>
+          ${
+            safeOrigUrl
+              ? `<a href="${escHtml(safeOrigUrl)}" target="_blank" rel="noopener noreferrer">${escHtml(pickLang("เปิดดูในโพสต์ต้นฉบับ ↗", "Open in original post ↗"))}</a>`
+              : ""
+          }
+        </div>
         <button
           type="button"
           class="figma-preview-zoom-btn"
@@ -1101,6 +1143,7 @@ export function renderLinkDetailModals(state, item) {
               class="figma-lightbox-img"
               src="${escHtml(currentSrc)}"
               alt="${escHtml(item?.title || "")}"
+              referrerpolicy="no-referrer"
               data-slide-img="1"
               data-item-id="${escHtml(item?.id || "")}"
             />
@@ -1348,7 +1391,7 @@ function formatEngagementRelativeTime(iso) {
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 30) return pickLang(`${diffDay} วันที่แล้ว`, `${diffDay}d ago`);
   try {
-    return dt.toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+    return dt.toLocaleDateString(getLang() === "en" ? "en-US" : "th-TH", { day: "numeric", month: "short" });
   } catch {
     return String(iso).slice(0, 10);
   }
@@ -1619,7 +1662,9 @@ export function renderLinkDetailScreen(state) {
   const isSeen = item.status === "read";
   const canEdit = canEditItemContent(item, state.data.folders, state.data.user?.id);
   const backTarget = state.ui.prevScreen === "folderDetail" ? "folderDetail" : "home";
-  const sourceLabel = state.ui.detailContextLabel || (folder?.name ? folder.name : pickLang("บันทึกล่าสุด", "Recently saved"));
+  const sourceLabel =
+    state.ui.detailContextLabel ||
+    (folder?.name ? localizeSystemFolderName(folder.name, { asWatchLater: true }) : pickLang("บันทึกล่าสุด", "Recently saved"));
   const { displayTitle } = formatPostDetailTitleAndDesc(item);
 
   return `
@@ -1685,7 +1730,7 @@ export function renderLinkDetailScreen(state) {
             }
           </div>
           <p class="figma-detail-post-meta">
-            ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(item.savedAgo || pickLang("เมื่อสักครู่", "Just now"))} · ${escHtml(folder?.name || pickLang("ทั่วไป", "General"))}${item.isPinned ? escHtml(pickLang(" · ปักหมุดแล้ว", " · Pinned")) : ""}
+            ${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")} · ${escHtml(item.savedAgo || pickLang("เมื่อสักครู่", "Just now"))} · ${escHtml(folder?.name ? localizeSystemFolderName(folder.name, { asWatchLater: true }) : pickLang("ทั่วไป", "General"))}${item.isPinned ? escHtml(pickLang(" · ปักหมุดแล้ว", " · Pinned")) : ""}
           </p>
         </div>
 
@@ -1854,7 +1899,7 @@ export function renderSavedPreviewScreen(state) {
             <h2 class="figma-detail-post-title-link" style="text-decoration:none;cursor:pointer;" data-open-link="${escHtml(item.id)}">
               ${escHtml(displayTitle)}
             </h2>
-            <p class="figma-detail-post-meta">${escHtml(formatPlatformDisplayName(item.platform, item.url))} · ${escHtml(pickLang("โฟลเดอร์", "Folder "))}${escHtml(folder?.name || pickLang("ทั่วไป", "General"))}</p>
+            <p class="figma-detail-post-meta">${escHtml(formatPlatformDisplayName(item.platform, item.url))} · ${escHtml(pickLang("โฟลเดอร์", "Folder "))}${escHtml(folder?.name ? localizeSystemFolderName(folder.name, { asWatchLater: true }) : pickLang("ทั่วไป", "General"))}</p>
           </div>
 
           ${renderOriginalDescriptionBlock(item, state.ui)}
@@ -1928,7 +1973,7 @@ function renderExternalShareSheet(state, sheet) {
           </div>
         </div>
 
-        <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders)}</div>
+        <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders, { existingCount: d.existingCount, existingItems: d.existingItems })}</div>
 
         <div class="figma-sheet-field">
           <span class="figma-sheet-label">${escHtml(pickLang("โฟลเดอร์", "Folder"))}</span>
@@ -1946,7 +1991,7 @@ function renderExternalShareSheet(state, sheet) {
                     type="button"
                     class="figma-pill-choice ${selected ? "selected" : ""}"
                     data-select-save-folder="${escHtml(f.id)}"
-                  >${escHtml(f.name)}</button>`;
+                  >${escHtml(localizeSystemFolderName(f.name, { asWatchLater: true }))}</button>`;
               })
               .join("")}
             <button type="button" class="figma-pill-choice" data-action="open-create-folder-sheet">${escHtml(pickLang("+ ใหม่", "+ New"))}</button>
@@ -2087,7 +2132,7 @@ export function renderSaveAndReminderSheets(state) {
                   ${escHtml(pickLang("วางลิงก์", "Paste link"))}
                 </button>
               </div>
-              <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders)}</div>
+              <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders, { existingCount: d.existingCount, existingItems: d.existingItems })}</div>
             </div>
 
             <div class="figma-sheet-field">
@@ -2098,7 +2143,7 @@ export function renderSaveAndReminderSheets(state) {
                 data-action="open-folder-picker-sheet"
               >
                 <span class="${selectedFolder ? "has-value" : "placeholder"}">
-                  ${selectedFolder ? escHtml(selectedFolder.name) : escHtml(pickLang("ยังไม่เลือกโฟลเดอร์", "No folder selected"))}
+                  ${selectedFolder ? escHtml(localizeSystemFolderName(selectedFolder.name, { asWatchLater: true })) : escHtml(pickLang("ยังไม่เลือกโฟลเดอร์", "No folder selected"))}
                 </span>
                 <span class="caret">⌄</span>
               </button>

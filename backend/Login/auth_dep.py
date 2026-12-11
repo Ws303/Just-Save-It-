@@ -227,6 +227,32 @@ def is_dev_bypass_enabled() -> bool:
     return env == "development" and bypass == "true"
 
 
+def _is_explicit_invalid_jwt_error(exc: Exception) -> bool:
+    """Return True only when Supabase explicitly rejects the JWT (401/403/invalid/expired)."""
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return False
+    status_code = getattr(exc, "status", None) or getattr(exc, "status_code", None)
+    if status_code is not None:
+        try:
+            code_int = int(status_code)
+            if code_int in (401, 403):
+                return True
+            if code_int in (408, 429) or code_int >= 500:
+                return False
+        except (TypeError, ValueError):
+            pass
+    msg = str(exc).lower()
+    if any(
+        tok in msg
+        for tok in ("timeout", "timed out", "connect", "connection", "network", "unavailable", "500", "502", "503", "504", "429")
+    ):
+        return False
+    return any(
+        tok in msg
+        for tok in ("invalid jwt", "invalid token", "expired", "signature", "bad_jwt", "user from sub claim", "unauthorized", "401", "403")
+    )
+
+
 def verify_supabase_jwt(token: str) -> Dict[str, Any]:
     """Verify a Supabase or local-dev JWT signature, expiry, audience, and subject."""
     clean_token = (token or "").strip()
@@ -337,6 +363,11 @@ def verify_supabase_jwt(token: str) -> Dict[str, Any]:
             raise
         except Exception as exc:
             logger.warning("Supabase auth.get_user verification failed: %s", exc)
+            if not _is_explicit_invalid_jwt_error(exc):
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Authentication service temporarily unavailable.",
+                ) from exc
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

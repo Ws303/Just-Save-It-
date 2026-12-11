@@ -1649,21 +1649,31 @@ export function normalizeUrlForDuplicateCheck(rawUrl: string): string {
   return `${scheme}://${authority}${path}?${kept.join("&")}`;
 }
 
-export function findDuplicateLinkItem(
+export function findDuplicateLinkItems<
+  T extends { id: string; url: string; canonical_url?: string | null; title?: string | null; folder_id?: string | null },
+>(
   rawUrl: string,
-  items: ReadonlyArray<{ id: string; url: string; canonical_url?: string | null; title?: string; folder_id?: string | null }>,
-): (typeof items)[number] | null {
+  items: ReadonlyArray<T>,
+): { count: number; items: T[] } {
   const target = normalizeUrlForDuplicateCheck(rawUrl);
-  if (!target || !/^https?:\/\//i.test(target)) return null;
+  if (!target || !/^https?:\/\//i.test(target)) return { count: 0, items: [] };
+  const matched: T[] = [];
   for (const item of items || []) {
     if (!item) continue;
     const itemNorm = normalizeUrlForDuplicateCheck(item.url || "");
     const canonNorm = item.canonical_url ? normalizeUrlForDuplicateCheck(item.canonical_url) : "";
     if (itemNorm === target || (canonNorm && canonNorm === target)) {
-      return item;
+      matched.push(item);
     }
   }
-  return null;
+  return { count: matched.length, items: matched };
+}
+
+export function findDuplicateLinkItem(
+  rawUrl: string,
+  items: ReadonlyArray<{ id: string; url: string; canonical_url?: string | null; title?: string; folder_id?: string | null }>,
+): (typeof items)[number] | null {
+  return findDuplicateLinkItems(rawUrl, items).items[0] || null;
 }
 
 export function canPinMobileItem(

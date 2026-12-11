@@ -222,3 +222,218 @@ test("H8: Viewer cannot see edit/delete/AI controls in Web Mobile, Web Desktop, 
   assert.doesNotMatch(menuHtml, /data-confirm-delete-post=/);
   assert.doesNotMatch(menuHtml, /data-open-move-folder=/);
 });
+
+test("S2/S3a/S3b: hydrateWorkspace preserves session on transient 503 refresh, guardNavigation honors refreshable session, logout uses scope=local, and home renders 75 links", async () => {
+  const { guardNavigation } = await import("../src/services/routeGuard.js");
+  const { supabaseAuth, __setSupabaseClientForTests } = await import("../src/services/supabaseAuth.js");
+  const { renderHomeLinksSectionInner } = await import("../src/screens/home.js");
+
+  const origFetch = globalThis.fetch;
+  const snapshot = structuredClone({
+    api: store.state.api,
+    user: store.state.data.user,
+    links: store.state.data.links,
+    folders: store.state.data.folders,
+    ui: store.state.ui,
+  });
+
+  try {
+    // 1. hydrateWorkspace() preserves session when refresh fails transiently (503)
+    store.state.api.mode = "live";
+    store.state.api.authProvider = "backend";
+    store.state.api.baseUrl = "http://127.0.0.1:8000";
+    store.state.api.bearerToken = "expired-jwt-s3b";
+    store.state.api.refreshToken = "valid-rt-s3b";
+    store.state.ui.authGuardEnabled = true;
+    store.state.ui.screen = "home";
+    store.state.data.user = { id: "usr-s3b", email: "s3b@example.com", displayName: "May", isAuthenticated: true };
+    store.state.data.links = [{ id: "cached-1", url: "https://example.com/1", title: "Cached", tags: [] }];
+
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith("/api/auth/refresh")) return mkResp(503, { detail: "Cold start" });
+      return mkResp(401, { detail: "Expired" });
+    };
+    const hydRes = await apiClient.hydrateWorkspace();
+    assert.equal(hydRes.ok, false);
+    assert.equal(hydRes.transientAuthError, true);
+    assert.equal(store.state.data.user.isAuthenticated, true, "Transient refresh failure must NOT clear session");
+    assert.equal(store.state.data.links.length, 1, "Cached workspace links must remain intact");
+
+    // 2. guardNavigation allows protected screen when JWT is expired but refreshToken is present
+    const hdr = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+    const pay = Buffer.from(
+      JSON.stringify({ sub: "usr-s3b", exp: Math.floor(Date.now() / 1000) - 120 }),
+    ).toString("base64url");
+    const expiredJwt = `${hdr}.${pay}.sig`;
+    const navRes = guardNavigation({
+      targetScreen: "home",
+      targetViewport: "mobile",
+      state: {
+        api: { mode: "live", authProvider: "backend", bearerToken: expiredJwt, refreshToken: "rt-live" },
+        data: { user: { id: "usr-s3b", isAuthenticated: true } },
+        ui: { authGuardEnabled: true, screen: "home" },
+      },
+    });
+    assert.equal(navRes.allowed, true, "guardNavigation must allow refreshable session during cold-start refresh");
+
+    // 3. supabaseAuth.signOut calls { scope: "local" } and GoTrue /logout?scope=local, and client init deduplicates
+    const seenSignOutOpts = [];
+    const seenLogoutFetch = [];
+    __setSupabaseClientForTests({
+      auth: {
+        async signOut(opts) {
+          seenSignOutOpts.push(opts);
+          return { error: null };
+        },
+      },
+    });
+    globalThis.fetch = async (url) => {
+      seenLogoutFetch.push(String(url));
+      return mkResp(204, null);
+    };
+    await supabaseAuth.signOut({ supabaseUrl: "https://demo.supabase.co", supabaseAnonKey: "anon" }, "tok-local-1");
+    assert.deepEqual(seenSignOutOpts, [{ scope: "local" }]);
+    assert.ok(seenLogoutFetch.some((u) => u.endsWith("/auth/v1/logout?scope=local")));
+
+    const authSrc = fs.readFileSync(path.join(repoRoot, "frontend", "src", "services", "supabaseAuth.js"), "utf8");
+    assert.match(authSrc, /_clientInitPromise/);
+
+    // 3b. supabaseAuth.refreshSession syncs SDK via setSession when store holds newer token without double-rotating
+    const olderJwt = `${hdr}.${Buffer.from(JSON.stringify({ sub: "usr-s3b", exp: Math.floor(Date.now() / 1000) + 10 })).toString("base64url")}.sig`;
+    const newerJwt = `${hdr}.${Buffer.from(JSON.stringify({ sub: "usr-s3b", exp: Math.floor(Date.now() / 1000) + 1800 })).toString("base64url")}.sig`;
+    const expiredNewerJwt = `${hdr}.${Buffer.from(JSON.stringify({ sub: "usr-s3b", exp: Math.floor(Date.now() / 1000) + 30 })).toString("base64url")}.sig`;
+    const setSessionCalls = [];
+    const refreshArgs = [];
+    __setSupabaseClientForTests({
+      auth: {
+        async getSession() {
+          return { data: { session: { access_token: olderJwt, refresh_token: "rt-old-1", user: { id: "usr-s3b" } } } };
+        },
+        async setSession(payload) {
+          setSessionCalls.push(payload);
+          if (payload.access_token === expiredNewerJwt) {
+            return {
+              data: { session: { access_token: newerJwt, refresh_token: "rt-rotated-3", user: { id: "usr-s3b" } } },
+              error: null,
+            };
+          }
+          return { data: { session: payload }, error: null };
+        },
+        async refreshSession(...args) {
+          refreshArgs.push(args);
+          return { data: null, error: { message: "must not double-rotate", status: 400 } };
+        },
+      },
+    });
+    const syncRefRes = await supabaseAuth.refreshSession({}, "rt-new-2", newerJwt);
+    assert.equal(syncRefRes.ok, true);
+    assert.equal(syncRefRes.data.access_token, newerJwt);
+    assert.equal(refreshArgs.length, 0, "Fresh synced session must be returned directly without extra refresh");
+
+    const rotatedSetRes = await supabaseAuth.refreshSession({}, "rt-new-2", expiredNewerJwt);
+    assert.equal(rotatedSetRes.ok, true);
+    assert.equal(rotatedSetRes.data.refresh_token, "rt-rotated-3");
+    assert.equal(refreshArgs.length, 0, "setSession rotation result must be returned without re-submitting spent RT");
+
+    // 3c. extension/api.js cross-context refresh lock adopts peer rotation and marks transient 503 errors
+    const extMap = new Map();
+    const extChrome = {
+      runtime: { lastError: null },
+      storage: {
+        local: {
+          get(keys, cb) {
+            const out = {};
+            for (const k of Array.isArray(keys) ? keys : [keys]) if (extMap.has(k)) out[k] = extMap.get(k);
+            cb(out);
+          },
+          set(vals, cb) {
+            for (const [k, v] of Object.entries(vals || {})) extMap.set(k, structuredClone(v));
+            if (cb) cb();
+          },
+          remove(keys, cb) {
+            for (const k of Array.isArray(keys) ? keys : [keys]) extMap.delete(k);
+            if (cb) cb();
+          },
+        },
+      },
+    };
+    const extApiCode = fs.readFileSync(path.join(repoRoot, "extension", "api.js"), "utf8");
+    let extRefreshCount = 0;
+    let forceItems401 = false;
+    const extSb = {
+      globalThis: {},
+      chrome: extChrome,
+      URL,
+      Date,
+      Math,
+      console,
+      setTimeout,
+      clearTimeout,
+      fetch: async (url) => {
+        if (String(url).endsWith("/api/auth/refresh")) {
+          extRefreshCount += 1;
+          return mkResp(503, { detail: "Cold start" });
+        }
+        if (forceItems401) {
+          return mkResp(401, { detail: "Expired" });
+        }
+        return extMap.get("jsi_access_token") === "tok-rotated-peer"
+          ? mkResp(200, { ok: true })
+          : mkResp(401, { detail: "Expired" });
+      },
+    };
+    extSb.globalThis = extSb;
+    extSb.self = extSb;
+    vm.runInNewContext(extApiCode, extSb, { filename: "extension/api.js" });
+    await extSb.JustSaveItApi.saveAuthSession({
+      access_token: "tok-lock-1",
+      refresh_token: "rt-lock-1",
+      user: { id: "u-lock", email: "lock@example.com" },
+    });
+    // Peer context holds active lock and rotates token while we wait
+    extMap.set(extSb.JustSaveItApi.STORAGE_KEYS.REFRESH_LOCK, {
+      owner: "peer-bg",
+      expiresAt: Date.now() + 10000,
+    });
+    setTimeout(() => {
+      extMap.set("jsi_access_token", "tok-rotated-peer");
+      extMap.set("jsi_refresh_token", "rt-rotated-peer");
+      extMap.delete(extSb.JustSaveItApi.STORAGE_KEYS.REFRESH_LOCK);
+    }, 60);
+    const adoptedRes = await extSb.JustSaveItApi.apiRequest("/api/items");
+    assert.equal(adoptedRes.ok, true);
+    assert.equal(extRefreshCount, 0, "Must adopt peer's rotated token instead of racing RT_1");
+
+    // Transient 503 refresh propagates err.transient === true and err.status === 503 without clearing session
+    forceItems401 = true;
+    await assert.rejects(
+      () => extSb.JustSaveItApi.apiRequest("/api/items"),
+      (err) => err && err.transient === true && err.status === 503,
+    );
+    assert.equal((await extSb.JustSaveItApi.getSessionState()).accessToken, "tok-rotated-peer");
+
+    // 4. Mobile Web home.js renders all 75 links on "all" filter without .slice(0, 2) truncation
+    const manyLinks = Array.from({ length: 75 }, (_, i) => ({
+      id: `lnk-${i + 1}`,
+      url: `https://example.com/${i + 1}`,
+      title: `Saved Item #${i + 1}`,
+      status: "unread",
+      tags: [],
+    }));
+    const homeHtml = renderHomeLinksSectionInner({
+      data: { links: manyLinks },
+      ui: { homeSearch: "", homeFilter: "all", showAllHomeLinks: false },
+    });
+    const cardMatches = homeHtml.match(/data-link-card="lnk-\d+"/g) || [];
+    assert.equal(cardMatches.length, 75, "Web Home 'all' filter must render all 75 links without truncation");
+    assert.match(homeHtml, /75\s+(?:รายการ|items)/);
+  } finally {
+    __setSupabaseClientForTests(null);
+    globalThis.fetch = origFetch;
+    store.state.api = snapshot.api;
+    store.state.data.user = snapshot.user;
+    store.state.data.links = snapshot.links;
+    store.state.folders = snapshot.folders;
+    store.state.ui = snapshot.ui;
+  }
+});

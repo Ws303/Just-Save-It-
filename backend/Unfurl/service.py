@@ -177,21 +177,33 @@ def _resolve_media_with_existing(
         return existing_cover, list(existing_media), True
     if (
         platform in ("instagram", "facebook")
-        and not force_refresh
         and existing_media
+        and (not force_refresh or (len(candidate_media) <= 1 and len(existing_media) > 1))
     ):
-        lead = candidate_cover or existing_cover
+        stored_existing_lead = (
+            existing_cover
+            if existing_cover and "/storage/v1/object/" in existing_cover
+            else next((u for u in existing_media if u and "/storage/v1/object/" in u), None)
+        )
+        lead = (stored_existing_lead if force_refresh else None) or candidate_cover or existing_cover
         candidate_asset_keys = {_image_asset_dedup_key(u) for u in candidate_media if u}
         if candidate_cover:
             candidate_asset_keys.add(_image_asset_dedup_key(candidate_cover))
+        if lead:
+            candidate_asset_keys.add(_image_asset_dedup_key(lead))
         extras: List[str] = []
+        seen_extra_keys = set()
         for u in existing_media[1:]:
             if not u or u == lead:
                 continue
-            if _image_asset_dedup_key(u) in candidate_asset_keys:
+            key = _image_asset_dedup_key(u)
+            if key in candidate_asset_keys and not (force_refresh and "/storage/v1/object/" in u):
                 continue
             if _is_cropped_meta_image_url(u) or "lookaside.fbsbx.com" in u.lower():
                 continue
+            if key in seen_extra_keys:
+                continue
+            seen_extra_keys.add(key)
             extras.append(u)
         candidate_total = ([lead, *extras] if lead else extras)[:MAX_MEDIA_ITEMS]
         if len(candidate_total) > len(candidate_media):
@@ -366,7 +378,7 @@ def _should_replace_description(
         return True
     if is_initial_enrich:
         is_placeholder = (
-            candidate.startswith(("By ", "วิดีโอ YouTube", "@", "ช่อง TikTok ", "โพสต์จาก "))
+            candidate.startswith(("By ", "วิดีโอ YouTube", "YouTube video", "@", "ช่อง TikTok ", "TikTok channel ", "โพสต์จาก ", "Post by "))
             or candidate.lower()
             in (
                 "instagram",
@@ -379,10 +391,17 @@ def _should_replace_description(
         )
         if not is_placeholder:
             return True
-    if platform == "youtube" and old_desc.startswith(("By ", "วิดีโอ YouTube")) and not candidate.startswith(("By ", "วิดีโอ YouTube")):
+    if (
+        platform == "youtube"
+        and old_desc.startswith(("By ", "วิดีโอ YouTube", "YouTube video"))
+        and not candidate.startswith(("By ", "วิดีโอ YouTube", "YouTube video"))
+    ):
         return True
     if platform in ("instagram", "facebook", "tiktok"):
-        if old_desc.startswith(("@", "ช่อง TikTok ", "โพสต์จาก ")) and not candidate.startswith(("@", "ช่อง TikTok ", "โพสต์จาก ")):
+        if (
+            old_desc.startswith(("@", "ช่อง TikTok ", "TikTok channel ", "โพสต์จาก ", "Post by "))
+            and not candidate.startswith(("@", "ช่อง TikTok ", "TikTok channel ", "โพสต์จาก ", "Post by "))
+        ):
             return True
         if old_desc.endswith(("...", "…", '".', "”.")) and len(candidate) >= len(old_desc) - 2:
             return True
@@ -420,7 +439,7 @@ async def enrich_item(
     canon_lower = canon_url.lower()
     needs_yt_full_desc = (
         old_plat == "youtube" or "youtube.com" in canon_lower or "youtu.be" in canon_lower
-    ) and (not old_desc or old_desc.startswith(("By ", "วิดีโอ YouTube")))
+    ) and (not old_desc or old_desc.startswith(("By ", "วิดีโอ YouTube", "YouTube video")))
 
     # 1. Cross-user 7-day cache check (same-user isolated for social platforms)
     owner_id = str(item.get("owner_id") or "").strip() or None
@@ -432,7 +451,7 @@ async def enrich_item(
             cached_data = _sanitize_cached_payload(donor, base_url=canon_url)
             cached_plat = str(cached_data.get("platform") or old_plat or "").lower()
             cached_desc = str(cached_data.get("description") or "").strip()
-            if needs_yt_full_desc and (not cached_desc or cached_desc.startswith(("By ", "วิดีโอ YouTube"))):
+            if needs_yt_full_desc and (not cached_desc or cached_desc.startswith(("By ", "วิดีโอ YouTube", "YouTube video"))):
                 donor = None
             is_meta_donor = cached_plat in ("facebook", "instagram") or any(
                 h in canon_lower for h in ("facebook.com", "fb.watch", "instagram.com")
@@ -455,6 +474,25 @@ async def enrich_item(
                 cached_plat,
                 force_refresh=False,
             )
+            cache_storage_uploaded = False
+            has_external_cache_slide2 = (
+                cached_plat in ("instagram", "facebook")
+                and len(cached_media) > 1
+                and any(u and not _is_already_stored_cover(u, dedup_hash) for u in cached_media[1:])
+            )
+            if (
+                has_external_cache_slide2
+                and (storage_uploader is not None or hasattr(db, "storage"))
+            ):
+                cached_media, cache_storage_uploaded = await process_and_upload_media_gallery(
+                    cached_media,
+                    url_hash=dedup_hash,
+                    db=db,
+                    storage_uploader=storage_uploader,
+                    max_items=MAX_MEDIA_ITEMS,
+                )
+                if cached_media:
+                    cached_cover = cached_media[0]
             updates: Dict[str, Any] = {
                 "canonical_url": str(donor.get("canonical_url") or canon_url),
                 "url_hash": dedup_hash,
@@ -482,7 +520,13 @@ async def enrich_item(
                 and cached_data["title"]
             ):
                 updates["title"] = cached_data["title"]
-            if _should_replace_description(old_desc, cached_data["description"], cached_plat):
+            is_initial_cache_enrich = bool(item.get("enrich_status") == "pending" and not item.get("unfurled_at"))
+            if _should_replace_description(
+                old_desc,
+                cached_data["description"],
+                cached_plat,
+                is_initial_enrich=is_initial_cache_enrich,
+            ):
                 updates["description"] = cached_data["description"]
 
             upd_res = db.table("items").update(updates).eq("id", item_id).execute()
@@ -490,14 +534,14 @@ async def enrich_item(
             return {
                 "status": "ok",
                 "cached": True,
-                "storage_uploaded": False,
+                "storage_uploaded": cache_storage_uploaded,
                 "item": updated_item,
             }
 
     # 2. Live 0-token extraction + Cover #1 WebP upload
     try:
         needs_tiktok_full_desc = (old_plat == "tiktok" or "tiktok.com" in canon_lower) and (
-            not old_desc or old_desc.startswith(("@", "ช่อง TikTok ")) or "/photo/" in canon_lower
+            not old_desc or old_desc.startswith(("@", "ช่อง TikTok ", "TikTok channel ")) or "/photo/" in canon_lower
         )
         result = await extract_unfurl_metadata(
             canon_url,
@@ -637,7 +681,57 @@ async def refresh_item_preview_for_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found.")
     item = dict(res.data[0])
     if not can_access_item(db, user_id, item, require_editor=True):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Editor permission required.")
+        can_read = can_access_item(db, user_id, item, require_editor=False)
+        canon_url = canonicalize_url(item.get("canonical_url") or item.get("url") or "")
+        dedup_hash = str(item.get("url_hash") or "").strip() or compute_url_hash(str(item.get("url") or canon_url))
+        existing_cover, existing_media = _extract_clean_media(item, base_url=canon_url)
+        existing_all = ([existing_cover] if existing_cover else []) + list(existing_media)
+        has_external_media = any(u and not _is_already_stored_cover(u, dedup_hash) for u in existing_all)
+        if not (can_read and preserve_title and has_external_media):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Editor permission required.")
+        if rate_limiter is not None:
+            rate_limiter.enforce(user_id)
+        plat = str(item.get("platform") or "").lower()
+        fresh_cover, fresh_media = existing_cover, list(existing_media)
+        try:
+            live_meta = await extract_unfurl_metadata(canon_url, fetch_full_description=False)
+            fresh_cover, fresh_media, _ = _resolve_media_with_existing(
+                live_meta.image_url,
+                live_meta.media_items,
+                existing_cover,
+                existing_media,
+                str(live_meta.platform or plat).lower(),
+                force_refresh=True,
+            )
+        except Exception as exc:
+            logger.debug("Viewer media heal metadata fetch degraded for %s: %s", item_id, redact_secrets_in_text(exc))
+        gallery_input: List[str] = []
+        for u in ([fresh_cover] if fresh_cover else []) + list(fresh_media or []):
+            if u and u not in gallery_input:
+                gallery_input.append(u)
+                if len(gallery_input) >= MAX_MEDIA_ITEMS:
+                    break
+        healed_media, uploaded_heal = await process_and_upload_media_gallery(
+            gallery_input,
+            url_hash=dedup_hash,
+            db=db,
+            storage_uploader=storage_uploader,
+            max_items=MAX_MEDIA_ITEMS,
+        )
+        healed_cover = healed_media[0] if healed_media else existing_cover
+        media_updates = {
+            "image_url": healed_cover,
+            "media_items": healed_media,
+            "updated_at": _now_utc().isoformat(),
+        }
+        upd_res = db.table("items").update(media_updates).eq("id", item_id).execute()
+        updated_item = dict(upd_res.data[0]) if upd_res.data else {**item, **media_updates}
+        return {
+            "status": "ok",
+            "cached": False,
+            "storage_uploaded": uploaded_heal,
+            "item": updated_item,
+        }
     if rate_limiter is not None:
         rate_limiter.enforce(user_id)
     return await enrich_item(

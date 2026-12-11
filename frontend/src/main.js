@@ -35,8 +35,11 @@ import { startRealtimeSync, stopRealtimeSync, refreshRealtimeAccessToken } from 
 import { icons, escHtml } from "./components/icons.js";
 import { getLang, setLang, pickLang } from "./i18n/index.js";
 
-if (typeof document !== "undefined" && document.documentElement) {
-  document.documentElement.lang = getLang();
+if (typeof document !== "undefined") {
+  if (document.documentElement) {
+    document.documentElement.lang = getLang();
+  }
+  document.title = pickLang("Sherlink — เก็บลิงก์ไว้ในที่เดียว", "Sherlink — Save all your links in one place");
 }
 import { renderPostMenuAndDialog } from "./screens/common.js";
 import {
@@ -60,6 +63,7 @@ import {
   canEditItemTitle,
   canPinItemInFolder,
   formatPostDetailTitleAndDesc,
+  getPreviewMediaImages,
   renderLinkDetailScreen,
   renderSavedPreviewScreen,
   renderSaveAndReminderSheets,
@@ -681,16 +685,25 @@ appEl.addEventListener("input", (e) => {
     const prevUrl = String(ui.activeSheet.draft.url || "");
     ui.activeSheet.draft.url = el.value;
     if (prevUrl.trim() !== String(el.value || "").trim()) {
+      _savePreviewReqSeq += 1;
+      ui.activeSheet.draft.title = "";
       ui.activeSheet.draft.description = "";
       ui.activeSheet.draft.coverUrl = null;
       ui.activeSheet.draft.media_items = [];
+      ui.activeSheet.draft.embed_url = null;
+      ui.activeSheet.draft.embed_type = "none";
+      ui.activeSheet.draft.existingCount = 0;
+      ui.activeSheet.draft.existingItems = [];
     }
     const { platform, domain } = inferPlatform(el.value);
     ui.activeSheet.draft.platform = platform;
     ui.activeSheet.draft.domain = domain;
     const dupHost = document.querySelector("[data-dup-warning-host]");
     if (dupHost) {
-      dupHost.innerHTML = renderDuplicateUrlWarningBanner(el.value, data.links || [], data.folders || []);
+      dupHost.innerHTML = renderDuplicateUrlWarningBanner(el.value, data.links || [], data.folders || [], {
+        existingCount: ui.activeSheet.draft.existingCount,
+        existingItems: ui.activeSheet.draft.existingItems,
+      });
     }
   } else if (el.dataset.bindSaveTitle && ui.activeSheet?.type === "saveLink") {
     ui.activeSheet.draft.title = el.value;
@@ -713,6 +726,17 @@ appEl.addEventListener("input", (e) => {
     ui.activeSheet.value = el.value;
   } else if (el.dataset.extUrl) {
     ui.extensionDraft = ui.extensionDraft || {};
+    const prevExtUrl = String(ui.extensionDraft.url || "").trim();
+    const nextExtUrl = String(el.value || "").trim();
+    if (prevExtUrl !== nextExtUrl) {
+      _extPreviewReqSeq += 1;
+      ui.extensionDraft.title = "";
+      ui.extensionDraft.description = "";
+      ui.extensionDraft.coverUrl = null;
+      ui.extensionDraft.media_items = [];
+      ui.extensionDraft.embed_url = null;
+      ui.extensionDraft.embed_type = "none";
+    }
     ui.extensionDraft.url = el.value;
     Object.assign(ui.extensionDraft, inferPlatform(el.value));
   } else if (el.dataset.extNote) {
@@ -899,6 +923,7 @@ const PASSIVE_DATASET_KEYS = new Set([
   "customEmojiInput",
   "sharedEngagement",
   "commentId",
+  "slideImg",
 ]);
 
 const _pinInFlightIds = new Set();
@@ -960,6 +985,8 @@ function findInteractiveTarget(startEl) {
 }
 
 const _autoRefreshedBrokenSlideIds = new Set();
+let _savePreviewReqSeq = 0;
+let _extPreviewReqSeq = 0;
 
 // Fallback cleanly to official embed iframe if a resolved CDN <video> stream expires or fails to play,
 // and handle broken multi-image slide <img> elements with silent refresh + fallback UI.
@@ -975,7 +1002,7 @@ appEl.addEventListener(
       const itemId = String(el.dataset.itemId || "").trim();
       if (itemId && store.state.api.mode === "live" && !_autoRefreshedBrokenSlideIds.has(itemId)) {
         _autoRefreshedBrokenSlideIds.add(itemId);
-        apiClient.refreshItemPreview(itemId, { silent: true }).catch(() => {});
+        apiClient.refreshItemPreview(itemId, { silent: true, preserveTitle: true }).catch(() => {});
       }
       return;
     }
@@ -1118,10 +1145,20 @@ appEl.addEventListener("click", async (e) => {
         store.showToast(pickLang("ยังไม่มี Live Access Token (โปรดเข้าสู่ระบบก่อน)", "No Live Access Token yet (please sign in first)"));
         return;
       }
+      const mintRes = await apiClient.mintExtensionSession();
+      if (!mintRes?.ok || !mintRes.data?.access_token) {
+        store.showToast(
+          mintRes?.error || pickLang("เชื่อมต่อ Extension ไม่สำเร็จชั่วคราว กรุณาลองใหม่", "Could not connect Extension right now. Please retry.")
+        );
+        return;
+      }
+      const mintedAccess = mintRes.data.access_token;
       if (typeof window !== "undefined") {
         const extPayload = {
-          accessToken: token,
-          refreshToken: store.state.api.refreshToken || "",
+          accessToken: mintedAccess,
+          refreshToken: mintRes.data.refresh_token || "",
+          expiresAt: mintRes.data.expires_at ?? null,
+          user: mintRes.data.user || null,
           apiBaseUrl: store.state.api.baseUrl || "",
           supabaseUrl: store.state.api.supabaseUrl || "",
           supabaseAnonKey: store.state.api.supabaseAnonKey || "",
@@ -1135,11 +1172,11 @@ appEl.addEventListener("click", async (e) => {
           window.location.origin
         );
       }
-      const copied = await copyText(token);
+      const copied = await copyText(mintedAccess);
       store.showToast(
         copied
-          ? pickLang("ส่ง Session ไปยัง Extension และคัดลอก Token แล้ว", "Session sent to Extension and token copied")
-          : pickLang("ส่ง Session ไปยังหน้าต่าง Extension แล้ว", "Session sent to Extension window")
+          ? pickLang("ส่ง Session แยกไปยัง Extension และคัดลอก Token แล้ว", "Independent session sent to Extension and token copied")
+          : pickLang("ส่ง Session แยกไปยังหน้าต่าง Extension แล้ว", "Independent session sent to Extension window")
       );
       return;
     }
@@ -1225,6 +1262,29 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "set-ui-lang") {
       const next = setLang(d.lang);
+      if (typeof document !== "undefined") {
+        document.title = pickLang("Sherlink — เก็บลิงก์ไว้ในที่เดียว", "Sherlink — Save all your links in one place");
+      }
+      for (const link of store.state.data.links || []) {
+        if (!link) continue;
+        if (link.savedAgo === "เมื่อสักครู่" || link.savedAgo === "Just now") {
+          link.savedAgo = pickLang("เมื่อสักครู่", "Just now");
+        }
+        if (link.scheduleType === "every_n_days" && link.repeatEveryDays && link.reminderTime) {
+          link.reminder = pickLang(`ทุก ${link.repeatEveryDays} วัน · ${link.reminderTime}`, `Every ${link.repeatEveryDays}d · ${link.reminderTime}`);
+        }
+      }
+      if (store.state.ui.activeSheet?.type === "reminder") {
+        store.state.ui.activeSheet.monthLabel = null;
+      }
+      store.rebuildNotificationsFromWorkspace();
+      try {
+        if (typeof window !== "undefined" && typeof window.postMessage === "function") {
+          window.postMessage({ type: "SHERLINK_EXTENSION_LANG", lang: next }, window.location.origin);
+        }
+      } catch {
+        // ignore cross-frame postMessage errors
+      }
       store.emit();
       store.showToast(next === "en" ? "Switched language to English" : "เปลี่ยนภาษาเป็นภาษาไทยแล้ว");
       return;
@@ -1295,13 +1355,39 @@ appEl.addEventListener("click", async (e) => {
         store.showToast(pickLang("ไม่พบลิงก์ในคลิปบอร์ด กรุณาวางลิงก์เอง (Ctrl+V)", "No link found in clipboard. Please paste manually (Ctrl+V)"));
         return;
       }
+      const reqSeq = ++_savePreviewReqSeq;
+      const reqUrl = trimmedClip;
+      ui.activeSheet.draft.title = "";
+      ui.activeSheet.draft.description = "";
+      ui.activeSheet.draft.coverUrl = null;
+      ui.activeSheet.draft.media_items = [];
+      ui.activeSheet.draft.embed_url = null;
+      ui.activeSheet.draft.embed_type = "none";
+      ui.activeSheet.draft.existingCount = 0;
+      ui.activeSheet.draft.existingItems = [];
       ui.activeSheet.draft.url = trimmedClip;
+      const pastedPlatform = inferPlatform(trimmedClip);
+      ui.activeSheet.draft.platform = pastedPlatform.platform;
+      ui.activeSheet.draft.domain = pastedPlatform.domain;
+      store.emit();
       const pv = await apiClient.previewUrl(trimmedClip);
-      if (pv.ok && pv.data) {
+      if (
+        reqSeq === _savePreviewReqSeq &&
+        pv.ok &&
+        pv.data &&
+        ui.activeSheet?.type === "saveLink" &&
+        String(ui.activeSheet.draft.url || "").trim() === reqUrl
+      ) {
         ui.activeSheet.draft.title = pv.data.title || ui.activeSheet.draft.title;
+        ui.activeSheet.draft.description = pv.data.description || "";
         ui.activeSheet.draft.platform = pv.data.platform || ui.activeSheet.draft.platform;
-        ui.activeSheet.draft.coverUrl = pv.data.image_url || ui.activeSheet.draft.coverUrl;
-        ui.activeSheet.draft.media_items = pv.data.media_items || [];
+        ui.activeSheet.draft.domain = pv.data.domain || ui.activeSheet.draft.domain;
+        ui.activeSheet.draft.coverUrl = pv.data.image_url || pv.data.media_items?.[0] || ui.activeSheet.draft.coverUrl;
+        ui.activeSheet.draft.media_items = Array.isArray(pv.data.media_items) ? pv.data.media_items : [];
+        ui.activeSheet.draft.embed_url = pv.data.embed_url || null;
+        ui.activeSheet.draft.embed_type = pv.data.embed_type || "none";
+        ui.activeSheet.draft.existingCount = Number(pv.data.existing_count || 0);
+        ui.activeSheet.draft.existingItems = Array.isArray(pv.data.existing_items) ? pv.data.existing_items : [];
       }
       store.emit();
       return;
@@ -1492,11 +1578,7 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "carousel-prev" || act === "carousel-next" || act === "carousel-dot") {
       const item = getLinkById(d.id || ui.activeLinkId);
-      const list = Array.isArray(item?.mediaItems) && item.mediaItems.length
-        ? item.mediaItems
-        : Array.isArray(item?.media_items)
-          ? item.media_items
-          : [];
+      const list = item ? getPreviewMediaImages(item) : [];
       const total = Math.max(1, list.length);
       if (act === "carousel-dot") ui.carouselIndex = Number(d.index || 0) % total;
       else if (act === "carousel-prev") ui.carouselIndex = ((Number(ui.carouselIndex || 0) - 1) % total + total) % total;
@@ -2233,7 +2315,16 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.runUnfurl && ui.activeSheet?.type === "saveLink") {
-    const res = await apiClient.previewUrl(ui.activeSheet.draft.url);
+    const reqSeq = ++_savePreviewReqSeq;
+    const reqUrl = String(ui.activeSheet.draft.url || "").trim();
+    const res = await apiClient.previewUrl(reqUrl);
+    if (
+      reqSeq !== _savePreviewReqSeq ||
+      ui.activeSheet?.type !== "saveLink" ||
+      String(ui.activeSheet.draft.url || "").trim() !== reqUrl
+    ) {
+      return;
+    }
     if (res.ok && res.data) {
       ui.activeSheet.draft.title = res.data.title || ui.activeSheet.draft.title;
       ui.activeSheet.draft.description = res.data.description || "";
@@ -2243,6 +2334,8 @@ appEl.addEventListener("click", async (e) => {
       ui.activeSheet.draft.coverUrl = res.data.image_url || res.data.media_items?.[0] || ui.activeSheet.draft.coverUrl;
       ui.activeSheet.draft.embed_url = res.data.embed_url || null;
       ui.activeSheet.draft.embed_type = res.data.embed_type || "none";
+      ui.activeSheet.draft.existingCount = Number(res.data.existing_count || 0);
+      ui.activeSheet.draft.existingItems = Array.isArray(res.data.existing_items) ? res.data.existing_items : [];
       if (res.data.suggested_tags?.length) ui.activeSheet.draft.tags = [...res.data.suggested_tags];
       store.emit();
       store.showToast(pickLang("ดึงข้อมูลตัวอย่างลิงก์แล้ว", "Link preview fetched"));
@@ -2281,9 +2374,10 @@ appEl.addEventListener("click", async (e) => {
     ui.addLinkExpanded = false;
     store.closeSheet();
     store.navigate("home", { viewportMode: ui.viewportMode === "web" ? "web" : "mobile" });
+    const totalCopies = Number(created.total_copies || (Number(created.duplicate_count || 1) + 1));
     store.showToast(
-      created.deduplicated
-        ? pickLang("ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)", "Link already saved (moved to top)")
+      created.is_duplicate || created.deduplicated
+        ? pickLang(`บันทึกซ้ำเป็นรายการใหม่แล้ว (รวม ${totalCopies} รายการ)`, `Saved as a separate copy (${totalCopies} total)`)
         : pickLang(`บันทึกลิงก์เข้าคอลเลกชันสำเร็จ! (${created.platform})`, `Saved link! (${created.platform})`)
     );
     return;
@@ -2359,7 +2453,10 @@ appEl.addEventListener("click", async (e) => {
       store.showToast(res.error || pickLang("ตั้งเตือนไม่สำเร็จ กรุณาลองอีกครั้ง", "Failed to set reminder. Please try again."));
       return;
     }
-    const label = scheduleType === "every_n_days" ? `ทุก ${repeatEveryDays} วัน ${ui.activeSheet.time}` : `วันที่ ${ui.activeSheet.day} · ${ui.activeSheet.time}`;
+    const label =
+      scheduleType === "every_n_days"
+        ? pickLang(`ทุก ${repeatEveryDays} วัน ${ui.activeSheet.time}`, `every ${repeatEveryDays} days at ${ui.activeSheet.time}`)
+        : pickLang(`วันที่ ${ui.activeSheet.day} · ${ui.activeSheet.time}`, `day ${ui.activeSheet.day} at ${ui.activeSheet.time}`);
     store.closeSheet();
     store.showToast(pickLang(`ตั้งเตือน ${label} เรียบร้อย`, `Reminder set for ${label}`));
     return;
@@ -2857,7 +2954,16 @@ appEl.addEventListener("click", async (e) => {
   }
   if (d.extUnfurl) {
     ui.extensionDraft = ui.extensionDraft || { url: "https://www.tiktok.com/@minimal.ari/video/74009911", folderId: data.folders[0]?.id, tags: ["#คาเฟ่"], note: "" };
-    const res = await apiClient.previewUrl(ui.extensionDraft.url);
+    const reqSeq = ++_extPreviewReqSeq;
+    const reqUrl = String(ui.extensionDraft.url || "").trim();
+    const res = await apiClient.previewUrl(reqUrl);
+    if (
+      reqSeq !== _extPreviewReqSeq ||
+      !ui.extensionDraft ||
+      String(ui.extensionDraft.url || "").trim() !== reqUrl
+    ) {
+      return;
+    }
     if (res.ok && res.data) {
       ui.extensionDraft.title = res.data.title || ui.extensionDraft.title;
       ui.extensionDraft.description = res.data.description || "";
@@ -2908,9 +3014,10 @@ appEl.addEventListener("click", async (e) => {
     ui.activeLinkId = created.id;
     ui.viewportMode = ui.qaViewportLocked ? ui.viewportMode : resolveDefaultViewportMode();
     store.navigate("home", { viewportMode: ui.viewportMode });
+    const totalCopies = Number(created.total_copies || (Number(created.duplicate_count || 1) + 1));
     store.showToast(
-      created.deduplicated
-        ? pickLang("ลิงก์นี้บันทึกไว้แล้ว (อัปเดตขึ้นมาอยู่ด้านบน)", "Link already saved (moved to top)")
+      created.is_duplicate || created.deduplicated
+        ? pickLang(`บันทึกจาก Extension เป็นรายการใหม่แล้ว (รวม ${totalCopies} รายการ)`, `Saved a separate copy from Extension (${totalCopies} total)`)
         : pickLang("บันทึกจาก Extension เรียบร้อย", "Saved from Extension")
     );
     return;
@@ -3341,8 +3448,16 @@ function applyPendingDeepLinks() {
     cleanHandledQueryParams(["share_target", "url", "text", "title"]);
     openSaveSheet(draft);
     if (draft.url) {
+      const reqSeq = ++_savePreviewReqSeq;
+      const reqUrl = String(draft.url || "").trim();
       apiClient.previewUrl(draft.url).then((pv) => {
-        if (pv?.ok && pv.data && store.state.ui.activeSheet?.type === "saveLink") {
+        if (
+          reqSeq === _savePreviewReqSeq &&
+          pv?.ok &&
+          pv.data &&
+          store.state.ui.activeSheet?.type === "saveLink" &&
+          String(store.state.ui.activeSheet.draft.url || "").trim() === reqUrl
+        ) {
           store.state.ui.activeSheet.draft.title = pv.data.title || store.state.ui.activeSheet.draft.title;
           store.state.ui.activeSheet.draft.description = pv.data.description || store.state.ui.activeSheet.draft.description || "";
           store.state.ui.activeSheet.draft.platform = pv.data.platform || store.state.ui.activeSheet.draft.platform;
@@ -3351,6 +3466,8 @@ function applyPendingDeepLinks() {
           store.state.ui.activeSheet.draft.embed_url = pv.data.embed_url || store.state.ui.activeSheet.draft.embed_url || null;
           store.state.ui.activeSheet.draft.embed_type = pv.data.embed_type || store.state.ui.activeSheet.draft.embed_type || "none";
           store.state.ui.activeSheet.draft.preview_status = pv.data.preview_status || "ok";
+          store.state.ui.activeSheet.draft.existingCount = Number(pv.data.existing_count || 0);
+          store.state.ui.activeSheet.draft.existingItems = Array.isArray(pv.data.existing_items) ? pv.data.existing_items : [];
           store.emit();
         }
       }).catch(() => {});
@@ -3402,11 +3519,10 @@ async function refreshJwtIfNeeded() {
   if (apiState.mode !== "live" || !store.state.data.user?.isAuthenticated || !apiState.refreshToken) return;
   const exp = Number(apiState.jwtClaims?.exp || 0);
   const secondsLeft = exp ? exp - Math.floor(Date.now() / 1000) : 0;
-  if (!exp || secondsLeft < 300) {
-    const res = await apiClient.refreshSession().catch(() => null);
-    if (res?.ok && store.state.api.bearerToken) {
-      refreshRealtimeAccessToken(store.state.api.bearerToken);
-    }
+  if (exp && secondsLeft > 180) return;
+  const res = await apiClient.refreshSession().catch(() => null);
+  if (res?.ok && store.state.api.bearerToken) {
+    refreshRealtimeAccessToken(store.state.api.bearerToken);
   }
 }
 
@@ -3524,6 +3640,16 @@ const _supabaseAuthDeps = {
   applyAuthenticatedSession: (payload) => store.applyAuthenticatedSession(payload),
   hydrateOnceIfNeeded,
   completePostAuthNavigation,
+  syncSdkSession: (tokens) =>
+    supabaseAuth
+      .syncSessionToSdk(
+        {
+          supabaseUrl: store.state.api.supabaseUrl,
+          supabaseAnonKey: store.state.api.supabaseAnonKey,
+        },
+        tokens
+      )
+      .catch(() => {}),
 };
 
 // Hydrate & listen for live Supabase Auth session / OAuth / Magic-Link callbacks

@@ -8,7 +8,7 @@
  */
 import { icons, escHtml } from "../components/icons.js";
 import { THEME_OPTIONS } from "../data/seed.js";
-import { getAvatarInitial, getLang, pickLang, t } from "../i18n/index.js";
+import { getAvatarInitial, getLang, pickLang, t, localizeSystemFolderName } from "../i18n/index.js";
 import { getAuthMode } from "../services/routeGuard.js";
 import { getWebPushPermission } from "../services/pushClient.js";
 import { isQaModeEnabled } from "../state/store.js";
@@ -435,7 +435,7 @@ export function renderProfileSheets(state) {
               <option value="all" ${selectedFolderId === "all" ? "selected" : ""}>${escHtml(pickLang("ทุกโฟลเดอร์", "All folders"))}</option>
               ${(state.data.folders || [])
                 .map(
-                  (f) => `<option value="${escHtml(f.id)}" ${selectedFolderId === f.id ? "selected" : ""}>${escHtml(f.name)}</option>`
+                  (f) => `<option value="${escHtml(f.id)}" ${selectedFolderId === f.id ? "selected" : ""}>${escHtml(localizeSystemFolderName(f.name, { asWatchLater: true }))}</option>`
                 )
                 .join("")}
             </select>

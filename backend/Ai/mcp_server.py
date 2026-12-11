@@ -46,6 +46,7 @@ from Database.repository import (
     can_access_item,
     create_beta_feedback,
     create_item_comment_for_user,
+    create_or_bump_item,
     create_tag_for_user,
     delete_item_comment_for_user,
     delete_item_for_user,
@@ -69,6 +70,7 @@ from Database.schemas import (
     InviteCreateRequest,
     ItemCommentCreateRequest,
     ItemCommentUpdateRequest,
+    ItemCreateRequest,
     ItemReactionToggleRequest,
     ItemUpdateRequest,
     ReminderConfig,
@@ -332,7 +334,7 @@ def create_item(
     is_pinned: Optional[bool] = None,
     enrich: bool = True,
 ) -> Dict[str, Any]:
-    """Create and save a new item into the library with canonical URL dedup, note, folder, tags, pin/favorite, and auto-unfurl."""
+    """Create and save a new separate item into the library with note, folder, tags, pin/favorite, and auto-unfurl."""
     user_id = get_authenticated_user_id()
     db = get_active_db()
 
@@ -342,82 +344,26 @@ def create_item(
     raw_url = validate_safe_url(raw_url)
     if status not in ("inbox", "todo", "done", "archived"):
         raise ValueError(f"Invalid status '{status}'. Must be one of inbox, todo, done, archived.")
-    if folder_id is not None and folder_id.strip():
-        role = get_folder_role(db, user_id, folder_id.strip())
-        if role not in ("owner", "editor"):
-            raise PermissionError("Access denied: You need owner or editor permission in the target folder.")
-        folder_id = folder_id.strip()
-    else:
-        folder_id = None
 
-    canon_url = canonicalize_url(raw_url)
-    url_hash = compute_url_hash(raw_url)
-    clean_title = clean_text_field(title, unescape_html=True)
-    clean_note = clean_text_field(note, unescape_html=False)
-    now_iso = datetime.now(timezone.utc).isoformat()
+    clean_folder_id = folder_id.strip() if isinstance(folder_id, str) and folder_id.strip() else None
+    try:
+        req = ItemCreateRequest(
+            url=raw_url,
+            title=title,
+            note=note,
+            folder_id=clean_folder_id,
+            tags=tags,
+            status=status,
+            is_favorite=is_favorite,
+            is_pinned=is_pinned,
+        )
+    except Exception as exc:
+        raise ValueError(str(exc)) from exc
 
-    existing = db.table("items").select("*").eq("owner_id", user_id).eq("url_hash", url_hash).execute()
-    deduplicated = bool(existing.data)
-    if existing.data:
-        created_item = dict(existing.data[0])
-        item_id = created_item.get("id")
-        bump_updates: Dict[str, Any] = {"saved_at": now_iso, "updated_at": now_iso}
-        if clean_title:
-            bump_updates["title"] = clean_title
-        if clean_note is not None:
-            bump_updates["note"] = clean_note
-        if is_favorite is not None:
-            bump_updates["is_favorite"] = bool(is_favorite)
-        if folder_id is not None and folder_id != created_item.get("folder_id"):
-            bump_updates["folder_id"] = folder_id
-            if is_pinned is None:
-                bump_updates["is_pinned"] = False
-                bump_updates["pinned_at"] = None
-        eff_folder_id = bump_updates.get("folder_id", created_item.get("folder_id"))
-        if is_pinned is not None:
-            if is_pinned and not eff_folder_id:
-                raise ValueError("Cannot pin an uncategorized item.")
-            bump_updates["is_pinned"] = bool(is_pinned)
-            bump_updates["pinned_at"] = now_iso if is_pinned else None
-        upd_res = db.table("items").update(bump_updates).eq("id", item_id).execute()
-        if upd_res.data:
-            created_item = dict(upd_res.data[0])
-    else:
-        if is_pinned and not folder_id:
-            raise ValueError("Cannot pin an uncategorized item.")
-        item_payload: Dict[str, Any] = {
-            "owner_id": user_id,
-            "url": raw_url,
-            "canonical_url": canon_url,
-            "url_hash": url_hash,
-            "title": clean_title or canon_url,
-            "note": clean_note,
-            "folder_id": folder_id,
-            "status": status,
-            "enrich_status": "pending",
-            "saved_at": now_iso,
-            "updated_at": now_iso,
-        }
-        if is_favorite is not None:
-            item_payload["is_favorite"] = bool(is_favorite)
-        if is_pinned is not None:
-            item_payload["is_pinned"] = bool(is_pinned)
-            item_payload["pinned_at"] = now_iso if is_pinned else None
-        res = db.table("items").insert(item_payload).execute()
-        created_item = dict(res.data[0]) if res.data else item_payload
-        item_id = created_item.get("id")
-
-    if tags and item_id:
-        _attach_tags_to_item(db, user_id, str(item_id), tags)
-
+    created_item = _call_repo(create_or_bump_item, db, user_id, req)
+    item_id = created_item.get("id")
     if enrich and item_id and created_item.get("enrich_status") == "pending":
         _schedule_background_enrich(db, str(item_id))
-
-    created_item["deduplicated"] = deduplicated
-    try:
-        _attach_engagement_summary_batch(db, [created_item])
-    except Exception as exc:
-        logger.debug("Skipping engagement attach on create_item: %s", exc)
     return created_item
 
 

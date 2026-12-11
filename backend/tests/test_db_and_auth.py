@@ -348,7 +348,7 @@ def test_c1_lossless_text_preservation_long_content(test_client, mock_db):
 
 
 def test_c1_canonical_url_deduplication_and_bump(test_client, mock_db):
-    """C1: Canonical URL dedup matches tracking-param variant, bumps saved_at, and avoids duplicate row."""
+    """C1 / S4: Canonical URL duplicate check matches tracking-param variant, saves separate row, and reports count."""
     headers = make_auth_headers("usr-c1-dedup")
 
     # Step 1: Create base item
@@ -357,19 +357,53 @@ def test_c1_canonical_url_deduplication_and_bump(test_client, mock_db):
     assert resp1.status_code == 201
     item1 = resp1.json()
     assert item1["deduplicated"] is False
+    assert item1["is_duplicate"] is False
+    assert item1["duplicate_count"] == 0
+    assert item1["total_copies"] == 1
     assert len(mock_db.tables["items"]) == 1
 
-    # Step 2: Post with noisy query parameters matching same canonical URL
+    # Step 2: Post with noisy query parameters matching same canonical URL creates a separate copy
     noisy_url = f"{clean_url}?utm_source=facebook&fbclid=AQD123xyz&ref=fb#section-comments"
-    resp2 = test_client.post("/api/items", json={"url": noisy_url, "title": "Updated Title"}, headers=headers)
+    resp2 = test_client.post("/api/items", json={"url": noisy_url, "title": "Second Copy Title"}, headers=headers)
     assert resp2.status_code == 201
     item2 = resp2.json()
 
-    assert item2["deduplicated"] is True
-    assert item2["id"] == item1["id"]
-    assert item2["title"] == "Updated Title"
-    # Ensure no duplicate row was created in items table
-    assert len(mock_db.tables["items"]) == 1
+    assert item2["deduplicated"] is False
+    assert item2["is_duplicate"] is True
+    assert item2["duplicate_count"] == 1
+    assert item2["total_copies"] == 2
+    assert item2["id"] != item1["id"]
+    assert item2["title"] == "Second Copy Title"
+    assert len(mock_db.tables["items"]) == 2
+    assert next(r for r in mock_db.tables["items"] if r["id"] == item1["id"])["title"] == "Base Title"
+
+    # Step 3: Duplicate check endpoint & /api/preview report both existing copies
+    dup_resp = test_client.get("/api/items/duplicates", params={"url": noisy_url}, headers=headers)
+    assert dup_resp.status_code == 200
+    dup_body = dup_resp.json()
+    assert dup_body["existing_count"] == 2
+    assert {row["id"] for row in dup_body["existing_items"]} == {item1["id"], item2["id"]}
+
+    from unittest.mock import AsyncMock, patch
+
+    with patch(
+        "Unfurl.router.preview_url_readonly",
+        new=AsyncMock(
+            return_value={
+                "url": clean_url,
+                "canonical_url": clean_url,
+                "url_hash": item1["url_hash"],
+                "title": "Preview Title",
+                "platform": "web",
+                "preview_status": "ok",
+            }
+        ),
+    ):
+        prev_resp = test_client.post("/api/preview", json={"url": noisy_url}, headers=headers)
+    assert prev_resp.status_code == 200
+    prev_body = prev_resp.json()
+    assert prev_body["existing_count"] == 2
+    assert {row["id"] for row in prev_body["existing_items"]} == {item1["id"], item2["id"]}
 
 
 def test_c1_canonicalize_url_tracking_params_parity():
@@ -1471,59 +1505,41 @@ def test_c3_beta_feedback_submission_and_listing(mock_db, test_client):
     assert len(test_client.get("/api/feedback", headers=hdr_b).json()["feedback"]) == 0
 
 
-def test_workstream_a_duplicate_23505_on_insert_returns_deduplicated_201(mock_db, test_client, monkeypatch):
-    """Workstream A: 23505 uniq_owner_url on insert re-queries and bumps existing item instead of 500."""
-    hdr = make_auth_headers("usr-ws-a1")
+def test_workstream_a_duplicate_saves_allow_separate_rows_and_migration_0016_contract(mock_db, test_client):
+    """S4 / 0016: schema allows multiple rows per (owner_id, url_hash), duplicate check isolates users."""
+    mig_0016 = (MIGRATIONS_DIR / "0016_allow_duplicate_user_items.sql").read_text(encoding="utf-8").lower()
+    schema_sql = Path(__file__).resolve().parents[1].joinpath("Database", "schema.sql").read_text(encoding="utf-8").lower()
+    assert "drop constraint if exists uniq_owner_url" in mig_0016
+    assert "idx_items_owner_url_hash" in mig_0016
+    assert "constraint uniq_owner_url unique" not in schema_sql
+    assert "idx_items_owner_url_hash" in schema_sql
+
+    hdr_a = make_auth_headers("usr-ws-a1")
+    hdr_b = make_auth_headers("usr-ws-b1")
     url = "https://example.com/ws-a-dup"
-    first = test_client.post("/api/items", json={"url": url, "title": "First"}, headers=hdr)
+
+    first = test_client.post("/api/items", json={"url": url, "title": "First"}, headers=hdr_a)
     assert first.status_code == 201
-    existing_id = first.json()["id"]
+    first_body = first.json()
+    assert first_body["is_duplicate"] is False
+    assert first_body["total_copies"] == 1
 
-    orig_table = mock_db.table
-    insert_attempts = {"count": 0}
-
-    class _ConflictTable:
-        def __init__(self, inner):
-            self._inner = inner
-
-        def __getattr__(self, name):
-            return getattr(self._inner, name)
-
-        def insert(self, payload):
-            insert_attempts["count"] += 1
-            if insert_attempts["count"] == 1:
-                class _FailExec:
-                    def execute(self):
-                        raise Exception('duplicate key value violates unique constraint "uniq_owner_url" (23505)')
-                return _FailExec()
-            return self._inner.insert(payload)
-
-    def _patched_table(name):
-        tbl = orig_table(name)
-        if name == "items":
-            return _ConflictTable(tbl)
-        return tbl
-
-    # Force initial lookup to miss by patching url_hash/canonical_url lookup once
-    from Database import repository as repo_mod
-    orig_find = repo_mod._find_existing_item_for_user
-    find_calls = {"count": 0}
-
-    def _patched_find(db, uid, uh, cu, raw_url=None):
-        find_calls["count"] += 1
-        if find_calls["count"] == 1:
-            return None
-        return orig_find(db, uid, uh, cu, raw_url)
-
-    monkeypatch.setattr(mock_db, "table", _patched_table)
-    monkeypatch.setattr(repo_mod, "_find_existing_item_for_user", _patched_find)
-
-    second = test_client.post("/api/items", json={"url": url, "title": "Second"}, headers=hdr)
+    second = test_client.post("/api/items", json={"url": f"{url}?utm_source=fb", "title": "Second"}, headers=hdr_a)
     assert second.status_code == 201
-    body = second.json()
-    assert body["id"] == existing_id
-    assert body["deduplicated"] is True
-    assert insert_attempts["count"] == 1
+    second_body = second.json()
+    assert second_body["id"] != first_body["id"]
+    assert second_body["deduplicated"] is False
+    assert second_body["is_duplicate"] is True
+    assert second_body["duplicate_count"] == 1
+    assert second_body["total_copies"] == 2
+
+    dup_a = test_client.get("/api/items/duplicates", params={"url": url}, headers=hdr_a)
+    assert dup_a.status_code == 200
+    assert dup_a.json()["existing_count"] == 2
+
+    dup_b = test_client.get("/api/items/duplicates", params={"url": url}, headers=hdr_b)
+    assert dup_b.status_code == 200
+    assert dup_b.json()["existing_count"] == 0
 
 
 def test_workstream_a_folder_id_normalization_and_uuid_validation(mock_db, test_client, monkeypatch):
@@ -1539,8 +1555,7 @@ def test_workstream_a_folder_id_normalization_and_uuid_validation(mock_db, test_
         assert res.status_code == 201
         assert res.json()["folder_id"] is None
 
-    from Database import schemas as schemas_mod
-    monkeypatch.setattr(schemas_mod, "is_supabase_configured", lambda: True)
+    monkeypatch.setattr(mock_db, "rpc", lambda *_a, **_kw: None, raising=False)
     bad = test_client.post(
         "/api/items",
         json={"url": "https://example.com/bad-folder", "folder_id": "not-a-uuid"},

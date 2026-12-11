@@ -2121,15 +2121,20 @@ def test_remediation_favorite_done_at_and_dedupe_reopen(mock_db):
         )
     assert exc_409.value.status_code == 409
 
-    bumped = create_or_bump_item(
+    second = create_or_bump_item(
         mock_db,
         "usr-fav-1",
         ItemCreateRequest(url="https://example.com/fav-cafe", reminder=rem_cfg),
     )
-    assert bumped["deduplicated"] is True
-    assert bumped["status"] == "inbox"
-    assert bumped["done_at"] is None
-    assert bumped["reminder"]["status"] == "pending"
+    assert second["id"] != created["id"]
+    assert second["deduplicated"] is False
+    assert second["is_duplicate"] is True
+    assert second["total_copies"] == 2
+    assert second["status"] == "inbox"
+    assert second.get("done_at") is None
+    assert second["reminder"]["status"] == "pending"
+    orig_done = next(r for r in mock_db.tables["items"] if r["id"] == created["id"])
+    assert orig_done["status"] == "done"
 
 
 def test_web_push_public_config_and_device_deactivate(mock_db, test_client, monkeypatch):

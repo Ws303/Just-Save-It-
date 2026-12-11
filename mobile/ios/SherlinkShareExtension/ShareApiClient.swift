@@ -432,6 +432,12 @@ actor ShareApiClient {
 
             let (data, response) = try await urlSession.data(for: req)
             if let http = response as? HTTPURLResponse, http.statusCode == 401 || http.statusCode == 403 {
+                // Re-read Shared Keychain in case main app already rotated the refresh token
+                if let latest = ShareKeychainStore.loadSession(),
+                   !latest.accessToken.isEmpty,
+                   latest.refreshToken != existing.refreshToken {
+                    return latest
+                }
                 ShareKeychainStore.clearSession()
                 throw ShareApiError.notAuthenticated
             }

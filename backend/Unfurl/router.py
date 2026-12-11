@@ -1,5 +1,6 @@
 """FastAPI router for Just-Save-It Rich Unfurl Engine (0 AI tokens)."""
 
+import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -16,6 +17,7 @@ from .service import (
     retry_failed_enrichments,
 )
 
+_logger = logging.getLogger("just_save_it.unfurl.router")
 router = APIRouter(tags=["Rich Unfurl Engine"])
 
 preview_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60, name="unfurl_preview")
@@ -69,6 +71,8 @@ class PreviewResponse(BaseModel):
     platform: str = "web"
     preview_status: str = "ok"
     cached: bool = False
+    existing_count: int = 0
+    existing_items: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 @router.post("/hooks/item-created")
@@ -95,7 +99,18 @@ async def preview_url_endpoint(
 ) -> Dict[str, Any]:
     """Read-only instant link preview (30 req/min/user, no DB or Storage writes)."""
     preview_rate_limiter.enforce(user_id)
-    return await preview_url_readonly(db, raw_url=req.url, force_refresh=req.force_refresh, user_id=user_id)
+    preview = await preview_url_readonly(db, raw_url=req.url, force_refresh=req.force_refresh, user_id=user_id)
+    try:
+        from Database.repository import find_duplicate_items_for_user
+
+        dup_summary = find_duplicate_items_for_user(db, user_id, req.url, limit=5)
+        preview["existing_count"] = int(dup_summary.get("existing_count") or 0)
+        preview["existing_items"] = list(dup_summary.get("existing_items") or [])
+    except Exception as exc:
+        _logger.debug("Skipping duplicate summary in preview: %s", exc)
+        preview.setdefault("existing_count", 0)
+        preview.setdefault("existing_items", [])
+    return preview
 
 
 @router.post("/api/items/{item_id}/refresh-preview")

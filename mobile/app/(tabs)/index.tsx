@@ -45,7 +45,7 @@ import {
   MOBILE_CONTENT_TYPE_FILTERS,
   MOBILE_PLATFORM_FILTERS,
   filterMobileLinkItems,
-  findDuplicateLinkItem,
+  findDuplicateLinkItems,
   formatCardDisplayTitle,
   formatRemindTimeAndZone,
   getSocialPostLinkWarning,
@@ -126,7 +126,6 @@ export default function HomeFeedScreen() {
   const [platformFilter, setPlatformFilter] = useState<string>("all");
   const [contentTypeFilter, setContentTypeFilter] = useState<string>("all");
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
-  const [showAllLinks, setShowAllLinks] = useState(false);
 
   // Notifications Modal & Post Action Sheet
   const [notifOpen, setNotifOpen] = useState(false);
@@ -156,7 +155,31 @@ export default function HomeFeedScreen() {
   const mountedRef = useRef(true);
   const postModalAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const socialWarning = useMemo(() => getSocialPostLinkWarning(saveUrl), [saveUrl]);
-  const duplicateMatch = useMemo(() => findDuplicateLinkItem(saveUrl, items), [saveUrl, items]);
+  const duplicateMatch = useMemo(() => {
+    const local = findDuplicateLinkItems(saveUrl, items);
+    const previewItems = Array.isArray(previewData?.existing_items) ? previewData.existing_items : [];
+    const previewCount = Number(previewData?.existing_count || previewItems.length || 0);
+    const seenIds = new Set<string>();
+    for (const item of local.items) {
+      if (item?.id) seenIds.add(item.id);
+    }
+    for (const item of previewItems) {
+      if (item?.id) seenIds.add(item.id);
+    }
+    const count = Math.max(seenIds.size, local.count, previewCount);
+    if (count <= 0) return null;
+    const primaryLocal = local.items[0] || null;
+    const primaryPreview = previewItems[0] || null;
+    const primaryTitle = primaryLocal
+      ? formatCardDisplayTitle(primaryLocal) || primaryLocal.url
+      : String(primaryPreview?.title || saveUrl.trim());
+    const primaryFolderId = primaryLocal?.folder_id ?? primaryPreview?.folder_id ?? null;
+    const primaryFolderName =
+      primaryPreview?.folder_name ||
+      folders.find((f) => f.id === primaryFolderId)?.name ||
+      tr("รวมไว้ดูทีหลัง", "Watch Later");
+    return { count, primaryTitle, primaryFolderName };
+  }, [saveUrl, items, previewData, folders, tr]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -379,12 +402,7 @@ export default function HomeFeedScreen() {
     });
   }, [items, folderNameById, searchText, statusFilter, platformFilter, contentTypeFilter]);
 
-  const displayedItems = useMemo(() => {
-    if (!showAllLinks && !hasActiveFilters) {
-      return filteredItems.slice(0, 6);
-    }
-    return filteredItems;
-  }, [filteredItems, showAllLinks, hasActiveFilters]);
+  const displayedItems = filteredItems;
 
   function closeQuickSaveModal() {
     saveSeqRef.current += 1;
@@ -493,8 +511,11 @@ export default function HomeFeedScreen() {
         return;
       }
       const createdId = typeof res.data?.id === "string" ? res.data.id : "";
-      const wasDeduplicated = Boolean(
-        res.data && typeof res.data === "object" && (res.data as Record<string, unknown>).deduplicated,
+      const resRecord =
+        res.data && typeof res.data === "object" ? (res.data as Record<string, unknown>) : null;
+      const wasDuplicate = Boolean(resRecord?.is_duplicate ?? resRecord?.deduplicated);
+      const totalCopies = Number(
+        resRecord?.total_copies ?? (Number(resRecord?.duplicate_count ?? 1) + 1),
       );
       let reminderWarning = "";
       if (!res.queued && createdId && chosenPreset !== "none" && chosenStatus !== "done") {
@@ -522,12 +543,18 @@ export default function HomeFeedScreen() {
         }
       }
       closeQuickSaveModal();
-      if (wasDeduplicated) {
+      if (wasDuplicate) {
         showPostModalAlert(
-          tr("ลิงก์นี้บันทึกไว้แล้ว", "Link already saved"),
+          tr("บันทึกซ้ำเป็นรายการใหม่แล้ว", "Saved as a separate copy"),
           reminderWarning
-            ? tr(`อัปเดตรายการเดิมขึ้นมาด้านบนแล้ว แต่ตั้งเตือนไม่สำเร็จ: ${reminderWarning}`, `Moved existing item to top, but reminder failed: ${reminderWarning}`)
-            : tr("ระบบอัปเดตรายการเดิมในคลังขึ้นมาด้านบนให้แล้ว", "Moved your existing saved item to the top"),
+            ? tr(
+                `สร้างรายการแยกใหม่แล้ว (รวม ${totalCopies} รายการ) แต่ตั้งเตือนไม่สำเร็จ: ${reminderWarning}`,
+                `Created a separate copy (${totalCopies} total), but reminder failed: ${reminderWarning}`,
+              )
+            : tr(
+                `สร้างรายการแยกใหม่ในคลังแล้ว (รวม ${totalCopies} รายการ)`,
+                `Created a separate copy in your library (${totalCopies} total)`,
+              ),
         );
       } else if (reminderWarning) {
         showPostModalAlert(tr("บันทึกลิงก์แล้ว แต่ตั้งเตือนไม่สำเร็จ", "Link saved, but reminder failed"), reminderWarning);
@@ -638,7 +665,7 @@ export default function HomeFeedScreen() {
     ]);
   }
 
-  function handleResumeUnread() {
+  const handleResumeUnread = useCallback(() => {
     const unreadItems = items.filter((it) => !isReadStatus(it.status));
     if (unreadItems[0]?.id) {
       setDetailNavContext({
@@ -650,7 +677,7 @@ export default function HomeFeedScreen() {
     } else {
       setStatusFilter("unread");
     }
-  }
+  }, [items, router, t]);
 
   function resetAllFilters() {
     setSearchText("");
@@ -660,7 +687,7 @@ export default function HomeFeedScreen() {
     setFilterDrawerOpen(false);
   }
 
-  function renderHomeHeaderBlock() {
+  const homeHeaderElement = useMemo(() => {
     const primaryWatchLater = folders.find((f) => isOwnedWatchLaterFolder(f));
     const homeFolders = folders
       .filter((f) => !primaryWatchLater || f.id !== primaryWatchLater.id)
@@ -751,19 +778,11 @@ export default function HomeFeedScreen() {
 
         <View style={[styles.sectionHead, { marginTop: 4 }]}>
           <Text style={styles.sectionTitle}>{t("recentlySaved")}</Text>
-          {filteredItems.length > 6 ? (
-            <Pressable hitSlop={8} onPress={() => setShowAllLinks((v) => !v)}>
-              <Text style={styles.sectionActionLink}>
-                {showAllLinks ? tr("ย่อรายการ", "Show less") : t("viewAll")}
-              </Text>
-            </Pressable>
-          ) : (
-            <Text style={styles.sectionHint}>{filteredItems.length} {tr("รายการ", "items")}</Text>
-          )}
+          <Text style={styles.sectionHint}>{filteredItems.length} {tr("รายการ", "items")}</Text>
         </View>
       </View>
     );
-  }
+  }, [folders, items, hasActiveFilters, styles, ink, theme, filteredItems.length, tr, t, router, handleResumeUnread]);
 
   return (
     <View style={[styles.root, { paddingTop: Math.max(10, insets.top), backgroundColor: ink.bgApp }]}>
@@ -991,7 +1010,7 @@ export default function HomeFeedScreen() {
         <FlatList
           data={displayedItems}
           keyExtractor={(it) => it.id}
-          ListHeaderComponent={renderHomeHeaderBlock}
+          ListHeaderComponent={homeHeaderElement}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -1360,10 +1379,11 @@ export default function HomeFeedScreen() {
                 autoCapitalize="none"
                 value={saveUrl}
                 onChangeText={(next) => {
-                  setSaveUrl(next);
-                  if (previewData && previewData.url !== next.trim()) {
+                  if (next.trim() !== saveUrl.trim()) {
+                    previewSeqRef.current += 1;
                     setPreviewData(null);
                   }
+                  setSaveUrl(next);
                 }}
               />
               {duplicateMatch ? (
@@ -1373,10 +1393,17 @@ export default function HomeFeedScreen() {
                     <Text style={styles.warningTitle}>{tr("ลิงก์นี้เคยบันทึกไว้แล้ว", "Link already saved")}</Text>
                   </View>
                   <Text style={styles.warningText}>
-                    {tr("พบในคลัง:", "Found in library:")} {formatCardDisplayTitle(duplicateMatch) || duplicateMatch.url} ·{" "}
-                    {folders.find((f) => f.id === duplicateMatch.folder_id)?.name || tr("รวมไว้ดูทีหลัง", "Watch Later")}
+                    {tr(
+                      `พบในคลังแล้ว ${duplicateMatch.count} รายการ (${duplicateMatch.primaryTitle} · ${duplicateMatch.primaryFolderName})`,
+                      `Already saved ${duplicateMatch.count} time(s) (${duplicateMatch.primaryTitle} · ${duplicateMatch.primaryFolderName})`,
+                    )}
                   </Text>
-                  <Text style={styles.warningHint}>{tr("หากกดบันทึก ระบบจะอัปเดตรายการเดิมขึ้นมาอยู่ด้านบน", "Saving will move the existing item to the top")}</Text>
+                  <Text style={styles.warningHint}>
+                    {tr(
+                      "หากกดบันทึกต่อ ระบบจะสร้างเป็นอีกรายการแยกกัน",
+                      "Saving again will create a separate item",
+                    )}
+                  </Text>
                 </View>
               ) : null}
               {socialWarning ? (
@@ -1459,7 +1486,7 @@ export default function HomeFeedScreen() {
                             active && { color: theme.accentText, fontWeight: "700" },
                           ]}
                         >
-                          {f.name}
+                          {f.name === "ยังไม่จัดหมวด" ? tr("รวมไว้ดูทีหลัง", "Watch Later") : f.name}
                         </Text>
                       </View>
                     </Pressable>

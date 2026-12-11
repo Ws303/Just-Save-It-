@@ -199,8 +199,7 @@ create table if not exists public.items (
                           coalesce(ai_summary, '') || ' ' ||
                           coalesce(url, '')
                         )
-                      ) stored,
-  constraint uniq_owner_url unique (owner_id, url_hash)
+                      ) stored
 );
 
 -- 6. Tags
@@ -319,6 +318,9 @@ create index if not exists items_owner_platform_idx
 create index if not exists items_url_hash_cache_idx
   on public.items (url_hash, unfurled_at desc)
   where enrich_status in ('unfurled', 'done');
+
+create index if not exists idx_items_owner_url_hash
+  on public.items (owner_id, url_hash);
 
 create index if not exists items_enrich_retry_idx
   on public.items (enrich_status, enrich_attempts)

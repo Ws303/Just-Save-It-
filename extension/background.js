@@ -1,9 +1,35 @@
+if (typeof globalThis.SherlinkExtI18n === "undefined" && typeof importScripts === "function") {
+  try {
+    importScripts("i18n.js");
+  } catch (_err) {
+    // Optional in isolated test harnesses
+  }
+}
 importScripts("api.js");
 
 const MENU_SAVE_PAGE = "jsi-save-page";
 const MENU_SAVE_LINK = "jsi-save-link";
 const SYNC_ALARM_NAME = "jsi-sync-alarm";
 const WEB_APP_URL = "https://just-save-it-web.onrender.com";
+
+function getBgI18n() {
+  return globalThis.SherlinkExtI18n || null;
+}
+
+function extTr(key, fallbackTh, fallbackEn) {
+  const i18n = getBgI18n();
+  if (i18n && typeof i18n.t === "function") {
+    return i18n.t(key);
+  }
+  return fallbackTh || fallbackEn || key;
+}
+
+async function syncExtLang() {
+  const i18n = getBgI18n();
+  if (i18n && typeof i18n.loadLang === "function") {
+    await i18n.loadLang();
+  }
+}
 
 function setActionBadge(text, color) {
   chrome.action.setBadgeBackgroundColor({ color });
@@ -29,29 +55,59 @@ function ensureSyncAlarm() {
 
 ensureSyncAlarm();
 
-function setupContextMenus() {
+async function setupContextMenus() {
+  await syncExtLang();
+  if (!chrome.contextMenus) return;
+  const pageTitle = extTr("contextSavePage", "บันทึกหน้านี้ลง Sherlink", "Save this page to Sherlink");
+  const linkTitle = extTr("contextSaveLink", "บันทึกลิงก์นี้ลง Sherlink", "Save this link to Sherlink");
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: MENU_SAVE_PAGE,
-      title: "บันทึกหน้านี้ลง Sherlink",
+      title: pageTitle,
       contexts: ["page", "selection"],
     });
     chrome.contextMenus.create({
       id: MENU_SAVE_LINK,
-      title: "บันทึกลิงก์นี้ลง Sherlink",
+      title: linkTitle,
       contexts: ["link"],
     });
   });
 }
 
+function updateContextMenuTitles() {
+  if (!chrome.contextMenus || typeof chrome.contextMenus.update !== "function") return;
+  try {
+    chrome.contextMenus.update(MENU_SAVE_PAGE, {
+      title: extTr("contextSavePage", "บันทึกหน้านี้ลง Sherlink", "Save this page to Sherlink"),
+    });
+    chrome.contextMenus.update(MENU_SAVE_LINK, {
+      title: extTr("contextSaveLink", "บันทึกลิงก์นี้ลง Sherlink", "Save this link to Sherlink"),
+    });
+  } catch (_err) {
+    // Ignore update errors if menus are not yet created
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
-  setupContextMenus();
+  void setupContextMenus();
   ensureSyncAlarm();
 });
 
 if (chrome.runtime.onStartup) {
   chrome.runtime.onStartup.addListener(() => {
+    void syncExtLang().then(() => updateContextMenuTitles());
     ensureSyncAlarm();
+  });
+}
+
+if (chrome.storage && chrome.storage.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local" || !changes || !changes.jsi_ui_lang) return;
+    const i18n = getBgI18n();
+    if (i18n && typeof i18n.setLang === "function") {
+      void i18n.setLang(changes.jsi_ui_lang.newValue, { persist: false });
+    }
+    updateContextMenuTitles();
   });
 }
 
@@ -78,6 +134,7 @@ async function runBackgroundSync() {
   }
 
   try {
+    await syncExtLang();
     const remRes = await JustSaveItApi.fetchReminders();
     if (
       JustSaveItApi.getSessionGeneration() !== startGen ||
@@ -95,8 +152,10 @@ async function runBackgroundSync() {
           chrome.notifications.create(`jsi_rem::${itemId}::${rem.id}`, {
             type: "basic",
             iconUrl: "icons/icon128.png",
-            title: "เตือนความจำจาก Sherlink",
-            message: rem.title_snapshot || "ถึงเวลาดูลิงก์ที่บันทึกไว้แล้ว",
+            title: extTr("notifReminderTitle", "เตือนความจำจาก Sherlink", "Sherlink Reminder"),
+            message:
+              rem.title_snapshot ||
+              extTr("notifReminderFallbackBody", "ถึงเวลาดูลิงก์ที่บันทึกไว้แล้ว", "Time to revisit your saved link"),
             priority: 1,
           });
         }
@@ -136,11 +195,31 @@ async function handleConnectMessage(message) {
   if (!isConnectMsg(message) || !message.accessToken) {
     return { ok: false, error: "Invalid message" };
   }
-  const user = await JustSaveItApi.loginWithAccessToken(
-    message.accessToken,
-    message.refreshToken || "",
-    message.apiBaseUrl || ""
-  );
+  let user;
+  if (message.refreshToken) {
+    user = await JustSaveItApi.loginWithAccessToken(
+      message.accessToken,
+      message.refreshToken,
+      message.apiBaseUrl || ""
+    );
+  } else {
+    try {
+      user = await JustSaveItApi.mintExtensionSessionFromAccessToken(
+        message.accessToken,
+        message.apiBaseUrl || ""
+      );
+    } catch (mintErr) {
+      if (mintErr && !mintErr.transient && (mintErr.status === 404 || mintErr.status === 405 || mintErr.missingSessionPayload)) {
+        user = await JustSaveItApi.loginWithAccessToken(
+          message.accessToken,
+          "",
+          message.apiBaseUrl || ""
+        );
+      } else {
+        throw mintErr;
+      }
+    }
+  }
   setActionBadge("SYNC", "#16756a");
   return { ok: true, user };
 }
@@ -151,6 +230,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
+  }
+  if (message && message.type === "SHERLINK_EXTENSION_LANG" && typeof message.lang === "string") {
+    const i18n = getBgI18n();
+    const normalized = i18n && typeof i18n.setLang === "function" ? i18n.setLang(message.lang) : message.lang;
+    updateContextMenuTitles();
+    sendResponse({ ok: true, lang: normalized });
+    return false;
   }
   if (message && message.type === "JSI_FLUSH_QUEUE") {
     JustSaveItApi.flushOfflineQueue()

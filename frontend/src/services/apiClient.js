@@ -458,7 +458,7 @@ function sleep(ms) {
 function recordLog({ method, path, mode, status, durationMs, headers, requestBody, responseBody, error }) {
   const entry = {
     id: generateUuid(),
-    at: new Date().toLocaleTimeString("th-TH", { hour12: false }),
+    at: new Date().toLocaleTimeString(getLang() === "en" ? "en-US" : "th-TH", { hour12: false }),
     method,
     path,
     mode,
@@ -687,7 +687,15 @@ async function dispatchRequest({
       });
     }
 
-    return { ok: resp.ok, status: resp.status, data: parsed, error: resp.ok ? null : parsed?.detail || `HTTP ${resp.status}`, isMock: false };
+    const effectiveStatus = refreshNetworkError && resp.status === 401 ? 503 : resp.status;
+    return {
+      ok: resp.ok,
+      status: effectiveStatus,
+      transientAuthError: refreshNetworkError,
+      data: parsed,
+      error: resp.ok ? null : parsed?.detail || `HTTP ${effectiveStatus}`,
+      isMock: false,
+    };
   } catch (err) {
     if (!isAuthContextCurrent(startKey)) {
       return staleAuthResult();
@@ -757,6 +765,7 @@ export const apiClient = {
       item_id: item.id,
       force_refresh: forceRefresh,
       save_to_note: saveToNote,
+      summary_language: opts.summaryLanguage || (getLang() === "en" ? "en" : "th"),
       ai_config: aiConfigBody,
     };
 
@@ -910,7 +919,7 @@ export const apiClient = {
     const { platform, domain } = inferPlatform(cleanUrl);
     const isFav = Boolean(payload.favorite ?? payload.is_favorite ?? payload.pinned);
     const rawTags = payload.tag_names ?? payload.tags ?? [];
-    const tags = rawTags.length ? [...rawTags] : ["#บันทึกใหม่"];
+    const tags = rawTags.length ? [...rawTags] : [];
     const backendTags = tags.map((t) => String(t).replace(/^#/, "").trim()).filter(Boolean);
 
     let previewData = {};
@@ -936,7 +945,8 @@ export const apiClient = {
       }) || null;
     const embedUrl = payload.embed_url || previewData.embed_url || null;
     const embedType = payload.embed_type || previewData.embed_type || "none";
-    const resolvedTitle = payload.title || previewData.title || `โพสต์ใหม่จาก ${platform}`;
+    const resolvedTitle =
+      payload.title || previewData.title || pickLang(`โพสต์ใหม่จาก ${platform}`, `New post from ${platform}`);
     const resolvedStatus = mapUiStatusToBackend(payload.status || "unread");
     const rawFolderId =
       payload.folderId !== undefined
@@ -1053,7 +1063,11 @@ export const apiClient = {
 
     const newItem = res.ok && res.data?.id ? { ...localFallback, ...mapBackendItemToUi(res.data) } : localFallback;
     const wasDeduplicated = Boolean(res.data?.deduplicated);
+    const wasDuplicate = Boolean(res.data?.is_duplicate ?? wasDeduplicated);
     newItem.deduplicated = wasDeduplicated;
+    newItem.is_duplicate = wasDuplicate;
+    newItem.duplicate_count = Number(res.data?.duplicate_count ?? (wasDuplicate ? 1 : 0));
+    newItem.total_copies = Number(res.data?.total_copies ?? (wasDuplicate ? newItem.duplicate_count + 1 : 1));
     const existingIdx = store.state.data.links.findIndex((item) => item !== optimisticItem && item.id === newItem.id);
     const optIdx = optimisticItem ? store.state.data.links.indexOf(optimisticItem) : -1;
 
@@ -1095,7 +1109,7 @@ export const apiClient = {
       folderName: folder?.name || pickLang("ยังไม่จัดหมวด", "Uncategorized"),
       pinned: isFav,
       tags: newItem.tags,
-      at: new Date().toLocaleTimeString("th-TH", { hour12: false }),
+      at: new Date().toLocaleTimeString(getLang() === "en" ? "en-US" : "th-TH", { hour12: false }),
       iso: new Date().toISOString(),
     };
     store.state.ui.highlightLinkId = newItem.id;
@@ -1104,17 +1118,20 @@ export const apiClient = {
     broadcastLocalChange("createLink");
     store.emit();
 
+    const backendAlreadyEnriching = String(res.data?.enrich_status || "") === "pending";
     const needsBackgroundEnrich =
       isLiveMode &&
       res.ok &&
       newItem.id &&
       cleanUrl &&
+      !backendAlreadyEnriching &&
       !payload.skipPreview &&
       payload.waitForPreview !== true &&
       (!newItem.coverUrl ||
         !newItem.description ||
         newItem.title === newItem.url ||
-        String(newItem.title || "").startsWith("โพสต์ใหม่จาก "));
+        String(newItem.title || "").startsWith("โพสต์ใหม่จาก ") ||
+        String(newItem.title || "").startsWith("New post from "));
     if (needsBackgroundEnrich) {
       Promise.resolve()
         .then(() => (isAuthContextCurrent(startKey) ? this.refreshItemPreview(newItem.id, { silent: true }) : null))
@@ -2248,12 +2265,15 @@ export const apiClient = {
           return { ok: false, hydrated: false, stale: true };
         }
 
-        if (wsRes?.status === 401) {
+        if (wsRes?.status === 401 && !wsRes?.transientAuthError) {
           clearSessionAndSdk({
             redirectToLogin: store.state.ui.authGuardEnabled !== false,
             authError: wsRes.error || pickLang("เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)", "Session expired or unauthenticated (HTTP 401)"),
           });
           return { ok: false, hydrated: false, status: 401 };
+        }
+        if (wsRes?.transientAuthError) {
+          return { ok: false, hydrated: false, transientAuthError: true, status: wsRes.status || 503 };
         }
 
         if (wsRes?.ok && wsRes.data && Array.isArray(wsRes.data.items)) {
@@ -2275,12 +2295,15 @@ export const apiClient = {
             if (!store.state.data.user?.isAuthenticated || !isAuthContextCurrent(startKey)) {
               return { ok: false, hydrated: false, stale: true };
             }
-            if (nextPage?.status === 401) {
+            if (nextPage?.status === 401 && !nextPage?.transientAuthError) {
               clearSessionAndSdk({
                 redirectToLogin: store.state.ui.authGuardEnabled !== false,
                 authError: nextPage.error || pickLang("เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)", "Session expired or unauthenticated (HTTP 401)"),
               });
               return { ok: false, hydrated: false, status: 401 };
+            }
+            if (nextPage?.transientAuthError) {
+              return { ok: false, hydrated: false, transientAuthError: true, status: nextPage.status || 503 };
             }
             const batch = nextPage?.ok && Array.isArray(nextPage.data?.items) ? nextPage.data.items : [];
             const added = mergeUniqueRowsById(allRows, seenIds, batch);
@@ -2349,13 +2372,19 @@ export const apiClient = {
           return { ok: false, hydrated: false, stale: true };
         }
 
-        const first401 = [meRes, foldersRes, itemsRes, tagsRes, remindersRes].find((r) => r?.status === 401);
+        const first401 = [meRes, foldersRes, itemsRes, tagsRes, remindersRes].find(
+          (r) => r?.status === 401 && !r?.transientAuthError
+        );
         if (first401) {
           clearSessionAndSdk({
             redirectToLogin: store.state.ui.authGuardEnabled !== false,
             authError: first401.error || pickLang("เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)", "Session expired or unauthenticated (HTTP 401)"),
           });
           return { ok: false, hydrated: false, status: 401 };
+        }
+        const transientHit = [meRes, foldersRes, itemsRes, tagsRes, remindersRes].find((r) => r?.transientAuthError);
+        if (transientHit) {
+          return { ok: false, hydrated: false, transientAuthError: true, status: transientHit.status || 503 };
         }
 
         let itemRows = null;
@@ -2377,12 +2406,15 @@ export const apiClient = {
             if (!store.state.data.user?.isAuthenticated || !isAuthContextCurrent(startKey)) {
               return { ok: false, hydrated: false, stale: true };
             }
-            if (nextPage?.status === 401) {
+            if (nextPage?.status === 401 && !nextPage?.transientAuthError) {
               clearSessionAndSdk({
                 redirectToLogin: store.state.ui.authGuardEnabled !== false,
                 authError: nextPage.error || pickLang("เซสชันหมดอายุหรือยังไม่ได้ยืนยันตัวตน (HTTP 401)", "Session expired or unauthenticated (HTTP 401)"),
               });
               return { ok: false, hydrated: false, status: 401 };
+            }
+            if (nextPage?.transientAuthError) {
+              return { ok: false, hydrated: false, transientAuthError: true, status: nextPage.status || 503 };
             }
             const batch = nextPage?.ok && Array.isArray(nextPage.data?.items) ? nextPage.data.items : [];
             const added = mergeUniqueRowsById(itemRows, seenIds, batch);
@@ -2793,7 +2825,7 @@ export const apiClient = {
 
       if (authMode === "supabase") {
         const started = performance.now();
-        const res = await supabaseAuth.refreshSession(getSupabaseConfig(), refreshToken);
+        const res = await supabaseAuth.refreshSession(getSupabaseConfig(), refreshToken, store.state.api.bearerToken || "");
         recordLog({
           method: "POST",
           path: "/auth/v1/token?grant_type=refresh_token",
@@ -2814,6 +2846,10 @@ export const apiClient = {
             refreshToken: res.data.refresh_token || refreshToken,
             claims: res.data.claims,
           });
+          return res;
+        }
+        if (res.transientAuthError || res.status === 0 || res.status === 429 || res.status >= 500) {
+          return { ...res, ok: false, status: 503, transientAuthError: true };
         }
         return res;
       }
@@ -2845,6 +2881,10 @@ export const apiClient = {
           claims: !res.isMock ? extractClaimsSummary(res.data.access_token) : null,
           isMock: Boolean(res.isMock),
         });
+        return res;
+      }
+      if (!res.ok && (res.transientAuthError || res.status === 0 || res.status === 429 || res.status >= 500)) {
+        return { ...res, ok: false, status: 503, transientAuthError: true };
       }
       return res;
     })();
@@ -2858,6 +2898,29 @@ export const apiClient = {
         _refreshInFlightContextKey = "";
       }
     }
+  },
+
+  async mintExtensionSession() {
+    const token = String(store.state.api.bearerToken || "").trim();
+    if (!token && store.state.api.mode !== "mock") {
+      return { ok: false, status: 401, error: pickLang("ยังไม่มี Live Access Token", "No Live Access Token yet") };
+    }
+    return dispatchRequest({
+      method: "POST",
+      path: "/api/auth/extension-session",
+      body: null,
+      skipUnauthRedirect: true,
+      mockHandler: () => ({
+        status: 200,
+        data: {
+          access_token: token || `mock_ext_jwt_${Date.now()}`,
+          refresh_token: `mock_ext_ref_${Date.now()}`,
+          expires_in: 3600,
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          user: store.state.data.user,
+        },
+      }),
+    });
   },
 
   async checkSupabaseSession() {

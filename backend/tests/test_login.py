@@ -326,3 +326,181 @@ def test_supabase_auth_never_fails_open_to_local_tokens(monkeypatch):
 
     oauth_resp = client.get("/api/auth/oauth/google", params={"redirect_to": "http://localhost:5173/cb"})
     assert oauth_resp.status_code == 502
+
+
+def test_s3b_logout_uses_scope_local_and_refresh_classifies_503_vs_401(monkeypatch):
+    """S1/S3b: logout hits ?scope=local; refresh returns 503 on transient errors, 401 on invalid_grant, and real expiry."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    import httpx
+
+    seen_logout_urls = []
+
+    class _FakeAsyncClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def post(self, url, **_kw):
+            seen_logout_urls.append(url)
+            return SimpleNamespace(status_code=204)
+
+    monkeypatch.setenv("SUPABASE_URL", "https://auth-test.supabase.co")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-test-key")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "srv-test-key")
+    monkeypatch.setattr("Login.service.is_supabase_configured", lambda: True)
+    monkeypatch.setattr("Login.service.httpx.AsyncClient", _FakeAsyncClient)
+
+    # Bypass JWT check for logout endpoint test using AuthService directly or HS256 token
+    from Login import auth_dep
+    monkeypatch.setattr(auth_dep, "verify_supabase_jwt", lambda tok: {"sub": "u-logout-1", "email": "u@example.com"})
+    logout_res = client.post("/api/auth/logout", headers={"Authorization": "Bearer fake-jwt-logout"})
+    assert logout_res.status_code == 200
+    assert seen_logout_urls == ["https://auth-test.supabase.co/auth/v1/logout?scope=local"]
+
+    mock_client = MagicMock()
+    monkeypatch.setattr("Login.service.get_supabase_anon_client", lambda: mock_client)
+
+    # 1. Transient timeout / 502 -> 503 (never 401)
+    mock_client.auth.refresh_session.side_effect = httpx.ConnectTimeout("GoTrue timed out")
+    r_timeout = client.post("/api/auth/refresh", json={"refresh_token": "rt-valid"})
+    assert r_timeout.status_code == 503
+
+    err_502 = RuntimeError("502 Bad Gateway from upstream")
+    err_502.status_code = 502
+    mock_client.auth.refresh_session.side_effect = err_502
+    r_502 = client.post("/api/auth/refresh", json={"refresh_token": "rt-valid"})
+    assert r_502.status_code == 503
+
+    # 2. Permanent invalid_grant / refresh_token_already_used -> 401
+    err_400 = RuntimeError("invalid_grant: refresh_token_already_used")
+    err_400.status = 400
+    mock_client.auth.refresh_session.side_effect = err_400
+    r_invalid = client.post("/api/auth/refresh", json={"refresh_token": "rt-reused"})
+    assert r_invalid.status_code == 401
+
+    # 3. Valid refresh populates real expires_in and expires_at
+    mock_client.auth.refresh_session.side_effect = None
+    mock_client.auth.refresh_session.return_value = SimpleNamespace(
+        user=SimpleNamespace(id="u-ref-1", email="ref@example.com", user_metadata={"display_name": "Ref"}),
+        session=SimpleNamespace(
+            access_token="new-acc-jwt",
+            refresh_token="new-rt-jwt",
+            expires_in=7200,
+            expires_at=1893456000,
+        ),
+    )
+    r_ok = client.post("/api/auth/refresh", json={"refresh_token": "rt-good"})
+    assert r_ok.status_code == 200
+    ok_body = r_ok.json()
+    assert ok_body["expires_in"] == 7200
+    assert ok_body["expires_at"] == 1893456000
+
+
+def test_s3b_extension_session_mints_independent_session_and_requires_auth(monkeypatch):
+    """S1/S3b: POST /api/auth/extension-session rejects unauthenticated callers and mints independent refresh tokens."""
+    assert client.post("/api/auth/extension-session").status_code == 401
+
+    # LocalDev mode: login as may@example.com, mint extension session, verify refresh tokens differ
+    login_resp = client.post("/api/auth/login", json={"email": "may@example.com", "password": "password123"})
+    assert login_resp.status_code == 200
+    web_tokens = login_resp.json()
+
+    ext_resp = client.post(
+        "/api/auth/extension-session",
+        headers={"Authorization": f"Bearer {web_tokens['access_token']}"},
+    )
+    assert ext_resp.status_code == 200
+    ext_tokens = ext_resp.json()
+    assert ext_tokens["refresh_token"]
+    assert ext_tokens["refresh_token"] != web_tokens["refresh_token"]
+    assert ext_tokens["user"]["id"] == web_tokens["user"]["id"]
+    assert isinstance(ext_tokens["expires_in"], int) and ext_tokens["expires_in"] > 0
+    assert isinstance(ext_tokens["expires_at"], int) and ext_tokens["expires_at"] > 0
+
+    # Refreshing extension's token leaves Web's refresh token intact
+    ext_ref = client.post("/api/auth/refresh", json={"refresh_token": ext_tokens["refresh_token"]})
+    assert ext_ref.status_code == 200
+    web_ref = client.post("/api/auth/refresh", json={"refresh_token": web_tokens["refresh_token"]})
+    assert web_ref.status_code == 200
+
+    # Supabase mode: calls admin/generate_link -> verify without reusing caller token
+    from types import SimpleNamespace
+    from Login import auth_dep
+
+    posted_calls = []
+
+    class _FakeResp:
+        def __init__(self, status_code, data):
+            self.status_code = status_code
+            self._data = data
+
+        def json(self):
+            return self._data
+
+    class _FakeHttpClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            posted_calls.append((url, headers, json))
+            if url.endswith("/admin/generate_link"):
+                return _FakeResp(200, {"properties": {"hashed_token": "hash-magic-123"}})
+            if url.endswith("/auth/v1/verify"):
+                return _FakeResp(
+                    200,
+                    {
+                        "access_token": "ext-supa-acc",
+                        "refresh_token": "ext-supa-ref",
+                        "expires_in": 3600,
+                        "expires_at": 1893459999,
+                        "user": {"id": "u-supa-1", "email": "supa@example.com"},
+                    },
+                )
+            raise AssertionError(f"Unexpected URL {url}")
+
+    from unittest.mock import MagicMock
+
+    mock_service_client = MagicMock()
+    mock_service_client.auth.admin.get_user_by_id.return_value = SimpleNamespace(
+        user=SimpleNamespace(id="u-supa-1", email="authoritative@example.com")
+    )
+
+    monkeypatch.setenv("SUPABASE_URL", "https://ext-mint.supabase.co")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-key-1")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-key-1")
+    monkeypatch.setattr("Login.service.is_supabase_configured", lambda: True)
+    monkeypatch.setattr("Login.service.get_supabase_service_client", lambda: mock_service_client)
+    monkeypatch.setattr("Login.service.httpx.AsyncClient", _FakeHttpClient)
+    monkeypatch.setattr(
+        auth_dep,
+        "verify_supabase_jwt",
+        lambda _tok: {"sub": "u-supa-1", "email": "supa@example.com", "user_metadata": {"display_name": "Supa"}},
+    )
+
+    supa_ext = client.post("/api/auth/extension-session", headers={"Authorization": "Bearer caller-supa-jwt"})
+    assert supa_ext.status_code == 200
+    supa_body = supa_ext.json()
+    assert supa_body["access_token"] == "ext-supa-acc"
+    assert supa_body["refresh_token"] == "ext-supa-ref"
+    assert supa_body["expires_at"] == 1893459999
+    assert posted_calls[0][0].endswith("/auth/v1/admin/generate_link")
+    assert posted_calls[0][2]["email"] == "authoritative@example.com"
+    assert posted_calls[1][0].endswith("/auth/v1/verify")
+
+    # Deleted / missing user in auth.admin.get_user_by_id must be rejected with 401 (never minting new user)
+    mock_service_client.auth.admin.get_user_by_id.return_value = SimpleNamespace(user=None)
+    assert client.post("/api/auth/extension-session", headers={"Authorization": "Bearer caller-supa-jwt"}).status_code == 401
+    auth_dep._DELETED_USER_IDS.discard("u-supa-1")
+

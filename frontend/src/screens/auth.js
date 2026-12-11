@@ -450,7 +450,7 @@ function formatInviteMetaSummary(preview) {
     try {
       const dt = new Date(preview.expires_at);
       if (!Number.isNaN(dt.getTime())) {
-        const str = new Intl.DateTimeFormat("th-TH", {
+        const str = new Intl.DateTimeFormat(getLang() === "en" ? "en-US" : "th-TH", {
           day: "numeric",
           month: "short",
           hour: "2-digit",

@@ -36,7 +36,8 @@ final class ShareSheetViewModel: ObservableObject {
 
     @Published var isSaving: Bool = false
     @Published var didSaveSuccess: Bool = false
-    @Published var didSaveDeduplicated: Bool = false
+    @Published var didSaveIsDuplicate: Bool = false
+    @Published var savedTotalCopies: Int = 1
     @Published var errorMessage: String? = nil
 
     // Login state (shared with main Sherlink app via shared Keychain)
@@ -313,7 +314,9 @@ final class ShareSheetViewModel: ObservableObject {
         )
         do {
             let resp = try await ShareApiClient.shared.saveItem(payload)
-            self.didSaveDeduplicated = (resp.deduplicated == true)
+            let isDup = (resp.is_duplicate ?? resp.deduplicated) == true
+            self.didSaveIsDuplicate = isDup
+            self.savedTotalCopies = max(1, resp.total_copies ?? ((resp.duplicate_count ?? (isDup ? 1 : 0)) + 1))
             self.loginStep = .loginSuccess
         } catch {
             self.loginErrorTitle = ShareL10n.tr("บันทึกลิงก์ไม่สำเร็จ", "Failed to save link")
@@ -428,7 +431,9 @@ final class ShareSheetViewModel: ObservableObject {
 
         do {
             let resp = try await ShareApiClient.shared.saveItem(payload)
-            didSaveDeduplicated = (resp.deduplicated == true)
+            let isDup = (resp.is_duplicate ?? resp.deduplicated) == true
+            didSaveIsDuplicate = isDup
+            savedTotalCopies = max(1, resp.total_copies ?? ((resp.duplicate_count ?? (isDup ? 1 : 0)) + 1))
             didSaveSuccess = true
             isSaving = false
             try? await Task.sleep(nanoseconds: 650_000_000)
@@ -581,6 +586,39 @@ struct ShareSheetView: View {
                             .stroke(SherlinkTheme.borderCard, lineWidth: 1)
                     )
 
+                    let existingItems = vm.previewData?.existing_items ?? []
+                    let dupCount = max(vm.previewData?.existing_count ?? 0, existingItems.count)
+                    if dupCount > 0 {
+                        let firstMatch = existingItems.first
+                        let matchedTitle = (firstMatch?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let matchedFolder = (firstMatch?.folder_name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let folderLabel = matchedFolder.isEmpty ? ShareL10n.tr("รวมไว้ดูทีหลัง", "Watch Later") : matchedFolder
+                        let summaryText = matchedTitle.isEmpty
+                            ? ShareL10n.tr("พบในคลังแล้ว \(dupCount) รายการ — หากกดบันทึกต่อจะสร้างเป็นอีกรายการแยกกัน", "Already saved \(dupCount) time(s) — saving again will create a separate item")
+                            : ShareL10n.tr("พบในคลังแล้ว \(dupCount) รายการ (\(matchedTitle) · \(folderLabel)) — หากกดบันทึกต่อจะสร้างเป็นอีกรายการแยกกัน", "Already saved \(dupCount) time(s) (\(matchedTitle) · \(folderLabel)) — saving again will create a separate item")
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.circle")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(Color(hex: 0x92400E))
+                                Text(ShareL10n.tr("ลิงก์นี้เคยบันทึกไว้แล้ว", "Link already saved"))
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(Color(hex: 0x92400E))
+                            }
+                            Text(summaryText)
+                                .font(.system(size: 12))
+                                .foregroundColor(Color(hex: 0x78350F))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(Color(hex: 0xFEF3C7))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color(hex: 0xF59E0B), lineWidth: 1)
+                        )
+                        .cornerRadius(10)
+                    }
+
                     // Folders Row
                     VStack(alignment: .leading, spacing: 6) {
                         Text(ShareL10n.tr("โฟลเดอร์", "Folder"))
@@ -605,7 +643,8 @@ struct ShareSheetView: View {
                                         HStack(spacing: 5) {
                                             Image(systemName: "folder")
                                                 .font(.system(size: 12, weight: .medium))
-                                            Text(folder.name)
+                                            let folderLabel = (folder.name == "ยังไม่จัดหมวด" || folder.name == "รวมไว้ดูทีหลัง") ? ShareL10n.tr("รวมไว้ดูทีหลัง", "Watch Later") : folder.name
+                                            Text(folderLabel)
                                                 .font(.system(size: 13, weight: active ? .bold : .medium))
                                         }
                                         .padding(.horizontal, 12)
@@ -783,6 +822,7 @@ struct ShareSheetView: View {
                 )
                 .datePickerStyle(.compact)
                 .font(.system(size: 13))
+                .environment(\.locale, Locale(identifier: ShareL10n.isEnglish ? "en_US" : "th_TH"))
             }
         }
         .padding(10)
@@ -1206,11 +1246,13 @@ struct ShareSheetView: View {
             }
             .padding(.top, 6)
 
-            Text(vm.didSaveDeduplicated ? ShareL10n.tr("ลิงก์นี้บันทึกไว้แล้ว", "Link already saved") : ShareL10n.tr("บันทึกลิงก์สำเร็จ", "Link saved"))
+            Text(vm.didSaveIsDuplicate ? ShareL10n.tr("บันทึกซ้ำเป็นรายการใหม่แล้ว", "Saved as a separate copy") : ShareL10n.tr("บันทึกลิงก์สำเร็จ", "Link saved"))
                 .font(.system(size: 20, weight: .bold))
                 .foregroundColor(SherlinkTheme.inkStrong)
 
-            Text(vm.didSaveDeduplicated ? ShareL10n.tr("อัปเดตรายการเดิมในคลัง Sherlink แล้ว", "Updated existing item in your Sherlink library") : ShareL10n.tr("คุณสามารถเปิดดูลิงก์ได้จากบัญชี Sherlink", "You can view this link in your Sherlink account"))
+            Text(vm.didSaveIsDuplicate
+                ? ShareL10n.tr("สร้างรายการแยกใหม่ในคลังแล้ว (รวม \(vm.savedTotalCopies) รายการ)", "Created a separate copy in your library (\(vm.savedTotalCopies) total)")
+                : ShareL10n.tr("คุณสามารถเปิดดูลิงก์ได้จากบัญชี Sherlink", "You can view this link in your Sherlink account"))
                 .font(.system(size: 13.5))
                 .foregroundColor(SherlinkTheme.inkSecondary)
 
@@ -1255,11 +1297,11 @@ struct ShareSheetView: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 46))
                 .foregroundColor(SherlinkTheme.accent)
-            Text(vm.didSaveDeduplicated ? ShareL10n.tr("ลิงก์นี้บันทึกไว้แล้ว", "Link already saved") : ShareL10n.tr("บันทึกเข้า Sherlink แล้ว!", "Saved to Sherlink!"))
+            Text(vm.didSaveIsDuplicate ? ShareL10n.tr("บันทึกซ้ำเป็นรายการใหม่แล้ว!", "Saved as a separate copy!") : ShareL10n.tr("บันทึกเข้า Sherlink แล้ว!", "Saved to Sherlink!"))
                 .font(.system(size: 17, weight: .bold))
                 .foregroundColor(SherlinkTheme.inkStrong)
-            if vm.didSaveDeduplicated {
-                Text(ShareL10n.tr("อัปเดตรายการเดิมในคลัง Sherlink แล้ว", "Updated existing item in your Sherlink library"))
+            if vm.didSaveIsDuplicate {
+                Text(ShareL10n.tr("สร้างรายการแยกใหม่ในคลังแล้ว (รวม \(vm.savedTotalCopies) รายการ)", "Created a separate copy in your library (\(vm.savedTotalCopies) total)"))
                     .font(.system(size: 13))
                     .foregroundColor(SherlinkTheme.inkSecondary)
             } else if !vm.displayDomain.isEmpty {

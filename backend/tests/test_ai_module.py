@@ -705,7 +705,7 @@ def test_b1_b13_mcp_tools_suite():
 
 
 def test_b14_mcp_create_item_canonical_dedup_and_hash():
-    """B14: MCP create_item normalizes canonical URL, strips tracking, computes url_hash, and dedups (C1, C5)."""
+    """B14 / S4: MCP create_item normalizes canonical URL, strips tracking, computes url_hash, and allows separate copies."""
     db = InMemoryDB()
     set_override_db(db)
     set_authenticated_user_id("usr-mcp-1")
@@ -716,16 +716,25 @@ def test_b14_mcp_create_item_canonical_dedup_and_hash():
     assert created["owner_id"] == "usr-mcp-1"
     assert created["canonical_url"] == "https://example.com/article?topic=ai"
     assert created["url_hash"] == hashlib.md5(b"https://example.com/article?topic=ai").hexdigest()
+    assert created["is_duplicate"] is False
+    assert created["total_copies"] == 1
     assert len(db.tables["items"]) == 1
 
-    # Bump dedup with another URL having same canonical form
-    bump_url = "https://example.com/article?topic=ai&utm_campaign=winter"
-    bumped = create_item(url=bump_url, title="Updated Title", note="Updated Note")
+    # Second save with another URL having same canonical form creates a separate copy
+    second_url = "https://example.com/article?topic=ai&utm_campaign=winter"
+    second = create_item(url=second_url, title="Updated Title", note="Updated Note")
 
-    assert len(db.tables["items"]) == 1
-    assert bumped["id"] == created["id"]
-    assert bumped["title"] == "Updated Title"
-    assert bumped["note"] == "Updated Note"
+    assert len(db.tables["items"]) == 2
+    assert second["id"] != created["id"]
+    assert second["deduplicated"] is False
+    assert second["is_duplicate"] is True
+    assert second["duplicate_count"] == 1
+    assert second["total_copies"] == 2
+    assert second["canonical_url"] == created["canonical_url"]
+    assert second["url_hash"] == created["url_hash"]
+    assert second["title"] == "Updated Title"
+    assert second["note"] == "Updated Note"
+    assert next(r for r in db.tables["items"] if r["id"] == created["id"])["title"] == "Original Title"
 
 
 def test_b15_mcp_search_shared_folders_4fields_and_nfc():

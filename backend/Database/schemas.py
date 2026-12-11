@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .supabase_client import is_supabase_configured
 from .text_hygiene import clean_text_field, normalize_and_validate_reaction_emoji
 
 
@@ -49,9 +48,7 @@ def _validate_folder_id_optional(value: Optional[str]) -> Optional[str]:
         uuid.UUID(cleaned)
         return cleaned
     except ValueError:
-        if not is_supabase_configured() and all(
-            ch.isalnum() or ch in ("_", "-") for ch in cleaned
-        ) and len(cleaned) <= 64:
+        if all(ch.isalnum() or ch in ("_", "-") for ch in cleaned) and len(cleaned) <= 64:
             return cleaned
         raise ValueError("Invalid folder_id.")
 
@@ -405,3 +402,16 @@ class ItemReactionToggleRequest(BaseModel):
     @classmethod
     def validate_emoji(cls, value: str) -> str:
         return normalize_and_validate_reaction_emoji(value)
+
+
+class DuplicateItemSummary(BaseModel):
+    id: str
+    title: Optional[str] = None
+    folder_id: Optional[str] = None
+    folder_name: Optional[str] = None
+    saved_at: Optional[str] = None
+
+
+class DuplicateCheckResponse(BaseModel):
+    existing_count: int = 0
+    existing_items: List[DuplicateItemSummary] = Field(default_factory=list)

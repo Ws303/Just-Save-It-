@@ -801,6 +801,7 @@ export async function apiFetch<T = JsonRecord>(
     }
 
     let shouldClearOn401 = true;
+    let transientRefreshError = false;
     if (resp.status === 401 && !options.skipRetry && session?.refresh_token) {
       const refreshOutcome = await refreshSessionDetailed();
       if (getAuthGeneration() !== startGen || getClearEpoch() !== startClearEpoch) {
@@ -811,6 +812,7 @@ export async function apiFetch<T = JsonRecord>(
       }
       if (refreshOutcome === "transient") {
         shouldClearOn401 = false;
+        transientRefreshError = true;
       }
     }
 
@@ -839,13 +841,14 @@ export async function apiFetch<T = JsonRecord>(
       return { ok: false, status: 401, data: null, error: "Session changed" };
     }
     if (!resp.ok) {
+      const effectiveStatus = transientRefreshError && resp.status === 401 ? 503 : resp.status;
       const errDetail =
         (typeof data?.detail === "string" && data.detail) ||
         (typeof data?.message === "string" && data.message) ||
-        `HTTP ${resp.status}`;
+        `HTTP ${effectiveStatus}`;
       return {
         ok: false,
-        status: resp.status,
+        status: effectiveStatus,
         data: (data as T) ?? null,
         error: errDetail,
       };
@@ -879,21 +882,35 @@ async function fetchCursorPaginatedItems(
   firstBatch: MobileLinkItem[],
   initialCursor: string | null | undefined,
   startGen: number,
-): Promise<{ aborted: boolean; items: MobileLinkItem[] }> {
+): Promise<{ aborted: boolean; partialError: boolean; items: MobileLinkItem[] }> {
   const items: MobileLinkItem[] = [];
   const seenIds = new Set<string>();
   mergeUniqueMobileItems(items, seenIds, firstBatch);
   let nextCursor = initialCursor || null;
   let pageCount = 0;
+  let partialError = false;
   while (nextCursor && pageCount < 25) {
     pageCount += 1;
-    const nextRes = await apiFetch<{ items?: MobileLinkItem[]; next_cursor?: string | null }>(
-      `/api/items?limit=100&cursor=${encodeURIComponent(nextCursor)}`,
-    );
+    const cursorPath = `/api/items?limit=100&cursor=${encodeURIComponent(nextCursor)}`;
+    let nextRes = await apiFetch<{ items?: MobileLinkItem[]; next_cursor?: string | null }>(cursorPath);
     if (nextRes.status === 401 || getAuthGeneration() !== startGen) {
-      return { aborted: true, items: [] };
+      return { aborted: true, partialError: false, items: [] };
     }
-    const batch = nextRes.ok && Array.isArray(nextRes.data?.items) ? nextRes.data.items : [];
+    if (!nextRes.ok && (nextRes.status === 0 || nextRes.status === 429 || nextRes.status >= 500)) {
+      await new Promise((r) => setTimeout(r, 250));
+      if (getAuthGeneration() !== startGen) {
+        return { aborted: true, partialError: false, items: [] };
+      }
+      nextRes = await apiFetch<{ items?: MobileLinkItem[]; next_cursor?: string | null }>(cursorPath);
+      if (nextRes.status === 401 || getAuthGeneration() !== startGen) {
+        return { aborted: true, partialError: false, items: [] };
+      }
+    }
+    if (!nextRes.ok) {
+      partialError = true;
+      break;
+    }
+    const batch = Array.isArray(nextRes.data?.items) ? nextRes.data.items : [];
     const added = mergeUniqueMobileItems(items, seenIds, batch);
     const candidateCursor = nextRes.data?.next_cursor || null;
     if (batch.length === 0 || added === 0 || !candidateCursor || candidateCursor === nextCursor) {
@@ -901,7 +918,7 @@ async function fetchCursorPaginatedItems(
     }
     nextCursor = candidateCursor;
   }
-  return { aborted: false, items };
+  return { aborted: false, partialError, items };
 }
 
 export async function fetchWorkspace(): Promise<WorkspacePayload> {
@@ -945,21 +962,37 @@ export async function fetchWorkspace(): Promise<WorkspacePayload> {
       }
       const folders = Array.isArray(wsRes.data.folders) ? wsRes.data.folders : [];
       const reminders = Array.isArray(wsRes.data.reminders) ? wsRes.data.reminders : [];
-      await saveCachedWorkspace({
-        user_id:
-          resolveSessionUserId(session) ||
-          (typeof wsRes.data.id === "string" ? wsRes.data.id.trim() : "") ||
-          undefined,
-        items: paginated.items,
-        folders,
-        reminders,
-      });
+      if (paginated.partialError) {
+        const cached = await loadCachedWorkspace().catch(() => null);
+        if (getAuthGeneration() !== startGen) {
+          return emptyPayload;
+        }
+        if (cached && cached.items.length > paginated.items.length) {
+          return {
+            me: wsRes.data,
+            items: cached.items,
+            folders: folders.length ? folders : cached.folders,
+            reminders: reminders.length ? reminders : cached.reminders,
+            offline: true,
+          };
+        }
+      } else {
+        await saveCachedWorkspace({
+          user_id:
+            resolveSessionUserId(session) ||
+            (typeof wsRes.data.id === "string" ? wsRes.data.id.trim() : "") ||
+            undefined,
+          items: paginated.items,
+          folders,
+          reminders,
+        });
+      }
       return {
         me: wsRes.data,
         items: paginated.items,
         folders,
         reminders,
-        offline: false,
+        offline: paginated.partialError,
       };
     }
 
@@ -1026,21 +1059,37 @@ export async function fetchWorkspace(): Promise<WorkspacePayload> {
     const folders = Array.isArray(foldersRes.data?.folders) ? foldersRes.data.folders : [];
     const reminders = Array.isArray(remRes.data?.reminders) ? remRes.data.reminders : [];
 
-    await saveCachedWorkspace({
-      user_id:
-        resolveSessionUserId(session) ||
-        (meRes.ok && typeof meRes.data?.id === "string" ? meRes.data.id.trim() : "") ||
-        undefined,
-      items: paginated.items,
-      folders,
-      reminders,
-    });
+    if (paginated.partialError) {
+      const cached = await loadCachedWorkspace().catch(() => null);
+      if (getAuthGeneration() !== startGen) {
+        return emptyPayload;
+      }
+      if (cached && cached.items.length > paginated.items.length) {
+        return {
+          me: meRes.ok ? meRes.data : null,
+          items: cached.items,
+          folders: folders.length ? folders : cached.folders,
+          reminders: reminders.length ? reminders : cached.reminders,
+          offline: true,
+        };
+      }
+    } else {
+      await saveCachedWorkspace({
+        user_id:
+          resolveSessionUserId(session) ||
+          (meRes.ok && typeof meRes.data?.id === "string" ? meRes.data.id.trim() : "") ||
+          undefined,
+        items: paginated.items,
+        folders,
+        reminders,
+      });
+    }
     return {
       me: meRes.ok ? meRes.data : null,
       items: paginated.items,
       folders,
       reminders,
-      offline: false,
+      offline: paginated.partialError,
     };
   })();
 
@@ -1071,6 +1120,14 @@ export interface PreviewUrlResponsePayload {
   platform?: string;
   preview_status?: string;
   cached?: boolean;
+  existing_count?: number;
+  existing_items?: Array<{
+    id: string;
+    title?: string | null;
+    folder_id?: string | null;
+    folder_name?: string | null;
+    saved_at?: string | null;
+  }>;
 }
 
 export async function previewLinkUrl(rawUrl: string): Promise<ApiResult<PreviewUrlResponsePayload>> {
@@ -1252,6 +1309,7 @@ export async function summarizeLinkItem(itemId: string, forceRefresh = false): P
       item_id: itemId,
       force_refresh: forceRefresh,
       save_to_note: false,
+      summary_language: getCachedLanguage() === "en" ? "en" : "th",
       ai_config: buildAiConfigPayload(cfg),
     },
   });

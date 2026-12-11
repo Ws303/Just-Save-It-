@@ -14,6 +14,8 @@ const SUPABASE_ESM_URL = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+
 
 let _cachedClient = null;
 let _cachedConfigKey = "";
+let _clientInitPromise = null;
+let _clientInitKey = "";
 let _authSubscription = null;
 let _authEventSeq = 0;
 let _clearLocalSeq = 0;
@@ -55,24 +57,39 @@ export async function getSupabaseBrowserClient({ supabaseUrl, supabaseAnonKey } 
   if (_cachedClient && _cachedConfigKey === key) {
     return _cachedClient;
   }
-
-  try {
-    const mod = await import(SUPABASE_ESM_URL);
-    if (typeof mod?.createClient === "function") {
-      _cachedClient = mod.createClient(url, anonKey, {
-        auth: {
-          autoRefreshToken: true,
-          persistSession: true,
-          detectSessionInUrl: true,
-        },
-      });
-      _cachedConfigKey = key;
-      return _cachedClient;
-    }
-  } catch {
-    // Offline / CSP environment: callers cleanly fall back to direct GoTrue REST calls.
+  if (_clientInitPromise && _clientInitKey === key) {
+    return _clientInitPromise;
   }
-  return null;
+
+  const initTask = (async () => {
+    try {
+      const mod = await import(SUPABASE_ESM_URL);
+      if (typeof mod?.createClient === "function") {
+        _cachedClient = mod.createClient(url, anonKey, {
+          auth: {
+            autoRefreshToken: true,
+            persistSession: true,
+            detectSessionInUrl: true,
+          },
+        });
+        _cachedConfigKey = key;
+        return _cachedClient;
+      }
+    } catch {
+      // Offline / CSP environment: callers cleanly fall back to direct GoTrue REST calls.
+    }
+    return null;
+  })();
+  _clientInitPromise = initTask;
+  _clientInitKey = key;
+  try {
+    return await initTask;
+  } finally {
+    if (_clientInitPromise === initTask) {
+      _clientInitPromise = null;
+      _clientInitKey = "";
+    }
+  }
 }
 
 export function extractClaimsSummary(accessToken, fallbackClaims = null) {
@@ -135,6 +152,34 @@ async function fetchGoTrueJson({ supabaseUrl, supabaseAnonKey, path, method = "P
     return { ok: false, status: resp.status, error: errMsg, data: parsed };
   }
   return { ok: true, status: resp.status, data: parsed };
+}
+
+function syncSdkTokenStorage(accessToken, refreshToken, expiresAt = null) {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return;
+    for (let i = 0; i < globalThis.localStorage.length; i += 1) {
+      const k = globalThis.localStorage.key(i);
+      if (!k || !/^sb-.+-auth-token$/.test(k)) continue;
+      const raw = globalThis.localStorage.getItem(k);
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          const nextObj = {
+            ...parsed,
+            access_token: accessToken,
+            refresh_token: refreshToken,
+            ...(typeof expiresAt === "number" ? { expires_at: expiresAt } : {}),
+          };
+          globalThis.localStorage.setItem(k, JSON.stringify(nextObj));
+        }
+      } catch {
+        globalThis.localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // Ignore storage restriction
+  }
 }
 
 function isTransientAuthError(error) {
@@ -397,15 +442,61 @@ export const supabaseAuth = {
     };
   },
 
-  async refreshSession(config, refreshToken = "") {
+  async syncSessionToSdk(config, { accessToken, refreshToken } = {}) {
+    if (!accessToken || !refreshToken) return false;
+    const claims = extractClaimsSummary(accessToken);
+    syncSdkTokenStorage(accessToken, refreshToken, claims?.exp ?? null);
+    const client = await getSupabaseBrowserClient(config);
+    if (client?.auth && typeof client.auth.setSession === "function") {
+      await client.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }).catch(() => {});
+      return true;
+    }
+    return false;
+  },
+
+  async refreshSession(config, refreshToken = "", storedAccessToken = "") {
     const client = await getSupabaseBrowserClient(config);
     if (client) {
       try {
         const { data: curData } = await client.auth.getSession().catch(() => ({ data: null }));
         const curSession = curData?.session || null;
         const nowSec = Math.floor(Date.now() / 1000);
-        if (curSession?.access_token) {
-          const claims = extractClaimsSummary(curSession.access_token);
+        const sdkClaims = curSession?.access_token ? extractClaimsSummary(curSession.access_token) : null;
+        const storeClaims = storedAccessToken ? extractClaimsSummary(storedAccessToken) : null;
+        const storeHasNewerToken = Boolean(
+          refreshToken &&
+            curSession?.refresh_token &&
+            refreshToken !== curSession.refresh_token &&
+            storeClaims?.exp &&
+            (!sdkClaims?.exp || storeClaims.exp > sdkClaims.exp)
+        );
+        let effectiveRefreshToken = refreshToken;
+        if (storeHasNewerToken) {
+          let syncedSession = null;
+          if (typeof client.auth.setSession === "function") {
+            const setRes = await client.auth
+              .setSession({ access_token: storedAccessToken, refresh_token: refreshToken })
+              .catch(() => null);
+            syncedSession = setRes?.data?.session || null;
+          }
+          const syncedToken = syncedSession?.access_token || storedAccessToken;
+          const syncedClaims = extractClaimsSummary(syncedToken) || storeClaims;
+          if (syncedClaims?.exp && syncedClaims.exp - nowSec > 120) {
+            return {
+              ok: true,
+              status: 200,
+              data: {
+                access_token: syncedToken,
+                refresh_token: syncedSession?.refresh_token || refreshToken,
+                user: extractUserSummary(syncedSession?.user || curSession.user, syncedClaims),
+                claims: syncedClaims,
+              },
+            };
+          }
+          effectiveRefreshToken = syncedSession?.refresh_token || refreshToken;
+        }
+        if (curSession?.access_token && !storeHasNewerToken) {
+          const claims = sdkClaims;
           if (claims?.exp && claims.exp - nowSec > 120) {
             return {
               ok: true,
@@ -419,17 +510,18 @@ export const supabaseAuth = {
             };
           }
         }
-        const sdkHasRefresh = Boolean(curSession?.refresh_token);
+        const sdkHasRefresh = Boolean(curSession?.refresh_token) && !storeHasNewerToken;
         const { data, error } = sdkHasRefresh
           ? await client.auth.refreshSession()
-          : refreshToken
-            ? await client.auth.refreshSession({ refresh_token: refreshToken })
+          : effectiveRefreshToken
+            ? await client.auth.refreshSession({ refresh_token: effectiveRefreshToken })
             : await client.auth.refreshSession();
         if (error || !data?.session?.access_token) {
           const transient = isTransientAuthError(error);
           return {
             ok: false,
             status: transient ? 0 : Number(error?.status) || 401,
+            transientAuthError: transient,
             error: error?.message || "Session refresh failed",
           };
         }
@@ -449,6 +541,7 @@ export const supabaseAuth = {
         return {
           ok: false,
           status: transient ? 0 : Number(err?.status) || 401,
+          transientAuthError: transient,
           error: err?.message || "Session refresh failed",
         };
       }
@@ -468,24 +561,30 @@ export const supabaseAuth = {
       return {
         ok: false,
         status: transient ? 0 : Number(err?.status) || 401,
+        transientAuthError: transient,
         error: err?.message || "Session refresh failed",
       };
     }
     if (!res.ok) {
-      if (Number(res.status) >= 500) {
-        return { ...res, status: 0 };
+      if (Number(res.status) >= 500 || Number(res.status) === 429) {
+        return { ...res, status: 0, transientAuthError: true };
       }
       return res;
     }
     const accessToken = res.data?.access_token || "";
+    const nextRefreshToken = res.data?.refresh_token || refreshToken;
+    const claims = accessToken ? extractClaimsSummary(accessToken) : null;
+    if (accessToken && nextRefreshToken) {
+      syncSdkTokenStorage(accessToken, nextRefreshToken, claims?.exp ?? null);
+    }
     return {
       ok: true,
       status: 200,
       data: {
         access_token: accessToken,
-        refresh_token: res.data?.refresh_token || refreshToken,
+        refresh_token: nextRefreshToken,
         user: extractUserSummary(res.data?.user),
-        claims: accessToken ? extractClaimsSummary(accessToken) : null,
+        claims,
       },
     };
   },
@@ -593,7 +692,7 @@ export const supabaseAuth = {
     if (accessToken) {
       await fetchGoTrueJson({
         ...config,
-        path: "/logout",
+        path: "/logout?scope=local",
         method: "POST",
         body: {},
         accessToken,

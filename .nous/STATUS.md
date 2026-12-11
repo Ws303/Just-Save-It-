@@ -1,21 +1,21 @@
 # Project Status — Sherlink (Just-Save-It-)
 
 - **Core Goal:** Cross-platform social link saver, folder organizer, AI summarizer, and reminder manager (Backend FastAPI + MCP, Web/PC PWA, Expo Mobile + iOS Share Extension, Chrome MV3 Extension, Supabase PostgreSQL/Auth/Realtime).
-- **Current Phase:** `Core` (Wave 1–3 + `F20` Hardening + Mobile Scoped Realtime + 22-Tool MCP Parity Verified)
-- **Active Branch:** `comment-react` (branched from `feat/sherlink-unified` `9eb86d4`, pushed to `origin/comment-react`)
-- **Last Updated:** 2026-12-11
+- **Current Phase:** `Core` (Wave 1–3 + `F20` Hardening + 22-Tool MCP Parity + Stabilization `W13`–`W19` Auth / Separate-Row Duplicates / Home Full Scroll / IG Carousel / Full TH-EN i18n)
+- **Active Branch:** `comment-react` (branched from `feat/sherlink-unified` `9eb86d4`, latest local HEAD on `9493a54` + working tree stabilization changes)
+- **Last Updated:** 2026-12-12
 
 ## Progress vs Spec
 
 | Surface / Area | Layer | Status | Verification Artifact |
 | :--- | :--- | :--- | :--- |
-| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (196 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
-| DB Migrations & Schema (`0001..0014`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced & Verified | `test_schema_sql_parity_with_migrations_0010_and_0011` + `test_schema_sql_parity_with_migrations_0012_and_0013` + `0014` live Supabase RLS smoke pass |
-| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (62 passed, 0 failed across 6 files) + `ui_eye.py` Light & Dark PNGs |
-| Mobile App (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (36 passed, 0 failed), Scoped Realtime, Android export (1,201 modules) |
-| iOS Share Extension (`mobile/ios/SherlinkShareExtension/`) | Controller / Data | `[ ]` Pending macOS/Xcode Device QA | Static Swift audit passed (dedupe flag, Keychain group, PKCE, API endpoints); runtime device/simulator QA requires macOS/Xcode |
-| Browser Extension (`extension/`) | Controller / Data | `[x]` Verified | `node --check extension/*.js` (Exit 0) + pre/post duplicate warning |
-| Nous v3.1 Non-Breaking Rails (`.nous/`, `ruff.toml`) | Governance | `[x]` Active | `verify.py --project C:\Projects\Just-Save-It- --diff` (Exit 0) |
+| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (207 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
+| DB Migrations & Schema (`0001..0016`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced & Applied | `test_schema_sql_parity_with_migrations_0010_and_0011`, `0012_and_0013`, `0016_and_schema` + `0015`/`0016` applied live on Supabase Cloud (`pnqjamwhgzqzvpiytcln`) |
+| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (67 passed, 0 failed across 6 files) + `ui_eye.py` Light/Dark/EN PNGs |
+| Mobile App (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (39 passed, 0 failed), Scoped Realtime, Android export (1,201 modules) |
+| iOS Share Extension (`mobile/ios/SherlinkShareExtension/`) | Controller / Data | `[ ]` Pending macOS/Xcode Device QA | Static Swift audit passed (`ShareModels.swift`, `ShareSheetView.swift`, `ShareApiClient.swift`, `ShareKeychainStore.swift` `ShareL10n` + separate-copy fields); runtime device/simulator QA requires macOS/Xcode |
+| Browser Extension (`extension/`) | Controller / Data | `[x]` Verified | `node --check extension/*.js` (Exit 0) + `extension/i18n.js` TH/EN VM DOM & Web sync test + separate-row duplicate warning |
+| Nous v3.1 Non-Breaking Rails (`.nous/`, `ruff.toml`) | Governance | `[x]` Active | `verify.py --project C:\Projects\Just-Save-It-` (Exit 0) |
 
 ## WANT (Core Spec & Measurable Acceptance Criteria)
 
@@ -33,6 +33,13 @@
 | W10 | `F20` Security & Concurrency Hardening + Mobile Scoped Realtime: `comment_rate_limiter.enforce` (429), `reaction_rate_limiter.enforce` (429), keycap `1️⃣` canonicalization, latest-500 descending comment slice, `DELETE /api/auth/me` engagement cleanup, Web field-scoped & concurrent-reaction optimistic rollback + Realtime delta without full workspace reload + private-folder stale cache guard + delete confirmation, Mobile item-scoped Phoenix WebSocket (`mobile/src/realtimeEngagement.ts`) + `emojiTabPill` 44px `hitSlop` | `pytest -q` (189 passed) + `shared_comments_reactions.test.mjs` (54 frontend) + `mobile_core.test.mjs` (34 mobile) + `tsc` + Android export | `[x]` |
 | W11 | Full User Data Parity MCP (`22` Tools in `backend/Ai/mcp_server.py`, excluding Auth/Tokens/Delete Account): added `get_item_engagement`, `manage_item_comment`, `toggle_item_reaction`, `list_reminders`, `manage_folder_members`, `handle_folder_invite`, `preview_url`, `refresh_item_preview`, `manage_account_data`; enhanced `search_and_list_items`, `get_item_detail`, `create_item` (auto-unfurl + pin/favorite + `deduplicated`), `update_item` (`is_pinned`/`is_favorite`), `summarize_item_to_note` (`save_to_note=False` default), `rename_or_delete_tag` (`create`/`color`), `manage_folder` (`cover_url`), `share_folder_link` (fixed `APP_URL`, `never_expires`/`max_uses`/`revoke_token`), `set_or_cancel_reminder` (`snooze_minutes`, `Asia/Bangkok` default) | `test_mcp_full_parity.py` + `test_ai_module.py` + `verify.py --diff` Exit 0 | `[x]` |
 | W12 | Universal `F20` Engagement + Always-Visible Comment Box & Frosted Translucent Loading Overlay (`0013_universal_item_comments_reactions.sql`, Web & Mobile): enabled comments/reactions on Inbox & private folders while keeping moved-to-private collaborator revocation (`403`) and read-only `viewer` (`403`); kept Link Detail comment section always visible with frosted gray loading overlay (`กำลังโหลดความคิดเห็น...`) + inline error retry banner instead of silent hide | `pytest -q` + `shared_comments_reactions.test.mjs` + `mobile_core.test.mjs` + `ui_eye.py` | `[x]` |
+| W13 | Fix live Supabase `canonicalize_url` SQL PCRE error (`0015_canonicalize_url_c_collation.sql` `COLLATE "C"`) and allow saving duplicate canonical URLs as separate rows (`0016_allow_duplicate_user_items.sql` drops `uniq_owner_url`, adds `idx_items_owner_url_hash`) | Live Supabase `apply_migration` (`0015` + `0016`) + `pytest -q` | `[x]` |
+| W14 | Auth Session Persistence Across Surfaces (`Web`, `Extension`, `Mobile`, `Mobile Web`): `?scope=local` logout, `503` transient refresh handling, Web `guardNavigation` `hasRefreshableSession` + `30d` persisted session, independent Extension `POST /api/auth/extension-session` + `jsi_refresh_lock_v1`, Mobile Web `SecureStore` skip + native `<1500B` slim session | `wave1_auth_and_roles.test.mjs` + `test_login.py` + `test_supabase_auth_routes.py` + `mobile_core.test.mjs` | `[x]` |
+| W15 | Home Renders All Saved Links Without 6-Item Cap in bounded scroll container (`frontend/src/screens/home.js` + `mobile/app/(tabs)/index.tsx` `FlatList` memoized header) | `ui_parity_and_fixes.test.mjs` + `mobile_core.test.mjs` + `ui_eye.py` | `[x]` |
+| W16 | Saving a Duplicate Link Always Creates a Separate Row while warning users before (`POST /api/preview` `existing_count`/`existing_items`, `GET /api/items/duplicates`) & after save (`total_copies`) across Backend, MCP, Web, Mobile, Extension, and iOS | `test_shared_comments_reactions.py` + `ui_parity_and_fixes.test.mjs` + `mobile_core.test.mjs` | `[x]` |
+| W17 | Offline Queues Preserve Multiple Duplicate URLs and Sync Separate Copies on flush (`mobile/src/storage.ts`, `extension/api.js`) | `mobile_core.test.mjs` + `cycle2_regressions.test.mjs` | `[x]` |
+| W18 | IG Carousel Slide 2+ Hardening & Description Leak Elimination (`_resolve_media_with_existing`, 7-day Meta storage mirroring, viewer media-only healing, stale preview request guards, Case 3 fallback, `[role="dialog"]` DOM priority) | `test_unfurl_engine.py` + `ui_parity_and_fixes.test.mjs` + `mobile_core.test.mjs` | `[x]` |
+| W19 | Complete TH/EN i18n Across Chrome Extension (`extension/i18n.js` + `SHERLINK_EXTENSION_LANG` bridge sync + context menus/notifications), Web, Mobile, iOS Share Extension (`ShareL10n`), and Backend (`summary_language` + English fallback strings) with tightened test gates | `ui_parity_and_fixes.test.mjs` + `mobile_core.test.mjs` + `pytest -q` | `[x]` |
 
 ## Supabase Cloud & Production Deployment Checklist (CEO Action Required)
 
@@ -40,9 +47,10 @@
 2. ~~**Run `supabase/migrations/0012_shared_folder_comments_reactions.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Verified already applied on live Supabase Cloud (`2026-12-11`, `verify_supabase_rls_0010_0014.py`).
 3. ~~**Run `supabase/migrations/0013_universal_item_comments_reactions.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Verified already applied on live Supabase Cloud (`2026-12-11`, `verify_supabase_rls_0010_0014.py`).
 4. ~~**Run `supabase/migrations/0014_permission_lifecycle_and_account_cleanup.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Applied to live Supabase Cloud via Supabase MCP & verified (`2026-12-11`, `verify_supabase_rls_0010_0014.py` Groups A–F + clean teardown).
-5. **Merge `comment-react` into deployment branch (`feat/sherlink-figma-redesign` / `main`) & rebuild Mobile APK** if promoting F20 & Wave 1–3 audit fixes to live Render Web/API and mobile store builds.
-6. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
-7. **Branch & PR:** `comment-react` is pushed to `origin/comment-react` and ready for PR/merge when CEO approves.
+5. ~~**Run `0015_canonicalize_url_c_collation.sql` & `0016_allow_duplicate_user_items.sql` in Supabase Cloud**~~ — `[x]` Applied live via Supabase MCP on project `pnqjamwhgzqzvpiytcln` (`2026-12-12`).
+6. **Merge `comment-react` into deployment branch (`feat/sherlink-figma-redesign` / `main`) & rebuild Mobile APK / reload Chrome Extension** when CEO approves promotion to live Render Web/API and stores.
+7. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
+8. **Branch & PR:** Stabilization changes (`W13`–`W19`) are ready in local branch `comment-react` (NOT pushed without CEO approval).
 
 ## AI Blind-Spots & Risks
 - **Hermes Regex `/v` Crash:** Upgrading `query-string` beyond `7.1.3` breaks Hermes (`hermesc.exe`) while `expo-router@5.1.11` requires `query-string` at runtime without declaring it.
@@ -70,3 +78,4 @@
 | 2026-12-10 | Universal `F20` Engagement + Always-Visible Comment Box & Frosted Gray Loading Overlay (`0013`) across Backend/RLS/Web/Mobile | `L1 + L2 + L4`: Removed `is_shared` & `folder_id` gates in `repository.py`, `0013` RLS, Web/Mobile Link Detail + translucent overlay & retry | Active |
 | 2026-12-10 | Full Deep Audit Waves 1–3 (`0014`, Permission/Account Lifecycle, Auth/Extension/Mobile Offline & Realtime, MCP Tokens UI, F7 Filter, F16 Export JSON, Pin Icon Parity, TH/EN i18n, U1–U7 Polish, M1–M7 Hygiene) | `L1–L5`: Backend/Web/Mobile/iOS/Extension fixes + full Playwright PNG inspection + regression test suites | Active |
 | 2026-12-11 | Mobile & Web Parity S1–S7 (`detailNavContext` scoped prev/next + Web `savedPreview`/notification nav, `virtual-inbox` Favorite/Add + Home `viewer` guard + Watch Later dedup, F7 Filters, MCP Tokens UI + Account Email update, Favorites Realtime, TH/EN i18n) | `L1–L5`: `detailNavContext.ts`, `isOwnedWatchLaterFolder`, `inferMobileContentType`, auth-gen/seq isolation, Independent Read-Only Audit `VERDICT: PASS (0/0/0/2/3)` + all 5 polish items fixed (`folders`/`folder` Watch Later dedup & move view retention, `_clearUserScopedStorageUnlocked`, `closeSecurityModal` seq bump, runtime `clearSession` & legacy Watch Later tests), `verify.py --diff` Exit 0, Android export (1,201 modules) | Active |
+| 2026-12-12 | Stabilization CP1–CP3 (`S1–S7c`, `W13`–`W19`): `0015` COLLATE `"C"`, Auth session longevity (Web `30d`/Ext/Mobile `<1500B`/Mobile Web SecureStore bypass), Home full scroll, `0016` separate-row duplicate items + pre/post warnings & queue URL preservation, IG Carousel slide 2+ non-destructive healing & stale-preview guards, Chrome Extension `i18n.js` + Web sync, remaining TH/EN i18n & tightened AST-span test gates | `L1–L5`: Live `0015`/`0016` migrations, `pytest` (`207`), Frontend (`67` incl. Extension VM/DOM & tightened span scanner), Mobile (`39` incl. Swift `ShareModels`), Android bundle (`1,201` modules), `ui_eye.py` Desktop & Mobile Light/Dark/EN screenshots | Active |

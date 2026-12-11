@@ -140,7 +140,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="folders" options={{ title: t("navFolders") }} />
       <Tabs.Screen name="ai" options={{ title: "AI" }} />
       <Tabs.Screen name="profile" options={{ title: t("navProfile") }} />
-      <Tabs.Screen name="favorites" options={{ href: null, title: t("favorites") }} />
+      <Tabs.Screen name="favorites" options={{ href: null, title: t("navFavorites") }} />
     </Tabs>
   );
 }

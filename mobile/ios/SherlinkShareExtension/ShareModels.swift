@@ -33,15 +33,12 @@ extension Color {
 }
 
 var kQuickSaveTags: [String] {
-    if ShareL10n.isEnglish {
-        return ["#cafe", "#ideas", "#travel", "#food", "#readlater"]
-    }
     return [
-        "#คาเฟ่",
-        "#ไอเดีย",
-        "#เที่ยว",
-        "#อาหาร",
-        "#อ่านทีหลัง",
+        ShareL10n.tr("#คาเฟ่", "#cafe"),
+        ShareL10n.tr("#ไอเดีย", "#ideas"),
+        ShareL10n.tr("#เที่ยว", "#travel"),
+        ShareL10n.tr("#อาหาร", "#food"),
+        ShareL10n.tr("#อ่านทีหลัง", "#readlater"),
     ]
 }
 
@@ -150,6 +147,14 @@ struct ShareTagsListResponse: Codable {
     let tags: [ShareTag]
 }
 
+struct ShareDuplicateSummary: Codable, Identifiable {
+    let id: String
+    let title: String?
+    let folder_id: String?
+    let folder_name: String?
+    let saved_at: String?
+}
+
 struct SharePreviewResponse: Codable {
     let url: String
     let canonical_url: String?
@@ -163,6 +168,8 @@ struct SharePreviewResponse: Codable {
     let content_type: String?
     let platform: String?
     let preview_status: String?
+    let existing_count: Int?
+    let existing_items: [ShareDuplicateSummary]?
 }
 
 struct ShareReminderPayload: Codable {
@@ -195,6 +202,9 @@ struct ShareItemCreateResponse: Codable {
     let url: String?
     let title: String?
     let deduplicated: Bool?
+    let is_duplicate: Bool?
+    let duplicate_count: Int?
+    let total_copies: Int?
 }
 
 enum ShareReminderPreset: String, CaseIterable, Identifiable {

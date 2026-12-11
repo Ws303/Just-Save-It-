@@ -384,7 +384,7 @@ def test_mcp_error_translation_and_dedup_pin_and_update_guards(mcp_db):
     iid = ctx["shared_item"]["id"]
     set_authenticated_user_id(ctx["owner_id"])
 
-    # HIGH-1: dedup create_item moves folder & rejects uncategorized pin
+    # HIGH-1 / S4: uncategorized pin is rejected; saving same URL into a shared folder creates a separate pinned copy
     with patch("Ai.mcp_server.validate_safe_url", side_effect=lambda u: u):
         uncat = create_item(url="https://example.com/uncat-dedup", title="Uncat")
         with pytest.raises(ValueError, match="uncategorized"):
@@ -394,9 +394,13 @@ def test_mcp_error_translation_and_dedup_pin_and_update_guards(mcp_db):
             folder_id=ctx["shared_folder"]["id"],
             is_pinned=True,
         )
-        assert moved_and_pinned["id"] == uncat["id"]
+        assert moved_and_pinned["id"] != uncat["id"]
+        assert moved_and_pinned["deduplicated"] is False
+        assert moved_and_pinned["is_duplicate"] is True
+        assert moved_and_pinned["total_copies"] == 2
         assert moved_and_pinned["folder_id"] == ctx["shared_folder"]["id"]
         assert moved_and_pinned["is_pinned"] is True
+        assert uncat["folder_id"] is None
 
     # LOW-4: update_item done -> inbox clears done_at
     done_res = update_item(iid, status="done")

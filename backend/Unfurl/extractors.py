@@ -598,7 +598,7 @@ def _sanitize_social_title_and_description(
         d_core
         and (
             (d_core.startswith("@") and " " not in d_core)
-            or d_core.startswith("โพสต์จาก ")
+            or d_core.startswith(("โพสต์จาก ", "Post by "))
         )
     )
     url_author = _extract_author_from_social_url(canon_url, platform)
@@ -1467,7 +1467,7 @@ def _parse_html_metadata(
                             if u_sig:
                                 description = u_sig
                             elif combined_user:
-                                description = f"ช่อง TikTok {combined_user}"
+                                description = f"TikTok channel {combined_user}"
                             if isinstance(u_avatar, str) and u_avatar.strip():
                                 image_candidates.append((u_avatar.strip(), None, None))
                                 has_structured_media = True
@@ -1827,11 +1827,11 @@ async def _extract_youtube(
 
     if not description:
         if author and title:
-            description = f"วิดีโอ YouTube จากช่อง {author} — {title}"
+            description = f"YouTube video by {author} — {title}"
         elif author:
-            description = f"วิดีโอ YouTube จากช่อง {author}"
+            description = f"YouTube video by {author}"
         elif title:
-            description = f"วิดีโอ YouTube — {title}"
+            description = f"YouTube video — {title}"
 
     return UnfurlResult(
         url=canon_url,
@@ -1875,7 +1875,7 @@ async def _extract_tiktok(
             author = clean_text_field(oembed.get("author_name"), unescape_html=True)
             handle = _extract_author_from_social_url(canon_url, "tiktok")
             title = _combine_author_labels(author, handle) or author or handle
-            description = f"ช่อง TikTok {handle}" if handle else None
+            description = f"TikTok channel {handle}" if handle else None
             if oembed.get("thumbnail_url"):
                 images.append(oembed["thumbnail_url"])
         else:
@@ -1916,7 +1916,7 @@ async def _extract_tiktok(
                 title = html_title
             html_desc = clean_text_field(html_meta.get("description"), unescape_html=True)
             if html_desc and html_desc != (clean_text_field(title, unescape_html=True) or ""):
-                if not description or is_profile or description.startswith(("@", "ช่อง TikTok ")):
+                if not description or is_profile or description.startswith(("@", "ช่อง TikTok ", "TikTok channel ")):
                     description = html_desc
             html_imgs = html_meta.get("media_items") or []
             if (is_photo_post or is_profile) and html_imgs:
@@ -2553,7 +2553,7 @@ async def _extract_meta_social(canon_url: str, url_hash: str, platform: str) -> 
                 if oembed.get("title") and oembed.get("title") != title:
                     description = oembed.get("title")
                 elif oembed.get("author_name"):
-                    description = f"โพสต์จาก {oembed['author_name']}"
+                    description = f"Post by {oembed['author_name']}"
                 if oembed.get("thumbnail_url"):
                     images.append(oembed["thumbnail_url"])
 
@@ -2657,14 +2657,14 @@ async def _extract_meta_social(canon_url: str, url_hash: str, platform: str) -> 
                 elif eb_caption:
                     title = eb_caption[:100]
                 elif eb_author:
-                    title = f"โพสต์จาก @{eb_author}"
+                    title = f"Post by @{eb_author}"
             if not description:
                 if eb_author and eb_caption:
                     description = f"@{eb_author} — {eb_caption}"
                 elif eb_caption:
                     description = eb_caption
                 elif eb_author:
-                    description = f"โพสต์จาก @{eb_author}"
+                    description = f"Post by @{eb_author}"
             if eb_images:
                 if has_cropped_ig_cover:
                     images = list(eb_images)
@@ -2674,7 +2674,7 @@ async def _extract_meta_social(canon_url: str, url_hash: str, platform: str) -> 
     if platform == "instagram" and (not title or is_generic_or_noisy_title(title, "instagram", canon_url)) and not description:
         ig_url_author = _extract_author_from_social_url(canon_url, "instagram")
         if ig_url_author and preview_status != "private_or_restricted":
-            title = f"โพสต์จาก {ig_url_author}"
+            title = f"Post by {ig_url_author}"
 
     if (
         platform == "facebook"

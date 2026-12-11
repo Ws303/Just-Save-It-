@@ -68,6 +68,7 @@ class AuthTokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int = 3600
+    expires_at: Optional[int] = None
     user: UserProfileResponse
 
 

@@ -217,7 +217,9 @@ export default function ItemDetailScreen() {
   const [webViewLoading, setWebViewLoading] = useState(false);
   const [webViewError, setWebViewError] = useState(false);
   const [failedSlideUris, setFailedSlideUris] = useState<Record<string, boolean>>({});
-  const [slideLoading, setSlideLoading] = useState(false);
+  const [slideLoadingDetail, setSlideLoadingDetail] = useState(false);
+  const [slideLoadingLightbox, setSlideLoadingLightbox] = useState(false);
+  const loadedSlideUrisRef = useRef<Set<string>>(new Set());
   const [imageRatios, setImageRatios] = useState<Record<string, number>>({});
   const [diskWs, setDiskWs] = useState<CachedWorkspace | null>(null);
   const [sessionUserId, setSessionUserId] = useState<string>("");
@@ -737,11 +739,18 @@ export default function ItemDetailScreen() {
   useEffect(() => {
     setCarouselIdx(0);
     setFailedSlideUris({});
-    setSlideLoading(false);
+    setSlideLoadingDetail(false);
+    setSlideLoadingLightbox(false);
   }, [item?.id]);
 
   useEffect(() => {
-    setSlideLoading(Boolean(activeSlideUri && !failedSlideUris[activeSlideUri]));
+    const needsLoad = Boolean(
+      activeSlideUri &&
+        !failedSlideUris[activeSlideUri] &&
+        !loadedSlideUrisRef.current.has(activeSlideUri),
+    );
+    setSlideLoadingDetail(needsLoad);
+    setSlideLoadingLightbox(needsLoad);
   }, [activeSlideUri]);
 
   useEffect(() => {
@@ -793,8 +802,10 @@ export default function ItemDetailScreen() {
   }
 
   function handleSlideImageError(brokenUri: string) {
-    setSlideLoading(false);
+    setSlideLoadingDetail(false);
+    setSlideLoadingLightbox(false);
     if (brokenUri) {
+      loadedSlideUrisRef.current.delete(brokenUri);
       setFailedSlideUris((prev) => (prev[brokenUri] ? prev : { ...prev, [brokenUri]: true }));
     }
     const targetId = item?.id;
@@ -2120,11 +2131,14 @@ export default function ItemDetailScreen() {
               style={[styles.mediaContainer, { height: computedMediaHeight }]}
               onPress={() => void handlePlayVideo()}
             >
-              {coverUri ? (
+              {coverUri && !failedSlideUris[coverUri] ? (
                 <Image
                   source={{ uri: coverUri }}
                   style={styles.mediaFill}
                   resizeMode="cover"
+                  onLoad={() => {
+                    loadedSlideUrisRef.current.add(coverUri);
+                  }}
                   onError={() => handleSlideImageError(coverUri)}
                 />
               ) : (
@@ -2158,11 +2172,21 @@ export default function ItemDetailScreen() {
                   source={{ uri: activeSlideUri }}
                   style={styles.mediaFill}
                   resizeMode="cover"
-                  onLoadStart={() => setSlideLoading(true)}
-                  onLoadEnd={() => setSlideLoading(false)}
+                  onLoadStart={() => {
+                    if (!loadedSlideUrisRef.current.has(activeSlideUri)) {
+                      setSlideLoadingDetail(true);
+                    }
+                  }}
+                  onLoad={() => {
+                    loadedSlideUrisRef.current.add(activeSlideUri);
+                    setSlideLoadingDetail(false);
+                  }}
+                  onLoadEnd={() => {
+                    setSlideLoadingDetail(false);
+                  }}
                   onError={() => handleSlideImageError(activeSlideUri)}
                 />
-                {slideLoading ? (
+                {slideLoadingDetail ? (
                   <View style={styles.slideLoadingOverlay}>
                     <ActivityIndicator size="small" color={theme.accent} />
                   </View>
@@ -2234,23 +2258,58 @@ export default function ItemDetailScreen() {
           </View>
         ) : coverUri ? (
           <View style={[styles.mediaContainer, { height: computedMediaHeight }]}>
-            <Pressable style={styles.mediaFill} onPress={() => setLightboxOpen(true)}>
-              <Image
-                key={coverUri}
-                source={{ uri: coverUri }}
-                style={styles.mediaFill}
-                resizeMode="cover"
-                onLoadStart={() => setSlideLoading(true)}
-                onLoadEnd={() => setSlideLoading(false)}
-                onError={() => handleSlideImageError(coverUri)}
-              />
-            </Pressable>
-            <Pressable style={styles.zoomBtn} onPress={() => setLightboxOpen(true)}>
-              <View style={styles.inlineIconRow}>
-                <Ionicons name="expand-outline" size={12} color="#FFFFFF" />
-                <Text style={styles.zoomBtnText}>{tr("ขยาย", "Expand")}</Text>
+            {!failedSlideUris[coverUri] ? (
+              <>
+                <Pressable style={styles.mediaFill} onPress={() => setLightboxOpen(true)}>
+                  <Image
+                    key={coverUri}
+                    source={{ uri: coverUri }}
+                    style={styles.mediaFill}
+                    resizeMode="cover"
+                    onLoadStart={() => {
+                      if (!loadedSlideUrisRef.current.has(coverUri)) {
+                        setSlideLoadingDetail(true);
+                      }
+                    }}
+                    onLoad={() => {
+                      loadedSlideUrisRef.current.add(coverUri);
+                      setSlideLoadingDetail(false);
+                    }}
+                    onLoadEnd={() => {
+                      setSlideLoadingDetail(false);
+                    }}
+                    onError={() => handleSlideImageError(coverUri)}
+                  />
+                  {slideLoadingDetail ? (
+                    <View style={styles.slideLoadingOverlay}>
+                      <ActivityIndicator size="small" color={theme.accent} />
+                    </View>
+                  ) : null}
+                </Pressable>
+                <Pressable style={styles.zoomBtn} onPress={() => setLightboxOpen(true)}>
+                  <View style={styles.inlineIconRow}>
+                    <Ionicons name="expand-outline" size={12} color="#FFFFFF" />
+                    <Text style={styles.zoomBtnText}>{tr("ขยาย", "Expand")}</Text>
+                  </View>
+                </Pressable>
+              </>
+            ) : (
+              <View style={styles.slideFallbackBox}>
+                <Ionicons name="image-outline" size={28} color={ink.inkSubtle} />
+                <Text style={styles.slideFallbackText}>
+                  {tr("ไม่สามารถโหลดรูปภาพนี้ได้", "Unable to load this image")}
+                </Text>
+                <Pressable
+                  style={[styles.slideFallbackBtn, { backgroundColor: theme.accent }]}
+                  onPress={() => openExternalUrlSafe(item.url)}
+                >
+                  <Text style={styles.slideFallbackBtnText}>
+                    {tr("เปิดดูในโพสต์ต้นฉบับ", "Open in original post")}
+                  </Text>
+                  <Ionicons name="open-outline" size={13} color="#FFFFFF" />
+                </Pressable>
               </View>
-            </Pressable>
+            )}
           </View>
         ) : isPrivate ? (
           <View style={styles.privateBox}>
@@ -2817,7 +2876,7 @@ export default function ItemDetailScreen() {
                         active && { color: theme.accentText, fontWeight: "700" },
                       ]}
                     >
-                      {cat.label}
+                      {tr(cat.label, cat.labelEn)}
                     </Text>
                   </Pressable>
                 );
@@ -3320,11 +3379,21 @@ export default function ItemDetailScreen() {
                   source={{ uri: activeSlideUri }}
                   style={styles.lightboxImage}
                   resizeMode="contain"
-                  onLoadStart={() => setSlideLoading(true)}
-                  onLoadEnd={() => setSlideLoading(false)}
+                  onLoadStart={() => {
+                    if (!loadedSlideUrisRef.current.has(activeSlideUri)) {
+                      setSlideLoadingLightbox(true);
+                    }
+                  }}
+                  onLoad={() => {
+                    loadedSlideUrisRef.current.add(activeSlideUri);
+                    setSlideLoadingLightbox(false);
+                  }}
+                  onLoadEnd={() => {
+                    setSlideLoadingLightbox(false);
+                  }}
                   onError={() => handleSlideImageError(activeSlideUri)}
                 />
-                {slideLoading ? (
+                {slideLoadingLightbox ? (
                   <View style={styles.slideLoadingOverlay}>
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   </View>

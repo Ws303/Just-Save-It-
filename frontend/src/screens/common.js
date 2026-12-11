@@ -2,7 +2,7 @@
  * Shared UI primitives: Bottom Nav · Rounded, Filter Chips, Link Card, and Post Action Dialogs.
  */
 import { icons, escHtml, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { pickLang, t } from "../i18n/index.js";
+import { pickLang, t, localizeSystemFolderName } from "../i18n/index.js";
 import {
   store,
   getFolderById,
@@ -243,7 +243,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
         <div class="figma-link-main" data-open-link="${safeId}">
           <div class="figma-link-platform">${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")}</div>
           <div class="figma-link-title">${escHtml(cardTitle)}</div>
-          <div class="figma-link-meta">${escHtml(folder?.name || pickLang("ยังไม่จัดหมวด", "Uncategorized"))} · ${escHtml(statusLabel)}</div>
+          <div class="figma-link-meta">${escHtml(folder?.name ? localizeSystemFolderName(folder.name, { asWatchLater: true }) : pickLang("ยังไม่จัดหมวด", "Uncategorized"))} · ${escHtml(statusLabel)}</div>
           ${engagementRowHtml}
         </div>
         ${renderCardActions({
@@ -279,7 +279,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
         <div class="pc-link-info">
           <span class="pc-link-platform">${escHtml(formatPlatformDisplayName(item.platform, item.url) || "Web")}${pinnedBadgeHtml}</span>
           <strong class="pc-link-title">${escHtml(cardTitle)}</strong>
-          <span class="pc-link-meta">${escHtml(folder?.name || uncategorizedLabel)} · ${escHtml(statusLabel)}</span>
+          <span class="pc-link-meta">${escHtml(folder?.name ? localizeSystemFolderName(folder.name, { asWatchLater: true }) : uncategorizedLabel)} · ${escHtml(statusLabel)}</span>
           ${engagementRowHtml}
         </div>
         ${renderCardActions({
@@ -297,7 +297,7 @@ export function renderLinkCard(item, { folderContextId = null, selected = false,
       </div>`;
   }
 
-  const folderLabel = folder ? folder.name : pickLang("ยังไม่จัดหมวด", "Uncategorized");
+  const folderLabel = folder ? localizeSystemFolderName(folder.name, { asWatchLater: true }) : pickLang("ยังไม่จัดหมวด", "Uncategorized");
 
   return `
     <div class="link-card${selected ? " selected" : ""}${showPinnedBadge ? " is-pinned" : ""}" data-link-card="${safeId}">
@@ -396,7 +396,7 @@ export function renderPostMenuAndDialog(ui, links, folders = [], currentUserId =
             ${(folders || [])
               .map((f) => {
                 const active = item.folderId === f.id;
-                const label = f.name === "ยังไม่จัดหมวด" ? pickLang("รวมไว้ดูทีหลัง", "Watch Later") : f.name;
+                const label = localizeSystemFolderName(f.name, { asWatchLater: true });
                 return `
                   <button
                     type="button"

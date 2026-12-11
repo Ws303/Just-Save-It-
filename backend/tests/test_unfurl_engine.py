@@ -3183,10 +3183,17 @@ async def test_profile_pages_youtube_community_post_and_tiktok_photo_extraction(
             },
         ]
     )
-    bumped_yt = create_or_bump_item(mock_db, "user-1", ItemCreateRequest(url=yt_post_url))
-    assert bumped_yt["enrich_status"] == "done"
-    bumped_tt = create_or_bump_item(mock_db, "user-1", ItemCreateRequest(url=f"{tt_profile_url}?lang=en"))
-    assert bumped_tt["enrich_status"] == "unfurled"
+    dup_yt = create_or_bump_item(mock_db, "user-1", ItemCreateRequest(url=yt_post_url))
+    assert dup_yt["id"] != "item-yt-post-done"
+    assert dup_yt["deduplicated"] is False
+    assert dup_yt["is_duplicate"] is True
+    assert next(r for r in mock_db.tables["items"] if r["id"] == "item-yt-post-done")["enrich_status"] == "done"
+
+    dup_tt = create_or_bump_item(mock_db, "user-1", ItemCreateRequest(url=f"{tt_profile_url}?lang=en"))
+    assert dup_tt["id"] != "item-tt-prof-done"
+    assert dup_tt["deduplicated"] is False
+    assert dup_tt["is_duplicate"] is True
+    assert next(r for r in mock_db.tables["items"] if r["id"] == "item-tt-prof-done")["enrich_status"] == "unfurled"
 
 
 @pytest.mark.asyncio
@@ -3773,3 +3780,127 @@ async def test_workstream_c_ig_carousel_uploads_all_slides_and_degrades_on_singl
         slides[1],
         f"https://storage.example.com/storage/v1/object/public/thumbnails/thumbnails/{ig_hash_2}_2.webp",
     ]
+
+
+@pytest.mark.asyncio
+async def test_s6_ig_carousel_preserve_on_force_refresh_cache_mirror_and_viewer_heal(hermetic_isolation, mock_db):
+    """S6: force_refresh <=1 slide preserves stored slide 2+, cache hit mirrors external slides & initial desc, viewer heals media only."""
+    from fastapi import HTTPException
+    from Unfurl.service import _resolve_media_with_existing, refresh_item_preview_for_user
+
+    ig_url = "https://www.instagram.com/p/C_s6_hardening/"
+    ig_hash = compute_url_hash(ig_url)
+    stored_0 = f"https://proj.supabase.co/storage/v1/object/public/thumbnails/thumbnails/{ig_hash}.webp"
+    stored_1 = f"https://proj.supabase.co/storage/v1/object/public/thumbnails/thumbnails/{ig_hash}_1.webp"
+    stored_2 = f"https://proj.supabase.co/storage/v1/object/public/thumbnails/thumbnails/{ig_hash}_2.webp"
+    ext_slides = [
+        "https://scontent-bkk1-1.cdninstagram.com/v/t51.29350-15/s6_0.jpg",
+        "https://scontent-bkk1-1.cdninstagram.com/v/t51.29350-15/s6_1.jpg",
+        "https://scontent-bkk1-1.cdninstagram.com/v/t51.29350-15/s6_2.jpg",
+    ]
+
+    # 1. _resolve_media_with_existing with force_refresh=True and <=1 candidate slide never wipes existing slide 2+
+    lead, kept_media, _ = _resolve_media_with_existing(
+        ext_slides[0],
+        [ext_slides[0]],
+        stored_0,
+        [stored_0, stored_1, stored_2],
+        "instagram",
+        force_refresh=True,
+    )
+    assert lead == stored_0
+    assert kept_media == [stored_0, stored_1, stored_2]
+
+    # 2. 7-day cache hit mirrors external slide 2+ and upgrades placeholder desc on pending initial enrich
+    jpeg_bytes = make_gradient_noise_jpeg_bytes(600, 600)
+    hermetic_isolation.set_handler(
+        lambda req: httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=jpeg_bytes, request=req)
+        if str(req.url) in ext_slides
+        else httpx.Response(404, request=req)
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    mock_db.tables["items"].append(
+        {
+            "id": "item-s6-donor",
+            "owner_id": "usr-s6-a",
+            "url": ig_url,
+            "canonical_url": ig_url,
+            "url_hash": ig_hash,
+            "title": "IG Carousel",
+            "description": "Full donor caption for IG carousel",
+            "image_url": stored_0,
+            "media_items": [stored_0, ext_slides[1], ext_slides[2]],
+            "platform": "instagram",
+            "enrich_status": "unfurled",
+            "unfurled_at": now_iso,
+        }
+    )
+    mock_db.tables["items"].append(
+        {
+            "id": "item-s6-pending",
+            "owner_id": "usr-s6-a",
+            "url": ig_url,
+            "canonical_url": ig_url,
+            "url_hash": ig_hash,
+            "title": "IG Carousel",
+            "description": "โพสต์ใหม่จาก Instagram",
+            "platform": "instagram",
+            "enrich_status": "pending",
+            "enrich_attempts": 0,
+        }
+    )
+
+    uploaded_cache_paths = []
+
+    def cache_uploader(storage_path: str, data: bytes, content_type: str) -> str:
+        uploaded_cache_paths.append(storage_path)
+        return f"https://proj.supabase.co/storage/v1/object/public/thumbnails/{storage_path}"
+
+    res_cache = await enrich_item(mock_db, "item-s6-pending", storage_uploader=cache_uploader)
+    assert res_cache["cached"] is True
+    assert res_cache["storage_uploaded"] is True
+    assert set(uploaded_cache_paths) == {
+        f"thumbnails/{ig_hash}_1.webp",
+        f"thumbnails/{ig_hash}_2.webp",
+    }
+    assert res_cache["item"]["description"] == "Full donor caption for IG carousel"
+    assert len(res_cache["item"]["media_items"]) == 3
+
+    # 3. Shared-folder viewer cannot overwrite title via refresh_item_preview_for_user(preserve_title=False) -> 403,
+    #    but CAN heal external media non-destructively when preserve_title=True
+    mock_db.tables["folders"].append({"id": "fld-s6-sh", "owner_id": "usr-s6-owner", "name": "Shared S6"})
+    mock_db.tables["folder_members"].append(
+        {"folder_id": "fld-s6-sh", "user_id": "usr-s6-viewer", "role": "viewer"}
+    )
+    mock_db.tables["items"].append(
+        {
+            "id": "item-s6-viewer",
+            "owner_id": "usr-s6-owner",
+            "folder_id": "fld-s6-sh",
+            "url": ig_url,
+            "canonical_url": ig_url,
+            "url_hash": ig_hash,
+            "title": "Keep Owner Title",
+            "description": "Keep Owner Description",
+            "image_url": ext_slides[0],
+            "media_items": list(ext_slides),
+            "platform": "instagram",
+            "enrich_status": "unfurled",
+        }
+    )
+    with pytest.raises(HTTPException) as exc_viewer:
+        await refresh_item_preview_for_user(mock_db, "usr-s6-viewer", "item-s6-viewer", preserve_title=False)
+    assert exc_viewer.value.status_code == 403
+
+    healed = await refresh_item_preview_for_user(
+        mock_db,
+        "usr-s6-viewer",
+        "item-s6-viewer",
+        storage_uploader=cache_uploader,
+        preserve_title=True,
+    )
+    assert healed["status"] == "ok"
+    assert healed["storage_uploaded"] is True
+    assert healed["item"]["title"] == "Keep Owner Title"
+    assert healed["item"]["description"] == "Keep Owner Description"
+    assert all(u.startswith("https://proj.supabase.co/") for u in healed["item"]["media_items"])

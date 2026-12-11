@@ -6,7 +6,7 @@
  */
 import { icons, escHtml, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
 import { COVER_CHOICES } from "../data/seed.js";
-import { getAvatarInitial, pickLang, t } from "../i18n/index.js";
+import { getAvatarInitial, pickLang, t, localizeSystemFolderName } from "../i18n/index.js";
 import { filterLinks, getFolderById, getFolderCount, buildFolderInviteUrl, sortFolderLinksPinnedFirst } from "../state/store.js";
 import { renderBottomNav, renderFilterChips, renderLinkCard } from "./common.js";
 
@@ -65,7 +65,7 @@ export function resolveFolderDetailTarget(state, folderOverride = null) {
     const uncatLinks = links.filter((l) => !l.folderId || (existingUncat && l.folderId === existingUncat.id));
     return {
       id: WATCH_LATER_FOLDER_ID,
-      name: "รวมไว้ดูทีหลัง",
+      name: pickLang("รวมไว้ดูทีหลัง", "Watch Later"),
       role: "owner",
       isWatchLaterVirtual: true,
       item_count: uncatLinks.length,
@@ -112,12 +112,12 @@ export function renderFoldersGridInner(state) {
         const displayName = f.name === "ยังไม่จัดหมวด" ? pickLang("รวมไว้ดูทีหลัง", "Watch Later") : f.name;
         const isSharedNonOwner = Boolean(f.role && String(f.role).toLowerCase() !== "owner");
         const shareText = isWatchLater
-          ? "ยังไม่จัดหมวด"
+          ? pickLang("ยังไม่จัดหมวด", "Uncategorized")
           : f.sharedCount > 0
             ? pickLang(`แชร์กับ ${f.sharedCount} คน`, `Shared with ${f.sharedCount}`)
             : isSharedNonOwner
               ? pickLang("โฟลเดอร์ที่แชร์", "Shared folder")
-              : "ส่วนตัว";
+              : pickLang("ส่วนตัว", "Private");
         const cardCount = isWatchLater ? getLinksForFolderDetail(state, f).length : getFolderCount(f);
         return `
         <div class="folder-card" data-open-folder="${escHtml(f.id)}">
@@ -614,7 +614,7 @@ export function renderFolderSheets(state) {
                               ${escHtml(nextRole === "editor" ? pickLang("สลับเป็นแก้ไข", "Make Editor") : pickLang("สลับเป็นดู", "Make Viewer"))}
                             </button>
                             <button type="button" class="btn-outline-pill" style="height:28px;padding:0 10px;font-size:11.5px;color:var(--theme-accent-text);" data-remove-member="${escHtml(uid)}">
-                              นำออก
+                              ${escHtml(pickLang("นำออก", "Remove"))}
                             </button>`
                               : ""
                           }
@@ -731,7 +731,7 @@ export function renderFolderSheets(state) {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;">
             <button type="button" class="btn-outline-pill" data-close-sheet="1">${escHtml(t("cancel"))}</button>
             <button type="button" class="btn-accent-pill lg" data-execute-delete-folder="${escHtml(folder.id)}">
-              ลบโฟลเดอร์
+              ${escHtml(pickLang("ลบโฟลเดอร์", "Delete folder"))}
             </button>
           </div>
         </div>

@@ -18,7 +18,7 @@ import secrets
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
@@ -30,10 +30,12 @@ from Database.supabase_client import (
     get_supabase_anon_client,
     get_supabase_anon_key,
     get_supabase_service_client,
+    get_supabase_service_role_key,
     get_supabase_url,
     is_supabase_configured,
 )
-from .auth_dep import get_configured_hs256_secret, is_user_deleted
+from .auth_dep import _is_not_found_auth_error, get_configured_hs256_secret, is_user_deleted, mark_user_deleted
+from .dependencies import CurrentUser
 from .schemas import (
     ApiTokenSummary,
     AuthTokenResponse,
@@ -51,6 +53,80 @@ logger = logging.getLogger("just_save_it.login.service")
 
 # Default secret for local JWT signing if SUPABASE_JWT_SECRET is not configured
 DEFAULT_LOCAL_JWT_SECRET = "just-save-it-development-jwt-secret-key-32chars"
+
+
+def _extract_session_expiry(session_obj: Any) -> Tuple[int, Optional[int]]:
+    """Extract real expires_in and expires_at metadata from a Supabase session object."""
+    raw_expires_in = getattr(session_obj, "expires_in", None)
+    try:
+        expires_in = int(raw_expires_in) if raw_expires_in is not None else 3600
+    except (TypeError, ValueError):
+        expires_in = 3600
+    if expires_in <= 0:
+        expires_in = 3600
+    raw_expires_at = getattr(session_obj, "expires_at", None)
+    expires_at: Optional[int] = None
+    if raw_expires_at is not None:
+        try:
+            expires_at = int(raw_expires_at)
+        except (TypeError, ValueError):
+            expires_at = None
+    return expires_in, expires_at
+
+
+def _is_permanent_refresh_error(exc: Exception) -> bool:
+    """Classify GoTrue refresh errors: True only on permanent token/auth rejection (401)."""
+    if isinstance(exc, (httpx.TimeoutException, httpx.RequestError, TimeoutError, ConnectionError, OSError)):
+        return False
+    status_code = getattr(exc, "status", None) or getattr(exc, "status_code", None)
+    if status_code is not None:
+        try:
+            code_int = int(status_code)
+            if code_int in (400, 401, 403):
+                return True
+            if code_int in (408, 429) or code_int >= 500:
+                return False
+        except (TypeError, ValueError):
+            pass
+    err_code = str(getattr(exc, "code", "") or "").lower()
+    msg = f"{err_code} {exc}".lower()
+    transient_tokens = (
+        "timeout",
+        "timed out",
+        "connect",
+        "connection",
+        "network",
+        "dns",
+        "temporarily unavailable",
+        "service unavailable",
+        "bad gateway",
+        "gateway",
+        "rate limit",
+        "too many requests",
+        "429",
+        "500",
+        "502",
+        "503",
+        "504",
+        "eof",
+        "reset by peer",
+    )
+    if any(tok in msg for tok in transient_tokens):
+        return False
+    permanent_tokens = (
+        "invalid_grant",
+        "refresh_token_not_found",
+        "refresh_token_already_used",
+        "refresh token not found",
+        "already used",
+        "invalid refresh token",
+        "revoked",
+        "bad_jwt",
+        "invalid_token",
+        "unauthorized",
+        "invalid credentials",
+    )
+    return any(tok in msg for tok in permanent_tokens)
 
 
 class AuthService:
@@ -229,9 +305,12 @@ class AuthService:
                         locale="th",
                         timezone="Asia/Bangkok",
                     )
+                    expires_in, expires_at = _extract_session_expiry(resp.session)
                     return AuthTokenResponse(
                         access_token=resp.session.access_token,
                         refresh_token=resp.session.refresh_token,
+                        expires_in=expires_in,
+                        expires_at=expires_at,
                         user=user_profile,
                     )
                 if resp.user:
@@ -301,9 +380,12 @@ class AuthService:
                         avatar_url=meta.get("avatar_url"),
                         tier=meta.get("tier", "free"),
                     )
+                    expires_in, expires_at = _extract_session_expiry(resp.session)
                     return AuthTokenResponse(
                         access_token=resp.session.access_token,
                         refresh_token=resp.session.refresh_token,
+                        expires_in=expires_in,
+                        expires_at=expires_at,
                         user=profile,
                     )
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
@@ -413,9 +495,12 @@ class AuthService:
                         display_name=display_name,
                         avatar_url=meta.get("avatar_url"),
                     )
+                    expires_in, expires_at = _extract_session_expiry(resp.session)
                     return AuthTokenResponse(
                         access_token=resp.session.access_token,
                         refresh_token=resp.session.refresh_token,
+                        expires_in=expires_in,
+                        expires_at=expires_at,
                         user=profile,
                     )
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid native ID token.")
@@ -507,9 +592,12 @@ class AuthService:
                         display_name=meta.get("full_name") or meta.get("display_name"),
                         avatar_url=meta.get("avatar_url"),
                     )
+                    expires_in, expires_at = _extract_session_expiry(resp.session)
                     return AuthTokenResponse(
                         access_token=resp.session.access_token,
                         refresh_token=resp.session.refresh_token,
+                        expires_in=expires_in,
+                        expires_at=expires_at,
                         user=profile,
                     )
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OAuth authorization code.")
@@ -559,9 +647,12 @@ class AuthService:
                         email=resp.user.email or "user@example.com",
                         display_name=meta.get("display_name"),
                     )
+                    expires_in, expires_at = _extract_session_expiry(resp.session)
                     return AuthTokenResponse(
                         access_token=resp.session.access_token,
                         refresh_token=resp.session.refresh_token,
+                        expires_in=expires_in,
+                        expires_at=expires_at,
                         user=profile,
                     )
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
@@ -569,7 +660,12 @@ class AuthService:
                 raise
             except Exception as e:
                 logger.warning("Supabase refresh_session failed: %s", e)
-                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+                if _is_permanent_refresh_error(e):
+                    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Auth service temporarily unavailable. Please retry.",
+                )
 
         # Local fallback renewal
         clean_refresh = str(refresh_token or "").strip()
@@ -586,21 +682,187 @@ class AuthService:
 
         new_access = self._generate_jwt_token(user_id, email, name, tier)
         new_refresh = self._issue_local_refresh_token(user_id)
+        now_sec = int(time.time())
         profile = UserProfileResponse(**{k: v for k, v in local_user.items() if k != "password_hash"})
         return AuthTokenResponse(
             access_token=new_access,
             refresh_token=new_refresh,
+            expires_in=86400,
+            expires_at=now_sec + 86400,
+            user=profile,
+        )
+
+    async def mint_independent_extension_session(self, current_user: CurrentUser) -> AuthTokenResponse:
+        """Mint an independent session family for Chrome Extension without reusing Web's refresh token."""
+        if is_user_deleted(current_user.id):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Account session is no longer valid.",
+            )
+
+        if is_supabase_configured():
+            supabase_url = get_supabase_url().rstrip("/")
+            service_key = get_supabase_service_role_key()
+            anon_key = get_supabase_anon_key()
+            email = ""
+            try:
+                service_client = get_supabase_service_client()
+                user_resp = await asyncio.to_thread(service_client.auth.admin.get_user_by_id, current_user.id)
+                user_obj = getattr(user_resp, "user", None)
+                if not user_obj or str(getattr(user_obj, "id", "") or "") != str(current_user.id):
+                    mark_user_deleted(current_user.id)
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Account session is no longer valid.",
+                    )
+                email = str(getattr(user_obj, "email", "") or current_user.email or "").strip()
+            except HTTPException:
+                raise
+            except Exception as exc:
+                logger.warning("Failed to verify live user for extension session mint: %s", exc)
+                if _is_not_found_auth_error(exc):
+                    mark_user_deleted(current_user.id)
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Account session is no longer valid.",
+                    ) from exc
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Auth service temporarily unavailable. Please retry.",
+                ) from exc
+            if not email:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="User email is required to mint an independent extension session.",
+                )
+
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as http_client:
+                    gen_resp = await http_client.post(
+                        f"{supabase_url}/auth/v1/admin/generate_link",
+                        headers={
+                            "apikey": service_key,
+                            "Authorization": f"Bearer {service_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json={"type": "magiclink", "email": email},
+                    )
+                    if gen_resp.status_code == 429 or gen_resp.status_code >= 500:
+                        raise HTTPException(
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Auth service temporarily unavailable. Please retry.",
+                        )
+                    if gen_resp.status_code >= 400:
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Unable to mint extension session for account.",
+                        )
+                    gen_data = gen_resp.json()
+                    props = gen_data.get("properties") if isinstance(gen_data.get("properties"), dict) else {}
+                    hashed_token = props.get("hashed_token") or gen_data.get("hashed_token")
+                    if not hashed_token:
+                        raise HTTPException(
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Auth service returned incomplete magiclink payload.",
+                        )
+
+                    verify_resp = await http_client.post(
+                        f"{supabase_url}/auth/v1/verify",
+                        headers={
+                            "apikey": anon_key,
+                            "Content-Type": "application/json",
+                        },
+                        json={"token_hash": hashed_token, "type": "magiclink"},
+                    )
+                    if verify_resp.status_code == 429 or verify_resp.status_code >= 500:
+                        raise HTTPException(
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Auth service temporarily unavailable. Please retry.",
+                        )
+                    if verify_resp.status_code >= 400:
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Unable to verify minted extension session.",
+                        )
+                    v_data = verify_resp.json()
+            except HTTPException:
+                raise
+            except (httpx.TimeoutException, httpx.RequestError, TimeoutError, ConnectionError, OSError) as exc:
+                logger.warning("Transient error minting extension session: %s", exc)
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Auth service temporarily unavailable. Please retry.",
+                ) from exc
+
+            sess_obj = v_data.get("session") if isinstance(v_data.get("session"), dict) else v_data
+            user_dict = v_data.get("user") if isinstance(v_data.get("user"), dict) else {}
+            verified_uid = str(user_dict.get("id") or "").strip()
+            if verified_uid and verified_uid != str(current_user.id):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Minted session identity mismatch.",
+                )
+            access_token = str(sess_obj.get("access_token") or "").strip()
+            refresh_token = str(sess_obj.get("refresh_token") or "").strip()
+            if not access_token or not refresh_token:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Auth service returned empty session tokens.",
+                )
+            try:
+                expires_in = int(sess_obj.get("expires_in") or 3600)
+            except (TypeError, ValueError):
+                expires_in = 3600
+            raw_exp_at = sess_obj.get("expires_at")
+            try:
+                expires_at: Optional[int] = int(raw_exp_at) if raw_exp_at is not None else None
+            except (TypeError, ValueError):
+                expires_at = None
+            meta = user_dict.get("user_metadata") if isinstance(user_dict.get("user_metadata"), dict) else {}
+            profile = UserProfileResponse(
+                id=str(user_dict.get("id") or current_user.id),
+                email=str(user_dict.get("email") or email),
+                display_name=meta.get("display_name") or current_user.display_name,
+                avatar_url=meta.get("avatar_url"),
+                tier=meta.get("tier") or current_user.tier or "free",
+            )
+            return AuthTokenResponse(
+                access_token=access_token,
+                refresh_token=refresh_token,
+                expires_in=expires_in if expires_in > 0 else 3600,
+                expires_at=expires_at,
+                user=profile,
+            )
+
+        # LocalDev fallback: mint isolated opaque session token pair
+        local_user = self._find_local_user_by_id(current_user.id)
+        email = (local_user or {}).get("email") or current_user.email or f"user-{current_user.id[:8]}@example.com"
+        display_name = (local_user or {}).get("display_name") or current_user.display_name or "User"
+        tier = (local_user or {}).get("tier") or current_user.tier or "free"
+        new_access = self._generate_jwt_token(current_user.id, email, display_name, tier)
+        new_refresh = self._issue_local_refresh_token(current_user.id)
+        now_sec = int(time.time())
+        profile = (
+            UserProfileResponse(**{k: v for k, v in local_user.items() if k != "password_hash"})
+            if local_user
+            else UserProfileResponse(id=current_user.id, email=email, display_name=display_name, tier=tier)
+        )
+        return AuthTokenResponse(
+            access_token=new_access,
+            refresh_token=new_refresh,
+            expires_in=86400,
+            expires_at=now_sec + 86400,
             user=profile,
         )
 
     async def logout_user(self, access_token: str) -> Dict[str, bool]:
-        """Sign out user cleanly via stateless GoTrue logout endpoint using caller's bearer token."""
+        """Sign out user cleanly via local-scope GoTrue logout endpoint using caller's bearer token."""
         clean_token = str(access_token or "").strip()
         if is_supabase_configured() and clean_token:
             try:
                 async with httpx.AsyncClient(timeout=10.0) as http_client:
                     await http_client.post(
-                        f"{get_supabase_url().rstrip('/')}/auth/v1/logout",
+                        f"{get_supabase_url().rstrip('/')}/auth/v1/logout?scope=local",
                         headers={
                             "apikey": get_supabase_anon_key(),
                             "Authorization": f"Bearer {clean_token}",

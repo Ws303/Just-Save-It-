@@ -3,7 +3,7 @@
  * Matches Figma 319:871, 319:944, 319:915, 319:926, 319:935, and 357:784.
  */
 import { icons, escHtml, safeImgUrl, resolveMediaThumbUrl } from "../components/icons.js";
-import { pickLang, t } from "../i18n/index.js";
+import { pickLang, t, localizeSystemFolderName } from "../i18n/index.js";
 import { filterLinks, getFolderById, getFolderCount } from "../state/store.js";
 import { renderBottomNav, renderLinkCard, renderAdvancedFilterToggle, renderAdvancedFilterDrawer } from "./common.js";
 
@@ -113,7 +113,6 @@ export function renderHomeLinksSectionInner(state) {
   const {
     homeSearch,
     homeFilter,
-    showAllHomeLinks,
     homePlatformFilter = "all",
     homeContentTypeFilter = "all",
   } = state.ui;
@@ -122,23 +121,13 @@ export function renderHomeLinksSectionInner(state) {
     platform: homePlatformFilter,
     contentType: homeContentTypeFilter,
   });
-  const hasFilters = Boolean(homeSearch || homeFilter !== "all" || homePlatformFilter !== "all" || homeContentTypeFilter !== "all");
-  const visibleLinks =
-    !showAllHomeLinks && !hasFilters
-      ? filteredLinks.slice(0, 2)
-      : filteredLinks;
+  const visibleLinks = filteredLinks;
   const isLibraryEmpty = links.length === 0;
 
   return `
     <div class="figma-section-head">
       <h2 class="figma-section-title">${escHtml(t("recentlySaved"))}</h2>
-      ${
-        filteredLinks.length > 2
-          ? `<button type="button" class="figma-section-action" data-action="toggle-home-all-links">${
-              showAllHomeLinks ? escHtml(pickLang("ย่อรายการ", "Show less")) : escHtml(t("viewAll"))
-            }</button>`
-          : `<span class="figma-section-hint">${filteredLinks.length} ${escHtml(pickLang("รายการ", "items"))}</span>`
-      }
+      <span class="figma-section-hint">${filteredLinks.length} ${escHtml(pickLang("รายการ", "items"))}</span>
     </div>
 
     ${
@@ -298,7 +287,7 @@ export function renderHomeScreen(state) {
                 <div class="figma-folder-cover-wrap">
                   ${coverHtml}
                 </div>
-                <div class="figma-folder-card-name">${escHtml(f.name)}</div>
+                <div class="figma-folder-card-name">${escHtml(localizeSystemFolderName(f.name, { asWatchLater: true }))}</div>
                 <div class="figma-folder-card-count">${getFolderCount(f)} ${escHtml(pickLang("รายการ", "items"))}</div>
               </button>`;
                     })

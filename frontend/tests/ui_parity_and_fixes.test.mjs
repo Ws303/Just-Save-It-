@@ -1315,13 +1315,27 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
   const saveSheetHtml = renderSaveAndReminderSheets(store.state);
   assert.match(saveSheetHtml, /dup-warning-box/);
   assert.match(saveSheetHtml, /ลิงก์นี้เคยบันทึกไว้แล้ว/);
+  assert.match(saveSheetHtml, /สร้างเป็นอีกรายการแยกกัน/);
 
-  // main.js handles open-edit-title, save-title-inline, togglePin, and deduplicated toast
+  const previewOnlyDupHtml = renderDuplicateUrlWarningBanner(
+    "https://www.instagram.com/p/PreviewOnly999/",
+    [],
+    [ownerFolder],
+    {
+      existingCount: 2,
+      existingItems: [{ id: "prev-1", title: "Preview Existing", folder_id: "fld-w3", folder_name: "คาเฟ่" }],
+    }
+  );
+  assert.match(previewOnlyDupHtml, /พบในคลังแล้ว 2 รายการ/);
+  assert.match(previewOnlyDupHtml, /Preview Existing/);
+  assert.match(previewOnlyDupHtml, /สร้างเป็นอีกรายการแยกกัน/);
+
+  // main.js handles open-edit-title, save-title-inline, togglePin, and separate-copy duplicate toast
   assert.match(mainSrc, /if \(act === "save-title-inline"\)/);
   assert.match(mainSrc, /if \(d\.togglePin\)/);
-  assert.match(mainSrc, /created\.deduplicated[\s\S]{0,120}ลิงก์นี้บันทึกไว้แล้ว/);
+  assert.match(mainSrc, /created\.is_duplicate[\s\S]{0,160}บันทึกซ้ำเป็นรายการใหม่แล้ว/);
 
-  // Live PATCH + rollback test for title & is_pinned + createLink deduplicated flag
+  // Live PATCH + rollback test for title & is_pinned + createLink separate duplicate flags
   const origFetch = globalThis.fetch;
   const prevMode = store.state.api.mode;
   const prevBearer = store.state.api.bearerToken;
@@ -1342,11 +1356,14 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
       const body = opts?.body ? JSON.parse(opts.body) : null;
       sentBodies.push({ url: String(url), method: opts?.method, body });
       if (String(url).endsWith("/api/items") && opts?.method === "POST") {
-        return makeJsonResp(200, {
-          id: "lnk-1",
+        return makeJsonResp(201, {
+          id: "lnk-dup-2",
           url: body.url,
-          title: "คาเฟ่อารีย์เดิม",
-          deduplicated: true,
+          title: "คาเฟ่อารีย์ (copy 2)",
+          deduplicated: false,
+          is_duplicate: true,
+          duplicate_count: 1,
+          total_copies: 2,
         });
       }
       if (String(url).includes("/api/items/lnk-1") && opts?.method === "PATCH") {
@@ -1363,15 +1380,23 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
       return makeJsonResp(200, {});
     };
 
-    const dedupCreated = await apiClient.createLink({ url: "https://www.instagram.com/p/CafeAbc123/" });
-    assert.equal(dedupCreated?.deduplicated, true);
+    const dupCreated = await apiClient.createLink({ url: "https://www.instagram.com/p/CafeAbc123/" });
+    assert.equal(dupCreated?.id, "lnk-dup-2");
+    assert.equal(dupCreated?.deduplicated, false);
+    assert.equal(dupCreated?.is_duplicate, true);
+    assert.equal(dupCreated?.duplicate_count, 1);
+    assert.equal(dupCreated?.total_copies, 2);
+    const { findDuplicateLinkItems } = await import("../src/state/store.js");
+    const dupMatches = findDuplicateLinkItems("https://www.instagram.com/p/CafeAbc123/", store.state.data.links);
+    assert.equal(dupMatches.length, 2);
 
     const renamed = await apiClient.patchLink("lnk-1", { title: "ชื่อใหม่สุดปัง" });
     assert.equal(renamed?.title, "ชื่อใหม่สุดปัง");
 
     const failedRename = await apiClient.patchLink("lnk-1", { title: "FAIL_ROLLBACK" });
     assert.equal(failedRename, null);
-    assert.equal(store.state.data.links[0].title, "ชื่อใหม่สุดปัง", "Rollback must restore previous title");
+    const getLnk1 = () => store.state.data.links.find((l) => l.id === "lnk-1");
+    assert.equal(getLnk1()?.title, "ชื่อใหม่สุดปัง", "Rollback must restore previous title");
 
     const pinned = await apiClient.patchLink("lnk-1", { isPinned: true });
     assert.equal(pinned?.isPinned, true);
@@ -1385,7 +1410,7 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
           type: "UPDATE",
           record: {
             id: "lnk-1",
-            url: store.state.data.links[0].url,
+            url: getLnk1()?.url,
             folder_id: "fld-w3",
             title: "ชื่อใหม่สุดปัง",
             is_pinned: false,
@@ -1394,11 +1419,11 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
         },
       ],
     });
-    assert.equal(store.state.data.links[0].isPinned, false);
-    assert.equal(store.state.data.links[0].pinnedAt, null);
+    assert.equal(getLnk1()?.isPinned, false);
+    assert.equal(getLnk1()?.pinnedAt, null);
 
     // MEDIUM #2: Field-scoped rollback on failed PATCH does not clobber concurrent favorite update
-    store.state.data.links[0].favorite = false;
+    getLnk1().favorite = false;
     let releasePinFail = null;
     globalThis.fetch = async (url, opts) => {
       const body = opts?.body ? JSON.parse(opts.body) : null;
@@ -1414,8 +1439,8 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: edit title, duplicate link pre/post warn
     releasePinFail();
     const pinFailRes = await pendingPin;
     assert.equal(pinFailRes, null);
-    assert.equal(store.state.data.links[0].isPinned, false);
-    assert.equal(store.state.data.links[0].favorite, true, "Failed pin rollback must not clobber concurrent favorite");
+    assert.equal(getLnk1()?.isPinned, false);
+    assert.equal(getLnk1()?.favorite, true, "Failed pin rollback must not clobber concurrent favorite");
   } finally {
     globalThis.fetch = origFetch;
     store.state.api.mode = prevMode;
@@ -1469,6 +1494,33 @@ test("Workstream B: Save Sheet runUnfurl and URL input do not retain stale descr
     /el\.dataset\.bindSaveUrl[\s\S]*?ui\.activeSheet\.draft\.description\s*=\s*"";/,
     "Changing URL input in Save Link sheet must clear stale draft.description",
   );
+  assert.match(mainSrc, /_savePreviewReqSeq/);
+  assert.match(mainSrc, /_extPreviewReqSeq/);
+
+  // S6 Extension content_assist prioritizes [role="dialog"] caption over background feed post
+  const vm = await import("node:vm");
+  const assistCode = fs.readFileSync(path.resolve(frontendRoot, "../extension/content_assist.js"), "utf8");
+  const feedEl = { innerText: "Wrong background feed caption from earlier scroll", textContent: "Wrong background feed caption" };
+  const dialogMsgEl = { innerText: "Exact modal post caption inside open dialog", textContent: "Exact modal post caption" };
+  const dialogEl = {
+    querySelector: (sel) => (sel.includes('data-ad-preview="message"') ? dialogMsgEl : null),
+    querySelectorAll: () => [],
+  };
+  const fakeDoc = {
+    title: "Facebook",
+    querySelector: (sel) => {
+      if (sel === '[role="dialog"]') return dialogEl;
+      if (sel === '[data-ad-preview="message"]') return feedEl;
+      return null;
+    },
+    querySelectorAll: () => [],
+  };
+  const assistSandbox = {
+    window: { location: { href: "https://www.facebook.com/reel/999", hostname: "www.facebook.com" }, getSelection: () => "" },
+    document: fakeDoc,
+  };
+  const assistOut = vm.runInNewContext(assistCode, assistSandbox);
+  assert.equal(assistOut.description, "Exact modal post caption inside open dialog");
 });
 
 test("Workstream C: Web carousel & lightbox images have error capture, silent refresh, and fallback UI", async () => {
@@ -1476,13 +1528,116 @@ test("Workstream C: Web carousel & lightbox images have error capture, silent re
   const mainSrc = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
   assert.match(linksSrc, /data-slide-img="1"/);
   assert.match(linksSrc, /data-slide-fallback="1"/);
+  assert.match(linksSrc, /referrerpolicy="no-referrer"/);
+  assert.match(linksSrc, /\.slice\(0,\s*5\)/);
   assert.match(mainSrc, /el\.tagName === "IMG" && el\.dataset\?\.slideImg === "1"/);
   assert.match(mainSrc, /_autoRefreshedBrokenSlideIds/);
+  assert.match(mainSrc, /"slideImg"/);
+  assert.match(mainSrc, /const list = item \? getPreviewMediaImages\(item\) : \[\]/);
+  const apiSrc = fs.readFileSync(new URL("../src/services/apiClient.js", import.meta.url), "utf8");
+  assert.match(apiSrc, /backendAlreadyEnriching = String\(res\.data\?\.enrich_status \|\| ""\) === "pending"/);
 });
+
+function findCallSpans(src, fnNames) {
+  const spans = [];
+  const callRe = new RegExp(`\\b(?:${fnNames.join("|")})\\s*\\(`, "g");
+  const n = src.length;
+
+  function skipQuoted(quote, startIdx) {
+    let j = startIdx + 1;
+    while (j < n) {
+      const ch = src[j];
+      if (ch === "\\") {
+        j += 2;
+        continue;
+      }
+      if (quote === "`" && ch === "$" && src[j + 1] === "{") {
+        j = skipBalanced("{", "}", j + 1);
+        continue;
+      }
+      if (ch === quote) return j + 1;
+      j += 1;
+    }
+    return n;
+  }
+
+  function skipBalanced(openCh, closeCh, startIdx) {
+    let depth = 1;
+    let j = startIdx + 1;
+    while (j < n && depth > 0) {
+      const ch = src[j];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        j = skipQuoted(ch, j);
+        continue;
+      }
+      if (ch === "/" && src[j + 1] === "/") {
+        const nl = src.indexOf("\n", j + 2);
+        j = nl === -1 ? n : nl + 1;
+        continue;
+      }
+      if (ch === "/" && src[j + 1] === "*") {
+        const end = src.indexOf("*/", j + 2);
+        j = end === -1 ? n : end + 2;
+        continue;
+      }
+      if (ch === openCh) depth += 1;
+      else if (ch === closeCh) depth -= 1;
+      j += 1;
+    }
+    return j;
+  }
+
+  let m;
+  while ((m = callRe.exec(src)) !== null) {
+    const lineStart = src.lastIndexOf("\n", m.index) + 1;
+    const beforeOnLine = src.slice(lineStart, m.index).trim();
+    if (beforeOnLine.startsWith("//") || beforeOnLine.startsWith("*")) continue;
+    const openIdx = src.indexOf("(", m.index);
+    const endIdx = skipBalanced("(", ")", openIdx);
+    spans.push([m.index, endIdx]);
+  }
+  return spans;
+}
+
+function findUncoveredThaiLines(src, fnNames, isAllowedLine) {
+  const thaiRe = /[\u0E00-\u0E7F]/g;
+  const spans = findCallSpans(src, fnNames);
+  const lines = src.split(/\r?\n/);
+  const violations = [];
+  let offset = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const lineEnd = offset + line.length;
+    const trimmed = line.trim();
+    const isComment =
+      trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*");
+
+    if (!isComment && !isAllowedLine(line, lines, i)) {
+      thaiRe.lastIndex = 0;
+      let match;
+      let uncovered = false;
+      while ((match = thaiRe.exec(line)) !== null) {
+        const absIdx = offset + match.index;
+        const insideCall = spans.some(([s, e]) => absIdx >= s && absIdx < e);
+        if (!insideCall) {
+          uncovered = true;
+          break;
+        }
+      }
+      if (uncovered) {
+        violations.push(`${i + 1}: ${trimmed}`);
+      }
+    }
+    offset = lineEnd + (src[lineEnd] === "\r" ? 2 : 1);
+  }
+  return violations;
+}
 
 test("Workstream D: Web Frontend has no untranslated hardcoded Thai UI strings", async () => {
   const path = await import("node:path");
-  const thaiRe = /[\u0E00-\u0E7F]/;
+  const { fileURLToPath } = await import("node:url");
+  const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
   function walkJs(dir) {
     const out = [];
@@ -1499,38 +1654,262 @@ test("Workstream D: Web Frontend has no untranslated hardcoded Thai UI strings",
     return out;
   }
 
-  const jsFiles = walkJs(path.resolve("src"));
+  const jsFiles = walkJs(path.join(frontendRoot, "src"));
   const violations = [];
   for (const filePath of jsFiles) {
-    const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
-      if (!thaiRe.test(line)) continue;
-      const trimmed = line.trim();
-      if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*")) continue;
-      const ctx = [lines[i - 3] || "", lines[i - 2] || "", lines[i - 1] || "", line, lines[i + 1] || ""].join(" ");
-      if (/\b(?:pickLang|t)\s*\(/.test(ctx)) continue;
-      // Allow external-text regexes, legacy folder-name comparisons, and bilingual arrays/objects
-      if (
-        /\/.*[\u0E00-\u0E7F].*\//.test(line) ||
-        /["']ยังไม่จัดหมวด["']|["']รวมไว้ดูทีหลัง["']|วิดีโอ YouTube|โพสต์จาก |ช่อง TikTok |เข้าสู่ระบบ|เปลี่ยนภาษาเป็นภาษาไทยแล้ว/.test(line) ||
-        /THAI_MONTH_NAMES|labelEn|descriptionEn|getLang\(\) === "en"|pickLang\("th", "en"\)|s\.includes\(/.test(ctx) ||
-        (filePath.endsWith("store.js") && i + 1 >= 245 && i + 1 <= 265)
-      ) {
-        continue;
-      }
-      // Allow mock/seed test-only fixtures in store.js, apiClient.js, webExtension.js & Dev Testbed in main.js
-      if (
-        (filePath.endsWith("apiClient.js") || filePath.endsWith("store.js") || filePath.endsWith("main.js") || filePath.endsWith("webExtension.js")) &&
-        (/inferredTitle|suggested_tags|rawTags|mock|extensionDraft|customShareTitle|params\.|aiSummary|resolvedTitle|inviter_name|Protected Route|Magic Link|Login รหัสผ่าน|Refresh Session|Google OAuth|กรุณากรอกอีเมล.*ในหน้า Cloud|ออกจากระบบและล็อก|startsWith\("โพสต์ใหม่จาก/.test(ctx) ||
-          (filePath.endsWith("main.js") && i + 1 >= 2895 && i + 1 <= 3110) ||
-          (filePath.endsWith("webExtension.js") && i + 1 >= 910 && i + 1 <= 925))
-      ) {
-        continue;
-      }
-      violations.push(`${path.relative(process.cwd(), filePath)}:${i + 1}: ${trimmed}`);
+    const src = fs.readFileSync(filePath, "utf8");
+    const norm = filePath.replace(/\\/g, "/");
+    const rel = path.relative(frontendRoot, filePath);
+
+    // Check bilingual emojiCatalog pairs explicitly (label + labelEn)
+    if (norm.endsWith("src/data/emojiCatalog.js")) {
+      assert.match(src, /label:\s*"ยอดนิยม"[\s\S]*labelEn:\s*"Popular"/);
+      assert.match(src, /label:\s*"อารมณ์"[\s\S]*labelEn:\s*"Moods"/);
+      assert.match(src, /label:\s*"อาหาร & ทริป"[\s\S]*labelEn:\s*"Food & Travel"/);
+      assert.match(src, /label:\s*"สัญลักษณ์"[\s\S]*labelEn:\s*"Symbols"/);
+      continue;
+    }
+
+    const uncovered = findUncoveredThaiLines(
+      src,
+      ["pickLang", "t", "localizeSystemFolderName"],
+      (line, lines, i) => {
+        const ctx = [lines[i - 2] || "", lines[i - 1] || "", line, lines[i + 1] || ""].join(" ");
+        // External-content regexes & login-wall lowercase comparisons
+        if (/\/.*[\u0E00-\u0E7F].*\//.test(line)) return true;
+        if (
+          norm.endsWith("src/screens/links.js") &&
+          (/เข้าสู่ระบบ\s*(?:•\s*instagram|instagram|facebook|[\|]\s*tiktok)/.test(line) ||
+            /facebook - เข้าสู่ระบบหรือสมัครใช้งาน/.test(line) ||
+            /startsWith\("โพสต์จาก "\)/.test(line))
+        ) {
+          return true;
+        }
+        // System folder internal keys & explicit lang ternaries
+        if (
+          /["']ยังไม่จัดหมวด["']|["']รวมไว้ดูทีหลัง["']/.test(line) ||
+          /startsWith\("วิดีโอ YouTube"\)/.test(line) ||
+          /savedAgo === "เมื่อสักครู่"/.test(line) ||
+          /next === "en" \? .* : "เปลี่ยนภาษาเป็นภาษาไทยแล้ว"/.test(line) ||
+          /(?:getLang\(\)|pickLang\("th", "en"\)) === "en" \? \[.*\] : \[.*[\u0E00-\u0E7F]/.test(ctx) ||
+          /s\.includes\("บั๊ก"\)|s\.includes\("ฟีเจอร์"\)|s\.includes\("ทดสอบ"\)/.test(line)
+        ) {
+          return true;
+        }
+        // Store Thai Buddhist calendar array (paired with EN month formatter in i18n/index.js)
+        if (norm.endsWith("src/state/store.js") && /THAI_MONTH_NAMES/.test(lines.slice(Math.max(0, i - 14), i + 1).join(" "))) {
+          return true;
+        }
+        // Offline / QA mock fixtures in apiClient.js
+        if (
+          norm.endsWith("src/services/apiClient.js") &&
+          /inferredTitle|suggested_tags|item\.aiSummary|inviter_name:|startsWith\("โพสต์ใหม่จาก "\)|params\.query \|\| "คาเฟ่"|params\.tag \|\| "#คาเฟ่"|params\.title \|\| "ลิงก์ทดสอบ|params\.note \|\| "อัปเดตโน้ต/.test(
+            ctx,
+          )
+        ) {
+          return true;
+        }
+        // Web Extension preview simulator draft & strictly-quarantined QA Testbed (?qa=1) in main.js
+        if (
+          norm.endsWith("src/main.js") &&
+          (() => {
+            if (/ui\.extensionDraft\s*=/.test(line)) return true;
+            const nearLookback = lines.slice(Math.max(0, i - 10), i + 1).join(" ");
+            if (/if\s*\(d\.extSubmit\)/.test(nearLookback)) return true;
+            const testbedStart = lines.findIndex((l) => l.includes("// 12. Testbed Controls & MCP"));
+            const testbedEnd = lines.findIndex((l, idx) => idx > testbedStart && l.includes("if (d.simOpenInvite)"));
+            return testbedStart !== -1 && testbedEnd !== -1 && i > testbedStart && i < testbedEnd;
+          })()
+        ) {
+          return true;
+        }
+        return false;
+      },
+    );
+    for (const v of uncovered) {
+      violations.push(`${rel}:${v}`);
     }
   }
   assert.deepEqual(violations, [], `Found untranslated Thai UI strings in Web Frontend:\n${violations.join("\n")}`);
+});
+
+test("Workstream D (S7a/S7c): Chrome Extension i18n runtime, DOM translation, Web lang sync, and zero untranslated Thai UI strings", async () => {
+  const path = await import("node:path");
+  const vm = await import("node:vm");
+  const { fileURLToPath } = await import("node:url");
+
+  const extRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../extension");
+  const i18nSrc = fs.readFileSync(path.join(extRoot, "i18n.js"), "utf8");
+  const storageMap = new Map();
+  const storageListeners = [];
+
+  // Mini DOM to test applyDomTranslations in TH and EN modes
+  const textNode = { attrs: { "data-i18n": "saveBtn" }, textContent: "บันทึก", getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } };
+  const phNode = { attrs: { "data-i18n-placeholder": "notePlaceholder", placeholder: "เพิ่มโน้ต" }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } };
+  const titleNode = { attrs: { "data-i18n-title": "openWebTitle", title: "เปิดเว็บ" }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } };
+  const ariaNode = { attrs: { "data-i18n-aria": "settingsAria", "aria-label": "ตั้งค่า" }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } };
+  const weekdayChildren = Array.from({ length: 7 }, () => ({ textContent: "" }));
+  const mockDoc = {
+    documentElement: { lang: "th" },
+    title: "Sherlink Extension",
+    querySelectorAll(sel) {
+      if (sel === "[data-i18n]") return [textNode];
+      if (sel === "[data-i18n-placeholder]") return [phNode];
+      if (sel === "[data-i18n-title]") return [titleNode];
+      if (sel === "[data-i18n-aria]") return [ariaNode];
+      return [];
+    },
+    querySelector(sel) {
+      return sel === ".cal-weekdays" ? { children: weekdayChildren } : null;
+    },
+  };
+
+  const sandbox = {
+    chrome: {
+      storage: {
+        local: {
+          get(keys, cb) {
+            const keyList = Array.isArray(keys) ? keys : [keys];
+            const out = {};
+            for (const k of keyList) {
+              if (storageMap.has(k)) out[k] = storageMap.get(k);
+            }
+            if (typeof cb === "function") {
+              cb(out);
+              return undefined;
+            }
+            return Promise.resolve(out);
+          },
+          set(obj, cb) {
+            for (const [k, v] of Object.entries(obj)) storageMap.set(k, v);
+            if (typeof cb === "function") {
+              cb();
+              return undefined;
+            }
+            return Promise.resolve();
+          },
+        },
+        onChanged: {
+          addListener(fn) { storageListeners.push(fn); },
+        },
+      },
+    },
+    document: mockDoc,
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(i18nSrc, sandbox);
+
+  const i18n = sandbox.SherlinkExtI18n;
+  assert.equal(i18n.getLang(), "th");
+  await i18n.setLang("en");
+  assert.equal(i18n.getLang(), "en");
+  assert.equal(storageMap.get(i18n.LANG_STORAGE_KEY), "en");
+  await i18n.setLang("th", { persist: false });
+  assert.equal(await i18n.loadLang(), "en");
+  assert.equal(i18n.pickLang("ภาษาไทย", "English text"), "English text");
+
+  i18n.applyDomTranslations(mockDoc);
+  assert.equal(mockDoc.documentElement.lang, "en");
+  assert.equal(textNode.textContent, "Save");
+  assert.equal(phNode.attrs.placeholder, "Add a note (optional)");
+  assert.equal(titleNode.attrs.title, "Open Sherlink web library");
+  assert.equal(ariaNode.attrs["aria-label"], "Account and Settings");
+  assert.deepEqual(weekdayChildren.map((c) => c.textContent), ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]);
+  assert.doesNotMatch(textNode.textContent + phNode.attrs.placeholder + titleNode.attrs.title, /[\u0E00-\u0E7F]/);
+
+  // Verify Web -> Extension bridge & background menu language sync
+  const mainSrc = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(mainSrc, /SHERLINK_EXTENSION_LANG/);
+  const bridgeSrc = fs.readFileSync(path.join(extRoot, "web_bridge.js"), "utf8");
+  assert.match(bridgeSrc, /SHERLINK_EXTENSION_LANG/);
+  const bgSrc = fs.readFileSync(path.join(extRoot, "background.js"), "utf8");
+  assert.match(bgSrc, /importScripts\(["']i18n\.js["']\)/);
+  assert.match(bgSrc, /SHERLINK_EXTENSION_LANG/);
+  assert.match(bgSrc, /updateContextMenuTitles/);
+
+  // Behavioral VM test: background.js handles chrome.storage.onChanged for jsi_ui_lang without ReferenceError and updates context menus
+  const menuUpdates = [];
+  const bgStorageListeners = [];
+  const bgSandbox = {
+    importScripts() {},
+    JustSaveItApi: {},
+    console,
+    setTimeout,
+    clearTimeout,
+    chrome: {
+      action: { setBadgeBackgroundColor() {}, setBadgeText() {} },
+      alarms: { onAlarm: { addListener() {} }, get() {}, create() {} },
+      commands: { onCommand: { addListener() {} } },
+      contextMenus: {
+        removeAll(cb) { if (cb) cb(); },
+        create() {},
+        update(id, props) { menuUpdates.push({ id, title: props.title }); },
+        onClicked: { addListener() {} },
+      },
+      notifications: { onClicked: { addListener() {} }, create() {}, clear() {} },
+      runtime: {
+        onInstalled: { addListener() {} },
+        onStartup: { addListener() {} },
+        onMessage: { addListener() {} },
+        onMessageExternal: { addListener() {} },
+      },
+      storage: {
+        local: sandbox.chrome.storage.local,
+        onChanged: {
+          addListener(fn) { bgStorageListeners.push(fn); },
+        },
+      },
+    },
+  };
+  bgSandbox.globalThis = bgSandbox;
+  vm.createContext(bgSandbox);
+  vm.runInContext(i18nSrc, bgSandbox);
+  vm.runInContext(bgSrc, bgSandbox);
+  assert.ok(bgStorageListeners.length >= 1, "background.js must register chrome.storage.onChanged listener");
+  for (const listener of bgStorageListeners) {
+    listener({ jsi_ui_lang: { oldValue: "th", newValue: "en" } }, "local");
+  }
+  await Promise.resolve();
+  assert.equal(bgSandbox.SherlinkExtI18n.getLang(), "en");
+  assert.equal(menuUpdates.length, 2);
+  assert.equal(menuUpdates[0].title, "Save this page to Sherlink");
+  assert.equal(menuUpdates[1].title, "Save this link to Sherlink");
+
+  // Scan popup.js, api.js, background.js for uncovered Thai UI literals
+  const extViolations = [];
+  for (const name of ["popup.js", "api.js", "background.js"]) {
+    const src = fs.readFileSync(path.join(extRoot, name), "utf8");
+    const uncovered = findUncoveredThaiLines(
+      src,
+      ["pickExtLang", "extTr", "formatExtMonthName"],
+      (line) => {
+        if (/\/.*[\u0E00-\u0E7F].*\//.test(line)) return true;
+        if (/["']ยังไม่จัดหมวด["']|["']รวมไว้ดูทีหลัง["']/.test(line)) return true;
+        if (/เข้าสู่ระบบ\s*(?:•\s*instagram|instagram|facebook)/.test(line)) return true;
+        return false;
+      },
+    );
+    for (const v of uncovered) extViolations.push(`extension/${name}:${v}`);
+  }
+  assert.deepEqual(extViolations, [], `Found untranslated Thai UI strings in Extension JS:\n${extViolations.join("\n")}`);
+
+  // Scan popup.html to ensure all non-comment Thai text sits inside translated nodes (data-i18n* / dynamic IDs)
+  const htmlLines = fs.readFileSync(path.join(extRoot, "popup.html"), "utf8").split(/\r?\n/);
+  const htmlViolations = [];
+  for (let i = 0; i < htmlLines.length; i += 1) {
+    const line = htmlLines[i];
+    if (!/[\u0E00-\u0E7F]/.test(line)) continue;
+    if (/^\s*<!--/.test(line)) continue;
+    const tagBlock = [htmlLines[i - 4] || "", htmlLines[i - 3] || "", htmlLines[i - 2] || "", htmlLines[i - 1] || "", line].join(" ");
+    const hasI18nBinding =
+      /data-i18n(?:-(?:placeholder|title|aria))?=/.test(tagBlock) ||
+      /id="(?:langThBtn|repeatDaysValue|calMonthLabel)"/.test(tagBlock) ||
+      /cal-weekdays|<span>อา<\/span><span>จ<\/span>/.test(tagBlock);
+    if (!hasI18nBinding) {
+      htmlViolations.push(`extension/popup.html:${i + 1}: ${line.trim()}`);
+    }
+  }
+  assert.deepEqual(htmlViolations, [], `Found untranslated static Thai text in extension/popup.html:\n${htmlViolations.join("\n")}`);
 });
 

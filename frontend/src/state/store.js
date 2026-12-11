@@ -1176,18 +1176,23 @@ export function normalizeUrlForDuplicateCheck(rawUrl) {
   return `${scheme}://${authority}${path}?${kept.join("&")}`;
 }
 
-export function findDuplicateLinkInCollection(rawUrl, links = []) {
+export function findDuplicateLinkItems(rawUrl, links = []) {
   const target = normalizeUrlForDuplicateCheck(rawUrl);
-  if (!target || !/^https?:\/\//i.test(target)) return null;
+  if (!target || !/^https?:\/\//i.test(target)) return [];
+  const matches = [];
   for (const item of links || []) {
     if (!item) continue;
     const itemNorm = normalizeUrlForDuplicateCheck(item.url || "");
     const canonNorm = item.canonicalUrl ? normalizeUrlForDuplicateCheck(item.canonicalUrl) : "";
     if (itemNorm === target || (canonNorm && canonNorm === target)) {
-      return item;
+      matches.push(item);
     }
   }
-  return null;
+  return matches;
+}
+
+export function findDuplicateLinkInCollection(rawUrl, links = []) {
+  return findDuplicateLinkItems(rawUrl, links)[0] || null;
 }
 
 export function sortFolderLinksPinnedFirst(links = []) {

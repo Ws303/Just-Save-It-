@@ -345,7 +345,7 @@ export default function FoldersScreen() {
         const explicitCover = resolveFolderCoverUrl(f.cover_url);
         return {
           id: f.id,
-          name: f.name,
+          name: f.name === "ยังไม่จัดหมวด" ? tr("รวมไว้ดูทีหลัง", "Watch Later") : f.name,
           count: typeof f.item_count === "number" ? f.item_count : folderItems.length,
           cover: explicitCover || thumbs[0] || "",
           collageThumbs: explicitCover ? [] : thumbs,

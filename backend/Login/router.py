@@ -149,6 +149,18 @@ async def refresh_endpoint(req: RefreshTokenRequest) -> AuthTokenResponse:
 
 
 @router.post(
+    "/extension-session",
+    response_model=AuthTokenResponse,
+    summary="Mint an independent refreshable session for Chrome Extension",
+)
+async def extension_session_endpoint(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> AuthTokenResponse:
+    """Mint an independent session family for the authenticated caller's Chrome Extension."""
+    return await auth_service.mint_independent_extension_session(current_user)
+
+
+@router.post(
     "/logout",
     summary="Sign out and invalidate session",
 )

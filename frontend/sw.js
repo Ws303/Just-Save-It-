@@ -106,8 +106,8 @@ self.addEventListener("push", (event) => {
     }
   }
 
-  const title = String(payload.title || "Sherlink เตือนอ่านลิงก์").slice(0, 160);
-  const body = String(payload.body || "ถึงเวลาทบทวนลิงก์ที่คุณบันทึกไว้แล้ว").slice(0, 400);
+  const title = String(payload.title || "Sherlink Reminder").slice(0, 160);
+  const body = String(payload.body || "Time to revisit your saved link.").slice(0, 400);
   const data = payload.data && typeof payload.data === "object" ? payload.data : {};
   const tag = String(data.reminder_id || data.item_id || "sherlink-reminder");
 

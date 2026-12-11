@@ -168,22 +168,22 @@ test("extractSharedUrlFromIntent extracts URLs from Android ACTION_SEND text and
   assert.equal(extractInviteTokenFromUrl("https://just-save-it-web.onrender.com/invite/f-9988"), "f-9988");
 });
 
-test("offline queue enqueue deduplicates and recovers failed items on flush", async () => {
+test("offline queue enqueue preserves duplicate URLs and recovers failed items on flush", async () => {
   await setOfflineQueue([]);
   await enqueueOfflineItem({ url: "https://example.com/1", title: "One" });
   await enqueueOfflineItem({ url: "https://example.com/2", title: "Two" });
-  await enqueueOfflineItem({ url: "https://example.com/1", title: "One Updated" });
+  await enqueueOfflineItem({ url: "https://example.com/1", title: "One Copy 2" });
 
   let queued = await loadOfflineQueue();
-  assert.equal(queued.length, 2);
+  assert.equal(queued.length, 3);
 
   const res = await flushOfflineQueueWithSender(async (item) => item.url.endsWith("/2"));
   assert.equal(res.flushed, 1);
-  assert.equal(res.remaining, 1);
+  assert.equal(res.remaining, 2);
 
   queued = await loadOfflineQueue();
-  assert.equal(queued.length, 1);
-  assert.equal(queued[0].url, "https://example.com/1");
+  assert.equal(queued.length, 2);
+  assert.equal(queued.every((q) => q.url === "https://example.com/1"), true);
 });
 
 test("offline queue drops permanent 4xx poison-pill entries while retaining retry items", async () => {
@@ -3396,6 +3396,7 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post wa
     formatPostDetailTitleAndDesc,
     normalizeUrlForDuplicateCheck,
     findDuplicateLinkItem,
+    findDuplicateLinkItems,
     sortFolderItemsPinnedFirst,
   } = await import("../itemHelpers.ts");
 
@@ -3450,6 +3451,12 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post wa
   ];
   const dup = findDuplicateLinkItem("https://www.instagram.com/p/Cafe123/?igsh=abc", sampleItems);
   assert.equal(dup?.id, "m-1");
+  const dupList = findDuplicateLinkItems("https://www.instagram.com/p/Cafe123/?igsh=abc", [
+    ...sampleItems,
+    { id: "m-1b", url: "https://www.instagram.com/p/Cafe123/?utm_source=fb", title: "Copy 2", folder_id: "fld-1" },
+  ]);
+  assert.equal(dupList.count, 2);
+  assert.deepEqual(dupList.items.map((x) => x.id), ["m-1", "m-1b"]);
   assert.equal(findDuplicateLinkItem("https://example.com/new-post", sampleItems), null);
 
   // Viewer cannot edit title in shared folder unless item owner
@@ -3484,16 +3491,21 @@ test("Wave 3 FEAT-01, FEAT-04, FEAT-03: Mobile edit title, duplicate pre/post wa
   assert.match(folderSrc, /\{!isWatchLater \? \(\s*<View style=\{styles\.sharedBar\}>/);
 
   const homeSrc = readFileSync(resolve(testDir, "../../app/(tabs)/index.tsx"), "utf8");
-  assert.match(homeSrc, /findDuplicateLinkItem/);
+  assert.match(homeSrc, /findDuplicateLinkItems/);
   assert.match(homeSrc, /ลิงก์นี้เคยบันทึกไว้แล้ว/);
-  assert.match(homeSrc, /wasDeduplicated/);
-  assert.match(homeSrc, /ลิงก์นี้บันทึกไว้แล้ว/);
+  assert.match(homeSrc, /สร้างเป็นอีกรายการแยกกัน/);
+  assert.match(homeSrc, /wasDuplicate/);
+  assert.match(homeSrc, /บันทึกซ้ำเป็นรายการใหม่แล้ว/);
 
   const iosModelsSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareModels.swift"), "utf8");
   const iosViewSrc = readFileSync(resolve(testDir, "../../ios/SherlinkShareExtension/ShareSheetView.swift"), "utf8");
-  assert.match(iosModelsSrc, /let deduplicated: Bool\?/);
-  assert.match(iosViewSrc, /didSaveDeduplicated/);
-  assert.match(iosViewSrc, /ลิงก์นี้บันทึกไว้แล้ว/);
+  assert.match(iosModelsSrc, /struct ShareDuplicateSummary/);
+  assert.match(iosModelsSrc, /let existing_count: Int\?/);
+  assert.match(iosModelsSrc, /let is_duplicate: Bool\?/);
+  assert.match(iosViewSrc, /didSaveIsDuplicate/);
+  assert.match(iosViewSrc, /existing_count/);
+  assert.match(iosViewSrc, /สร้างเป็นอีกรายการแยกกัน/);
+  assert.match(iosViewSrc, /บันทึกซ้ำเป็นรายการใหม่แล้ว/);
 });
 
 test("F20: Shared folder comments, IG-style standard emoji reactions, viewer guard & zero Buffer/FIGMA_INK", async () => {
@@ -4069,17 +4081,82 @@ test("S1-S6 Mobile & Web Parity: detailNavContext scoping, F7 filters, virtual-i
 test("Workstream C: Mobile carousel and lightbox handle slide image errors with loading, auto-refresh, and fallback UI", async () => {
   const fs = await import("node:fs");
   const itemSrc = fs.readFileSync(new URL("../../app/item/[id].tsx", import.meta.url), "utf8");
+  const indexSrc = fs.readFileSync(new URL("../../app/(tabs)/index.tsx", import.meta.url), "utf8");
   assert.match(itemSrc, /failedSlideUris/);
-  assert.match(itemSrc, /slideLoading/);
+  assert.match(itemSrc, /slideLoadingDetail/);
+  assert.match(itemSrc, /slideLoadingLightbox/);
+  assert.match(itemSrc, /loadedSlideUrisRef/);
   assert.match(itemSrc, /handleSlideImageError/);
   assert.match(itemSrc, /onError=\{\(\)\s*=>\s*handleSlideImageError\(activeSlideUri\)\}/);
   assert.match(itemSrc, /slideFallbackBox/);
+  assert.match(indexSrc, /previewSeqRef\.current \+= 1/);
 });
+
+function findTranslationCallSpans(src, fnNames) {
+  const spans = [];
+  const callRe = new RegExp(`\\b(?:${fnNames.join("|")})\\s*\\(`, "g");
+  const n = src.length;
+
+  function skipQuoted(quote, startIdx) {
+    let j = startIdx + 1;
+    while (j < n) {
+      const ch = src[j];
+      if (ch === "\\") {
+        j += 2;
+        continue;
+      }
+      if (quote === "`" && ch === "$" && src[j + 1] === "{") {
+        j = skipBalanced("{", "}", j + 1);
+        continue;
+      }
+      if (ch === quote) return j + 1;
+      j += 1;
+    }
+    return n;
+  }
+
+  function skipBalanced(openCh, closeCh, startIdx) {
+    let depth = 1;
+    let j = startIdx + 1;
+    while (j < n && depth > 0) {
+      const ch = src[j];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        j = skipQuoted(ch, j);
+        continue;
+      }
+      if (ch === "/" && src[j + 1] === "/") {
+        const nl = src.indexOf("\n", j + 2);
+        j = nl === -1 ? n : nl + 1;
+        continue;
+      }
+      if (ch === "/" && src[j + 1] === "*") {
+        const end = src.indexOf("*/", j + 2);
+        j = end === -1 ? n : end + 2;
+        continue;
+      }
+      if (ch === openCh) depth += 1;
+      else if (ch === closeCh) depth -= 1;
+      j += 1;
+    }
+    return j;
+  }
+
+  let m;
+  while ((m = callRe.exec(src)) !== null) {
+    const lineStart = src.lastIndexOf("\n", m.index) + 1;
+    const beforeOnLine = src.slice(lineStart, m.index).trim();
+    if (beforeOnLine.startsWith("//") || beforeOnLine.startsWith("*")) continue;
+    const openIdx = src.indexOf("(", m.index);
+    const endIdx = skipBalanced("(", ")", openIdx);
+    spans.push([m.index, endIdx]);
+  }
+  return spans;
+}
 
 test("Workstream D: Mobile & iOS Share Extension have no untranslated hardcoded Thai UI strings", async () => {
   const fs = await import("node:fs");
   const path = await import("node:path");
-  const thaiRe = /[\u0E00-\u0E7F]/;
+  const thaiRe = /[\u0E00-\u0E7F]/g;
 
   function walkTs(dir) {
     const out = [];
@@ -4092,30 +4169,44 @@ test("Workstream D: Mobile & iOS Share Extension have no untranslated hardcoded 
     return out;
   }
 
+  const mobileRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const tsFiles = [
-    ...walkTs(path.resolve("app")),
-    ...walkTs(path.resolve("src")),
+    ...walkTs(path.resolve(mobileRoot, "app")),
+    ...walkTs(path.resolve(mobileRoot, "src")),
   ].filter((f) => path.basename(f) !== "i18n.ts");
 
-  const allowedLine = (line, filePath, ctx, i) => {
+  const allowedLine = (line, filePath, lines, i) => {
+    const normPath = filePath.replace(/\\/g, "/");
     const t = line.trim();
+    const nextLine = lines[i + 1] || "";
     if (!t || t.startsWith("//") || t.startsWith("/*") || t.startsWith("*")) return true;
-    if (/\b(?:tr|pickMobileLang|_apiTr)\s*\(/.test(line)) return true;
-    // Allow multi-line bilingual calls / bilingual data tables / external-content regexes
+    // Paired bilingual table fields where EN sibling sits on the adjacent line
+    if (/^\s*description:\s*".*[\u0E00-\u0E7F].*"/.test(line) && /^\s*descriptionEn:\s*"/.test(nextLine)) return true;
+    if (/^\s*subtitle:\s*".*[\u0E00-\u0E7F].*"/.test(line) && /^\s*subtitleEn:\s*"/.test(nextLine)) return true;
+    if (/(?:^\s*|[,{]\s*)label:\s*"[^"\n]*[\u0E00-\u0E7F][^"\n]*"/.test(line) && (/,\s*labelEn:\s*"/.test(line) || /^\s*labelEn:\s*"/.test(nextLine))) return true;
+    if (/^\s*nameTh:\s*".*[\u0E00-\u0E7F].*"/.test(line) && /^\s*nameEn:\s*"/.test(nextLine)) return true;
+    if (/^\s*subtitleTh:\s*".*[\u0E00-\u0E7F].*"/.test(line) && /^\s*subtitleEn:\s*"/.test(nextLine)) return true;
+    if (/^(?:const )?(?:QUICK_SAVE_TAGS_TH|QUICK_TAG_SUGGESTIONS_TH)\b/.test(t)) return true;
+    // System folder internal canonical key checks
+    if (/(?:===|!==)\s*["'](?:ยังไม่จัดหมวด|รวมไว้ดูทีหลัง)["']/.test(line)) return true;
+
+    if (normPath.endsWith("itemHelpers.ts")) {
+      const lookback = lines.slice(Math.max(0, i - 14), i + 1).join(" ");
+      if (
+        /\/.*[\u0E00-\u0E7F].*\//.test(line) ||
+        /["']ยังไม่จัดหมวด["']|["']รวมไว้ดูทีหลัง["']|เข้าสู่ระบบ\s*(?:•\s*instagram|instagram|facebook|[\|]\s*tiktok)|facebook - เข้าสู่ระบบหรือสมัครใช้งาน|startsWith\("โพสต์จาก "\)/.test(line) ||
+        /THAI_MONTH_NAMES/.test(lookback)
+      ) {
+        return true;
+      }
+    }
     if (
-      /descriptionEn|subtitleEn|labelEn|nameTh|subtitleTh|QUICK_SAVE_TAGS_TH|QUICK_TAG_SUGGESTIONS_TH|THAI_MONTH_NAMES/.test(
-        ctx,
-      )
+      normPath.endsWith("item/[id].tsx") &&
+      (/descStr\.startsWith\("วิดีโอ YouTube"\)/.test(line) || /lang === "en" \? \[.*\] : \["อา",/.test(line))
     ) {
       return true;
     }
-    if (filePath.endsWith("itemHelpers.ts") && (/\/.*[\u0E00-\u0E7F].*\/|ยังไม่จัดหมวด|รวมไว้ดูทีหลัง|เข้าสู่ระบบ|โพสต์จาก/.test(line) || (i >= 1495 && i <= 1520))) {
-      return true;
-    }
-    if (filePath.endsWith("item/[id].tsx") && /วิดีโอ YouTube|["']อา["']/.test(line)) {
-      return true;
-    }
-    if (filePath.endsWith("profile.tsx") && /pushStatus === "รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้"/.test(line)) {
+    if (normPath.endsWith("profile.tsx") && /pushStatus === "รับการแจ้งเตือนเมื่อถึงเวลาที่ตั้งไว้"/.test(line)) {
       return true;
     }
     return false;
@@ -4124,21 +4215,45 @@ test("Workstream D: Mobile & iOS Share Extension have no untranslated hardcoded 
   const violations = [];
   for (const filePath of tsFiles) {
     const src = fs.readFileSync(filePath, "utf8");
+    const spans = findTranslationCallSpans(src, ["tr", "pickMobileLang", "_apiTr"]);
     const lines = src.split(/\r?\n/);
+    let offset = 0;
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
-      if (!thaiRe.test(line)) continue;
-      const ctx = [lines[i - 2] || "", lines[i - 1] || "", line, lines[i + 1] || ""].join(" ");
-      if (allowedLine(line, filePath, ctx, i) || /\b(?:tr|pickMobileLang|_apiTr)\s*\(/.test(ctx)) continue;
-      violations.push(`${path.relative(process.cwd(), filePath)}:${i + 1}: ${line.trim()}`);
+      const lineEnd = offset + line.length;
+      if (!allowedLine(line, filePath, lines, i)) {
+        thaiRe.lastIndex = 0;
+        let match;
+        let uncovered = false;
+        while ((match = thaiRe.exec(line)) !== null) {
+          const absIdx = offset + match.index;
+          if (!spans.some(([s, e]) => absIdx >= s && absIdx < e)) {
+            uncovered = true;
+            break;
+          }
+        }
+        if (uncovered) {
+          violations.push(`${path.relative(process.cwd(), filePath)}:${i + 1}: ${line.trim()}`);
+        }
+      }
+      offset = lineEnd + (src[lineEnd] === "\r" ? 2 : 1);
     }
   }
   assert.deepEqual(violations, [], `Found untranslated Thai UI strings in Mobile:\n${violations.join("\n")}`);
 
-  // iOS Share Extension language sync & ShareL10n guardrail
-  const storageSrc = fs.readFileSync(path.resolve("src/storage.ts"), "utf8");
+  // Mobile S7b runtime/template assertions
+  const itemDetailSrc = fs.readFileSync(path.resolve(mobileRoot, "app/item/[id].tsx"), "utf8");
+  assert.match(itemDetailSrc, /tr\(cat\.label,\s*cat\.labelEn\)/);
+  assert.doesNotMatch(itemDetailSrc, />\{cat\.label\}</);
+  const layoutSrc = fs.readFileSync(path.resolve(mobileRoot, "app/(tabs)/_layout.tsx"), "utf8");
+  assert.match(layoutSrc, /title:\s*t\("navFavorites"\)/);
+  const mobileApiSrc = fs.readFileSync(path.resolve(mobileRoot, "src/api.ts"), "utf8");
+  assert.match(mobileApiSrc, /summary_language:\s*getCachedLanguage\(\) === "en" \? "en" : "th"/);
+
+  // iOS Share Extension language sync & ShareL10n guardrail (all Swift files)
+  const storageSrc = fs.readFileSync(path.resolve(mobileRoot, "src/storage.ts"), "utf8");
   assert.match(storageSrc, /sharedAuth\.saveLanguage\(next\)/);
-  const keychainSwift = fs.readFileSync(path.resolve("ios/SherlinkShareExtension/ShareKeychainStore.swift"), "utf8");
+  const keychainSwift = fs.readFileSync(path.resolve(mobileRoot, "ios/SherlinkShareExtension/ShareKeychainStore.swift"), "utf8");
   assert.match(keychainSwift, /static func loadLanguage\(\) -> String/);
   assert.match(keychainSwift, /enum ShareL10n/);
 
@@ -4146,14 +4261,175 @@ test("Workstream D: Mobile & iOS Share Extension have no untranslated hardcoded 
     "ShareSheetView.swift",
     "ShareApiClient.swift",
     "ShareViewController.swift",
+    "ShareModels.swift",
   ]) {
-    const sLines = fs.readFileSync(path.resolve("ios/SherlinkShareExtension", swiftFile), "utf8").split(/\r?\n/);
+    const swiftSrc = fs.readFileSync(path.resolve(mobileRoot, "ios/SherlinkShareExtension", swiftFile), "utf8");
+    const sLines = swiftSrc.split(/\r?\n/);
     for (let i = 0; i < sLines.length; i += 1) {
       const l = sLines[i];
-      if (thaiRe.test(l) && !l.trim().startsWith("//") && !/ShareL10n\.tr\(/.test(l)) {
+      if (/[\u0E00-\u0E7F]/.test(l) && !l.trim().startsWith("//") && !/ShareL10n\.tr\(/.test(l)) {
         assert.fail(`Untranslated Thai in ${swiftFile}:${i + 1}: ${l.trim()}`);
       }
     }
+    if (swiftFile === "ShareSheetView.swift") {
+      assert.match(swiftSrc, /\.environment\(\\.locale,\s*Locale\(identifier:\s*ShareL10n\.isEnglish \? "en_US" : "th_TH"\)\)/);
+    }
   }
 });
+
+test("S2/S3a/S3b: Mobile Web skips SecureStore, saveSession trims session < 1500 bytes, and Home renders all items without 6-cap", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const mobileRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+  const {
+    clearSession,
+    saveSession,
+    loadSession,
+    toSecureStorageBackend,
+    __setStorageBackendsForTests,
+    __setSharedAuthBackendForTests,
+  } = await import("../storage.ts");
+
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+  try {
+    // 1. toSecureStorageBackend skips SecureStore when running in web runtime (window + document present)
+    globalThis.window = {};
+    globalThis.document = {};
+    const mockSecureMod = {
+      getItemAsync: async () => null,
+      setItemAsync: async () => {},
+      deleteItemAsync: async () => {},
+    };
+    assert.equal(
+      toSecureStorageBackend(mockSecureMod),
+      null,
+      "Mobile Web PWA must return null from toSecureStorageBackend and fall back to AsyncStorage",
+    );
+  } finally {
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
+  }
+
+  // 2. saveSession drops bulky metadata / long fields so SecureStore payload stays < 1500 bytes
+  const stdMap = new Map();
+  const secMap = new Map();
+  const makeMapBackend = (m) => ({
+    async getItem(k) {
+      return m.get(k) ?? null;
+    },
+    async setItem(k, v) {
+      m.set(k, v);
+    },
+    async removeItem(k) {
+      m.delete(k);
+    },
+  });
+  __setStorageBackendsForTests({ standard: makeMapBackend(stdMap), secure: makeMapBackend(secMap) });
+  __setSharedAuthBackendForTests(null);
+  try {
+    await clearSession();
+    const oversizedUser = {
+      id: "usr-slim-1",
+      email: "slim@example.com",
+      display_name: "A".repeat(2500),
+      avatar_url: "https://example.com/" + "x".repeat(2000),
+      user_metadata: { bio: "y".repeat(2000) },
+    };
+    const ok = await saveSession({
+      access_token: "acc-slim-jwt",
+      refresh_token: "ref-slim-tok",
+      expires_at: 1893456000,
+      user: oversizedUser,
+    });
+    assert.equal(ok, true);
+    const rawStored = secMap.get("jsi_mobile_session");
+    assert.ok(rawStored && rawStored.length < 1500, `Expected slim session < 1500 bytes, got ${rawStored?.length}`);
+    const loaded = await loadSession();
+    assert.equal(loaded?.user?.id, "usr-slim-1");
+    assert.equal(loaded?.access_token, "acc-slim-jwt");
+    await clearSession();
+  } finally {
+    __setStorageBackendsForTests(null);
+    __setSharedAuthBackendForTests(undefined);
+  }
+
+  // 3. Mobile Home index.tsx removes .slice(0, 6) cap on "all" filter and memoizes ListHeaderComponent
+  const homeSrc = fs.readFileSync(path.resolve(mobileRoot, "app/(tabs)/index.tsx"), "utf8");
+  assert.doesNotMatch(homeSrc, /filteredItems\.slice\(0,\s*6\)/, "Mobile Home must not truncate items to 6");
+  assert.match(homeSrc, /const displayedItems = filteredItems;/);
+  assert.match(homeSrc, /ListHeaderComponent=\{homeHeaderElement\}/);
+
+  // 4. Mobile apiFetch maps transient refresh failure to 503 & fetchWorkspace preserves fuller cache on partialError
+  const { apiFetch, fetchWorkspace } = await import("../api.ts");
+  const { saveCachedWorkspace } = await import("../storage.ts");
+  const apiStdMap = new Map();
+  const apiSecMap = new Map();
+  __setStorageBackendsForTests({ standard: makeMapBackend(apiStdMap), secure: makeMapBackend(apiSecMap) });
+  __setSharedAuthBackendForTests(null);
+  const origFetch = globalThis.fetch;
+  try {
+    await clearSession();
+    await saveSession({
+      access_token: "mob-acc-transient",
+      refresh_token: "mob-rt-transient",
+      user: { id: "usr-mob-t", email: "mobt@example.com" },
+    });
+    await saveCachedWorkspace({
+      user_id: "usr-mob-t",
+      items: [
+        { id: "c1", url: "https://ex.com/1", title: "C1" },
+        { id: "c2", url: "https://ex.com/2", title: "C2" },
+        { id: "c3", url: "https://ex.com/3", title: "C3" },
+      ],
+      folders: [],
+      reminders: [],
+    });
+
+    // 4a. Transient refresh 503 causes apiFetch to return status 503 (never 401) and keep session
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("/token?grant_type=refresh_token")) {
+        return new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
+      }
+      return new Response(JSON.stringify({ detail: "expired" }), { status: 401 });
+    };
+    const tRes = await apiFetch("/api/workspace?limit=100");
+    assert.equal(tRes.status, 503, "Transient refresh failure must return 503 instead of 401");
+    assert.equal((await loadSession())?.access_token, "mob-acc-transient");
+
+    // 4b. Page-2 permanent/5xx partialError preserves fuller 3-item cache over 1-item page-1 fetch
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("/api/workspace")) {
+        return new Response(
+          JSON.stringify({
+            id: "usr-mob-t",
+            items: [{ id: "p1", url: "https://ex.com/p1", title: "P1" }],
+            folders: [],
+            reminders: [],
+            next_cursor: "2026-12-10T00:00:00Z|p1",
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.includes("cursor=")) {
+        return new Response(JSON.stringify({ detail: "Page 2 outage" }), { status: 502 });
+      }
+      return new Response("{}", { status: 200 });
+    };
+    const ws = await fetchWorkspace();
+    assert.equal(ws.offline, true);
+    assert.equal(ws.items.length, 3, "partialError on page 2+ must preserve fuller 3-item cached workspace");
+    await clearSession();
+  } finally {
+    globalThis.fetch = origFetch;
+    __setStorageBackendsForTests(null);
+    __setSharedAuthBackendForTests(undefined);
+  }
+});
+
 

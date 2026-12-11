@@ -20,6 +20,7 @@
     OFFLINE_QUEUE: "jsi_offline_queue",
     NOTIFIED_REMINDERS: "jsi_notified_reminders",
     WORKSPACE_CACHE: "jsi_workspace_cache",
+    REFRESH_LOCK: "jsi_refresh_lock_v1",
   };
   const memoryStorage = {};
   let _refreshInFlightPromise = null;
@@ -247,6 +248,7 @@
         STORAGE_KEYS.WORKSPACE_CACHE,
         STORAGE_KEYS.OFFLINE_QUEUE,
         STORAGE_KEYS.NOTIFIED_REMINDERS,
+        STORAGE_KEYS.REFRESH_LOCK,
       ]);
       _sessionGeneration += 1;
     });
@@ -329,6 +331,57 @@
     }
   }
 
+  const REFRESH_LOCK_TTL_MS = 15000;
+
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function acquireCrossContextRefreshLock(lockOwner, startRefreshToken) {
+    const deadline = Date.now() + REFRESH_LOCK_TTL_MS;
+    while (Date.now() < deadline) {
+      const lockState = await getStorage([STORAGE_KEYS.REFRESH_LOCK]).catch(() => ({}));
+      const curLock = lockState[STORAGE_KEYS.REFRESH_LOCK];
+      if (!curLock || !curLock.expiresAt || curLock.expiresAt <= Date.now() || curLock.owner === lockOwner) {
+        await setStorage({
+          [STORAGE_KEYS.REFRESH_LOCK]: {
+            owner: lockOwner,
+            expiresAt: Date.now() + REFRESH_LOCK_TTL_MS,
+          },
+        });
+        await Promise.resolve();
+        const verifyState = await getStorage([STORAGE_KEYS.REFRESH_LOCK]).catch(() => ({}));
+        const verified = verifyState[STORAGE_KEYS.REFRESH_LOCK];
+        if (verified && verified.owner === lockOwner) {
+          return { acquired: true, rotatedSession: null };
+        }
+      }
+      await sleepMs(120);
+      const latest = await getSessionState().catch(() => null);
+      if (
+        latest &&
+        latest.refreshToken &&
+        latest.refreshToken !== startRefreshToken &&
+        latest.accessToken
+      ) {
+        return { acquired: false, rotatedSession: latest };
+      }
+    }
+    return { acquired: false, rotatedSession: null };
+  }
+
+  async function releaseCrossContextRefreshLock(lockOwner) {
+    try {
+      const lockState = await getStorage([STORAGE_KEYS.REFRESH_LOCK]);
+      const curLock = lockState[STORAGE_KEYS.REFRESH_LOCK];
+      if (curLock && curLock.owner === lockOwner) {
+        await removeStorage([STORAGE_KEYS.REFRESH_LOCK]);
+      }
+    } catch (_err) {
+      // Ignore lock cleanup failure
+    }
+  }
+
   async function tryRefreshAccessToken(backendUrl, refreshToken) {
     if (!refreshToken) return { status: "invalid", accessToken: "" };
     if (_refreshInFlightPromise && _refreshInFlightToken === refreshToken) {
@@ -336,8 +389,33 @@
     }
     const startGen = _sessionGeneration;
     const startClearEpoch = _clearEpoch;
+    const lockOwner = `ext_${Math.random().toString(36).slice(2)}_${Date.now()}`;
     const pending = (async () => {
+      let lockAcquired = false;
       try {
+        const lockOutcome = await acquireCrossContextRefreshLock(lockOwner, refreshToken);
+        if (lockOutcome.rotatedSession) {
+          if (_sessionGeneration !== startGen || _clearEpoch !== startClearEpoch) {
+            return { status: "stale", accessToken: "" };
+          }
+          return { status: "ok", accessToken: lockOutcome.rotatedSession.accessToken };
+        }
+        if (!lockOutcome.acquired) {
+          return { status: "transient", accessToken: "" };
+        }
+        lockAcquired = true;
+
+        const preRefresh = await getSessionState();
+        if (_sessionGeneration !== startGen || _clearEpoch !== startClearEpoch) {
+          return { status: "stale", accessToken: "" };
+        }
+        if (preRefresh.refreshToken && preRefresh.refreshToken !== refreshToken && preRefresh.accessToken) {
+          return { status: "ok", accessToken: preRefresh.accessToken };
+        }
+        if (!preRefresh.refreshToken || preRefresh.refreshToken !== refreshToken) {
+          return { status: "stale", accessToken: "" };
+        }
+
         const resp = await fetch(`${backendUrl}/api/auth/refresh`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -346,6 +424,22 @@
         if (!resp.ok) {
           if (resp.status >= 500 || resp.status === 429) {
             return { status: "transient", accessToken: "" };
+          }
+          // Re-read storage on 401/403/400 in case another context already rotated the refresh token
+          const latestAfterReject = await getSessionState().catch(() => null);
+          if (
+            _sessionGeneration !== startGen ||
+            _clearEpoch !== startClearEpoch
+          ) {
+            return { status: "stale", accessToken: "" };
+          }
+          if (
+            latestAfterReject &&
+            latestAfterReject.refreshToken &&
+            latestAfterReject.refreshToken !== refreshToken &&
+            latestAfterReject.accessToken
+          ) {
+            return { status: "ok", accessToken: latestAfterReject.accessToken };
           }
           return { status: "invalid", accessToken: "" };
         }
@@ -359,6 +453,15 @@
           _clearEpoch !== startClearEpoch ||
           current.refreshToken !== refreshToken
         ) {
+          if (
+            _sessionGeneration === startGen &&
+            _clearEpoch === startClearEpoch &&
+            current.refreshToken &&
+            current.refreshToken !== refreshToken &&
+            current.accessToken
+          ) {
+            return { status: "ok", accessToken: current.accessToken };
+          }
           return { status: "stale", accessToken: "" };
         }
         const curUid = String(
@@ -384,6 +487,10 @@
         return saved ? { status: "ok", accessToken: data.access_token } : { status: "stale", accessToken: "" };
       } catch (_err) {
         return { status: "transient", accessToken: "" };
+      } finally {
+        if (lockAcquired) {
+          await releaseCrossContextRefreshLock(lockOwner);
+        }
       }
     })();
     _refreshInFlightPromise = pending;
@@ -398,8 +505,18 @@
     }
   }
 
+  function pickExtLang(th, en) {
+    const i18n = globalThis.SherlinkExtI18n;
+    if (i18n && typeof i18n.pickLang === "function") {
+      return i18n.pickLang(th, en);
+    }
+    return th;
+  }
+
   function createStaleSessionError() {
-    const staleErr = new Error("สลับบัญชีหรือออกจากระบบระหว่างดำเนินการ");
+    const staleErr = new Error(
+      pickExtLang("สลับบัญชีหรือออกจากระบบระหว่างดำเนินการ", "Switched accounts or signed out during operation")
+    );
     staleErr.aborted = true;
     staleErr.status = 0;
     return staleErr;
@@ -529,11 +646,16 @@
           await clearAuthSession();
         }
       }
+      const effectiveStatus = refreshTransientError && response.status === 401 ? 503 : response.status;
+      const isTransient = Boolean(
+        refreshTransientError || response.status === 429 || response.status >= 500
+      );
       const message =
         (payload && (payload.detail || payload.message)) ||
-        `HTTP ${response.status} ${response.statusText}`;
+        `HTTP ${effectiveStatus} ${response.statusText || ""}`.trim();
       const error = new Error(typeof message === "string" ? message : JSON.stringify(message));
-      error.status = response.status;
+      error.status = effectiveStatus;
+      error.transient = isTransient;
       error.payload = payload;
       throw error;
     }
@@ -571,7 +693,7 @@
   async function loginWithAccessToken(rawToken, refreshToken = "", overrideBackendUrl = "") {
     const token = String(rawToken || "").trim().replace(/^Bearer\s+/i, "");
     if (!token) {
-      throw new Error("กรุณาวาง Access Token ก่อนเข้าสู่ระบบ");
+      throw new Error(pickExtLang("กรุณาวาง Access Token ก่อนเข้าสู่ระบบ", "Please paste an Access Token before signing in"));
     }
     const authEpoch = beginAuthLogin();
     const session = await getSessionState();
@@ -585,7 +707,7 @@
     const payload = await parseJsonSafe(response);
     if (!response.ok || !payload || !payload.id) {
       const msg = (payload && (payload.detail || payload.message)) || `HTTP ${response.status}`;
-      throw new Error(`Token ไม่ถูกต้องหรือหมดอายุ (${msg})`);
+      throw new Error(pickExtLang(`Token ไม่ถูกต้องหรือหมดอายุ (${msg})`, `Invalid or expired token (${msg})`));
     }
     if (isAuthEpochStale(authEpoch)) {
       throw createStaleSessionError();
@@ -609,6 +731,67 @@
       });
     }
     return payload;
+  }
+
+  async function mintExtensionSessionFromAccessToken(rawAccessToken, overrideBackendUrl = "") {
+    const token = String(rawAccessToken || "").trim().replace(/^Bearer\s+/i, "");
+    if (!token) {
+      throw new Error(pickExtLang("กรุณาวาง Access Token ก่อนเข้าสู่ระบบ", "Please paste an Access Token before signing in"));
+    }
+    const authEpoch = beginAuthLogin();
+    const session = await getSessionState();
+    const targetBackendUrl = overrideBackendUrl
+      ? normalizeBackendUrl(overrideBackendUrl)
+      : session.backendUrl;
+    let response;
+    try {
+      response = await fetch(`${targetBackendUrl}/api/auth/extension-session`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+      });
+    } catch (_netErr) {
+      const err = new Error("Auth service temporarily unavailable. Please retry.");
+      err.status = 503;
+      err.transient = true;
+      throw err;
+    }
+    const payload = await parseJsonSafe(response);
+    if (!response.ok || !payload || !payload.access_token) {
+      const msg = (payload && (payload.detail || payload.message)) || `HTTP ${response.status}`;
+      const isTransient = response.status === 429 || response.status >= 500;
+      const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+      err.status = isTransient ? 503 : response.status;
+      err.transient = isTransient;
+      err.missingSessionPayload = Boolean(response.ok && (!payload || !payload.access_token));
+      err.payload = payload;
+      throw err;
+    }
+    if (isAuthEpochStale(authEpoch)) {
+      throw createStaleSessionError();
+    }
+    const saved = await saveAuthSession(
+      {
+        access_token: payload.access_token,
+        refresh_token: String(payload.refresh_token || "").trim(),
+        expires_at: payload.expires_at ?? null,
+        user: payload.user || null,
+      },
+      authEpoch,
+    );
+    if (!saved) {
+      throw createStaleSessionError();
+    }
+    if (overrideBackendUrl && !isAuthEpochStale(authEpoch)) {
+      await runSerializedAuthMutation(async () => {
+        if (!isAuthEpochStale(authEpoch)) {
+          await setBackendUrl(targetBackendUrl);
+        }
+      });
+    }
+    return payload.user || null;
   }
 
   function formatAiSummaryResponse(resp) {
@@ -699,8 +882,10 @@
         return {
           platform: "Facebook",
           example: "https://www.facebook.com/share/p/...",
-          message:
+          message: pickExtLang(
             "หน้านี้ไม่ใช่ลิงก์โพสต์ Facebook โดยตรง — กรุณากดปุ่ม 'แชร์ (Share) > คัดลอกลิงก์' จากโพสต์หรือคลิป แล้วนำมาวางในช่อง URL",
+            "This is not a direct Facebook post link — click 'Share > Copy link' on the post/video and paste it into the URL box"
+          ),
         };
       }
       if (host === "facebook.com" || host.endsWith(".facebook.com") || host === "fb.com" || host.endsWith(".fb.com")) {
@@ -718,9 +903,14 @@
         }
         return {
           platform: "Facebook",
-          example: "https://www.facebook.com/share/p/... หรือ https://www.facebook.com/PageName",
-          message:
+          example: pickExtLang(
+            "https://www.facebook.com/share/p/... หรือ https://www.facebook.com/PageName",
+            "https://www.facebook.com/share/p/... or https://www.facebook.com/PageName"
+          ),
+          message: pickExtLang(
             "หน้านี้เป็นหน้าฟีดหลักของ Facebook ไม่ใช่ลิงก์โพสต์หรือหน้าเพจ — กรุณาเปิดหน้าเพจหรือคัดลอกลิงก์จากโพสต์/คลิป แล้วนำมาวางในช่อง URL ด้านล่าง",
+            "This is a Facebook feed page, not a direct post or page URL — open the page or copy a post/video link and paste it below"
+          ),
         };
       }
 
@@ -738,9 +928,14 @@
         }
         return {
           platform: "Instagram",
-          example: "https://www.instagram.com/p/... หรือ https://www.instagram.com/username/",
-          message:
+          example: pickExtLang(
+            "https://www.instagram.com/p/... หรือ https://www.instagram.com/username/",
+            "https://www.instagram.com/p/... or https://www.instagram.com/username/"
+          ),
+          message: pickExtLang(
             "หน้านี้เป็นหน้าฟีดหรือหน้าหลักของ Instagram — กรุณาเข้าหน้าโปรไฟล์หรือกด 'แชร์ > คัดลอกลิงก์' จากโพสต์/Reel แล้วนำมาวางในช่อง URL ด้านล่าง",
+            "This is the Instagram home/feed view — open the profile or tap 'Share > Copy link' from a post/Reel and paste it below"
+          ),
         };
       }
 
@@ -749,8 +944,10 @@
         return {
           platform: "TikTok",
           example: "https://vt.tiktok.com/...",
-          message:
+          message: pickExtLang(
             "หน้านี้ไม่ใช่ลิงก์คลิป TikTok โดยตรง — กรุณากดปุ่ม 'แชร์ (Share) > คัดลอกลิงก์' จากคลิปที่ต้องการ แล้วนำมาวางในช่อง URL ด้านล่าง",
+            "This is not a direct TikTok clip link — click 'Share > Copy link' on the video and paste it below"
+          ),
         };
       }
       if (host === "tiktok.com" || host.endsWith(".tiktok.com")) {
@@ -764,9 +961,14 @@
         }
         return {
           platform: "TikTok",
-          example: "https://www.tiktok.com/@user/video/... หรือ https://www.tiktok.com/@user",
-          message:
+          example: pickExtLang(
+            "https://www.tiktok.com/@user/video/... หรือ https://www.tiktok.com/@user",
+            "https://www.tiktok.com/@user/video/... or https://www.tiktok.com/@user"
+          ),
+          message: pickExtLang(
             "หน้านี้เป็นหน้าฟีดหรือหน้าหลักของ TikTok — กรุณาเปิดหน้าช่อง (@user) หรือคัดลอกลิงก์จากคลิป/รูปที่ต้องการ แล้วนำมาวางในช่อง URL ด้านล่าง",
+            "This is the TikTok feed/home page — open the channel (@user) or copy a video/photo link and paste it below"
+          ),
         };
       }
     } catch (_err) {
@@ -810,7 +1012,6 @@
       const foreignEntries = allRaw.filter((entry) =>
         uid ? Boolean(entry?.user_id) && String(entry.user_id).trim() !== uid : Boolean(entry?.user_id)
       );
-      const deduped = ownCurrent.filter((entry) => entry?.payload?.url !== payload.url);
       const nextOwn = [
         {
           id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -819,7 +1020,7 @@
           reason,
           queued_at: new Date().toISOString(),
         },
-        ...deduped,
+        ...ownCurrent,
       ].slice(0, 50);
       await setStorage({ [STORAGE_KEYS.OFFLINE_QUEUE]: [...nextOwn, ...foreignEntries] });
       return nextOwn;
@@ -1034,9 +1235,49 @@
     return apiRequest("/api/reminders");
   }
 
-  async function fetchWorkspace({ limit = 50 } = {}) {
+  async function fetchCursorPaginatedItems(initialItems, initialCursor, limit = 100, maxPages = 5) {
+    const allItems = [];
+    const seenIds = new Set();
+    const pushBatch = (batch) => {
+      let added = 0;
+      for (const row of Array.isArray(batch) ? batch : []) {
+        const id = row && row.id ? String(row.id) : "";
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        allItems.push(row);
+        added += 1;
+      }
+      return added;
+    };
+    pushBatch(initialItems);
+    let nextCursor = initialCursor || null;
+    let page = 1;
+    while (nextCursor && page < maxPages) {
+      page += 1;
+      const pageRes = await apiRequest(
+        `/api/items?limit=${encodeURIComponent(String(limit))}&cursor=${encodeURIComponent(nextCursor)}`
+      );
+      const batch = pageRes && Array.isArray(pageRes.items) ? pageRes.items : [];
+      const added = pushBatch(batch);
+      const candidateCursor = (pageRes && pageRes.next_cursor) || null;
+      if (batch.length === 0 || added === 0 || !candidateCursor || candidateCursor === nextCursor) {
+        break;
+      }
+      nextCursor = candidateCursor;
+    }
+    return allItems;
+  }
+
+  async function fetchWorkspace({ limit = 100, maxPages = 5 } = {}) {
     try {
-      return await apiRequest(`/api/workspace?limit=${encodeURIComponent(String(limit))}`);
+      const ws = await apiRequest(`/api/workspace?limit=${encodeURIComponent(String(limit))}`);
+      const items = await fetchCursorPaginatedItems(
+        ws && Array.isArray(ws.items) ? ws.items : [],
+        ws && ws.next_cursor,
+        limit,
+        maxPages
+      );
+      return { ...ws, items };
     } catch (err) {
       if (err && err.status === 404) {
         const [me, foldersRes, tagsRes, itemsRes] = await Promise.all([
@@ -1045,11 +1286,17 @@
           apiRequest("/api/tags"),
           fetchRecentItems({ limit }),
         ]);
+        const items = await fetchCursorPaginatedItems(
+          itemsRes && Array.isArray(itemsRes.items) ? itemsRes.items : [],
+          itemsRes && itemsRes.next_cursor,
+          limit,
+          maxPages
+        );
         return {
           ...me,
           folders: (foldersRes && foldersRes.folders) || [],
           tags: (tagsRes && tagsRes.tags) || [],
-          items: (itemsRes && itemsRes.items) || [],
+          items,
         };
       }
       throw err;
@@ -1081,6 +1328,7 @@
     apiRequest,
     checkHealth,
     loginWithAccessToken,
+    mintExtensionSessionFromAccessToken,
     formatAiSummaryResponse,
     runDomAssist,
     isSaveableHttpUrl,
