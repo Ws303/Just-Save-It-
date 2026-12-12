@@ -67,6 +67,7 @@ import {
   canEditMobileItemTitle,
   canPinMobileItem,
   deriveVideoEmbedInfo,
+  extractMobileInstagramProfileHandle,
   formatMobilePlatformLabel,
   formatPostDetailTitleAndDesc,
   formatRemindTimeAndZone,
@@ -1644,6 +1645,7 @@ export default function ItemDetailScreen() {
   const currentStatus = String(item.status || "inbox").toLowerCase();
   const isSeen = currentStatus === "done" || currentStatus === "read";
   const isPrivate = isPrivateOrRestrictedItem(item);
+  const igProfileHandle = extractMobileInstagramProfileHandle(item.canonical_url || item.url);
   const platBadge = formatMobilePlatformLabel(item) || inferMobileDomain(item.url) || "Web";
   const {
     isEngLoading,
@@ -2325,7 +2327,21 @@ export default function ItemDetailScreen() {
               <Text style={styles.privateSheetBtnText}>{tr("เปิดด้วย Safari Sheet", "Open in Safari Sheet")}</Text>
             </Pressable>
           </View>
-        ) : null}
+        ) : (
+          <View style={styles.noPreviewBox}>
+            {igProfileHandle ? (
+              <View style={styles.noPreviewHandlePill}>
+                <Text style={styles.noPreviewHandleText} numberOfLines={1}>
+                  {igProfileHandle}
+                </Text>
+              </View>
+            ) : null}
+            <Text style={styles.noPreviewTitle}>{tr("ไม่มีตัวอย่างลิงก์", "No link preview")}</Text>
+            <Text style={styles.noPreviewSub}>
+              {tr("เปิดลิงก์ต้นฉบับเพื่อดูเนื้อหา", "Open the original link to view")}
+            </Text>
+          </View>
+        )}
 
         {/* Preview Mode Switcher Pill (FIX-02: accessible for all post types below preview box) */}
         <View style={styles.previewModeRow}>
@@ -3763,6 +3779,42 @@ const createStyles = (ink: AppInkPalette, _theme: AppTheme, isDark: boolean) =>
       color: "#FFFFFF",
       fontSize: 13,
       fontWeight: "700",
+    },
+    noPreviewBox: {
+      backgroundColor: ink.lavenderTag,
+      borderRadius: 15,
+      paddingVertical: 24,
+      paddingHorizontal: 16,
+      minHeight: 140,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+    },
+    noPreviewHandlePill: {
+      paddingHorizontal: 10,
+      paddingVertical: 3,
+      borderRadius: 999,
+      backgroundColor: ink.bgCard,
+      borderWidth: 1,
+      borderColor: ink.lavenderBorder,
+      maxWidth: "100%",
+    },
+    noPreviewHandleText: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      color: ink.aiInk,
+    },
+    noPreviewTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: ink.inkPrimary,
+      textAlign: "center",
+    },
+    noPreviewSub: {
+      fontSize: 13,
+      color: ink.inkSecondary,
+      textAlign: "center",
+      lineHeight: 19,
     },
     previewModeRow: {
       flexDirection: "row",

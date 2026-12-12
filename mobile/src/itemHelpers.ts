@@ -709,7 +709,26 @@ const IG_RESERVED_ROOT_PATHS = new Set([
   "legal",
   "developer",
   "directory",
+  "api",
+  "static",
 ]);
+
+export function extractMobileInstagramProfileHandle(rawUrl?: string | null): string {
+  try {
+    const parsed = new URL(String(rawUrl || "").trim());
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "instagram.com" && !host.endsWith(".instagram.com")) return "";
+    const path = parsed.pathname || "/";
+    if (/^\/(?:[^/]+\/)?(?:p|reel|reels|tv|share)\/[A-Za-z0-9_-]+/i.test(path)) return "";
+    const m = path.match(/^\/([A-Za-z0-9._]+)\/?$/);
+    if (!m) return "";
+    const seg = m[1];
+    if (IG_RESERVED_ROOT_PATHS.has(seg.toLowerCase())) return "";
+    return seg.startsWith("@") ? seg : `@${seg}`;
+  } catch {
+    return "";
+  }
+}
 const FB_FEED_PATHS = new Set([
   "",
   "/",

@@ -1917,3 +1917,122 @@ test("Workstream D (S7a/S7c): Chrome Extension i18n runtime, DOM translation, We
   assert.deepEqual(htmlViolations, [], `Found untranslated static Thai text in extension/popup.html:\n${htmlViolations.join("\n")}`);
 });
 
+test("W28 Web IG profile @handle & dead-image no-preview fallback parity (TH & EN)", async () => {
+  const { extractInstagramProfileHandle, renderRichPreviewBox } = await import("../src/screens/links.js");
+  const { mapBackendItemToUi } = await import("../src/services/apiClient.js");
+  const { getLang, setLang } = await import("../src/i18n/index.js");
+
+  // 1. Handle extraction matches backend rules & ignores reserved IG paths
+  assert.equal(
+    extractInstagramProfileHandle("https://www.instagram.com/chumchumgrocery/?igsh=abc"),
+    "@chumchumgrocery",
+  );
+  assert.equal(extractInstagramProfileHandle("https://instagram.com/bunny.shoot.film"), "@bunny.shoot.film");
+  for (const reserved of ["p/C9xyz", "reel/Abc123", "reels/Abc123", "explore", "stories", "direct", "api", "static"]) {
+    assert.equal(extractInstagramProfileHandle(`https://www.instagram.com/${reserved}/`), "");
+  }
+  assert.equal(extractInstagramProfileHandle("https://www.sculpturebangkok.com/"), "");
+
+  const prevLang = getLang();
+  try {
+    setLang("th");
+    const igFallbackTh = renderRichPreviewBox({
+      id: "ig-p-1",
+      url: "https://www.instagram.com/chumchumgrocery/",
+      canonicalUrl: "https://www.instagram.com/chumchumgrocery/",
+      platform: "Instagram",
+      image_url: null,
+      media_items: [],
+      enrich_error: null,
+    });
+    assert.match(igFallbackTh, /@chumchumgrocery/);
+    assert.match(igFallbackTh, /ไม่มีตัวอย่างลิงก์/);
+    assert.doesNotMatch(igFallbackTh, /ไม่สามารถแสดงตัวอย่างได้|Private/);
+
+    const webDeadFallbackTh = renderRichPreviewBox({
+      id: "web-402-1",
+      url: "https://www.sculpturebangkok.com/",
+      platform: "Web",
+      image_url: null,
+      media_items: [],
+      enrich_error: null,
+    });
+    assert.match(webDeadFallbackTh, /ไม่มีตัวอย่างลิงก์/);
+    assert.doesNotMatch(webDeadFallbackTh, /figma-preview-fallback-handle|@/);
+
+    setLang("en");
+    const igFallbackEn = renderRichPreviewBox({
+      id: "ig-p-2",
+      url: "https://www.instagram.com/andyandfine_bkk/",
+      platform: "Instagram",
+      image_url: null,
+      media_items: [],
+      enrich_error: null,
+    });
+    assert.match(igFallbackEn, /@andyandfine_bkk/);
+    assert.match(igFallbackEn, /No link preview/);
+    assert.match(igFallbackEn, /Open the original link to view/);
+  } finally {
+    setLang(prevLang);
+  }
+
+  // 2. mapBackendItemToUi clears enrich_error when refreshed from private_or_restricted -> null
+  const mappedCleared = mapBackendItemToUi({
+    id: "ig-p-refreshed",
+    url: "https://www.instagram.com/chumchumgrocery/",
+    title: "@chumchumgrocery",
+    image_url: null,
+    media_items: [],
+    enrich_error: null,
+  });
+  assert.equal(mappedCleared.enrich_error, null);
+  assert.equal(mappedCleared.previewStatus, "ok");
+  assert.equal(mappedCleared.coverUrl, null);
+
+  // 3. Realtime UPDATE delta clears healed coverUrl, media_items, and enrich_error
+  const { store } = await import("../src/state/store.js");
+  store.resetSeed();
+  store.state.api.mode = "live";
+  store.state.data.user = { ...store.state.data.user, id: "usr-rt-1", isAuthenticated: true };
+  store.state.data.links = [
+    {
+      id: "rt-heal-1",
+      title: "Sculpture Bangkok",
+      url: "https://www.sculpturebangkok.com/",
+      coverUrl: "https://firebasestorage.googleapis.com/dead_402.jpg",
+      media_items: ["https://firebasestorage.googleapis.com/dead_402.jpg"],
+      enrich_error: "private_or_restricted",
+      previewStatus: "private_or_restricted",
+      folderId: null,
+      status: "unread",
+      workflowStatus: "inbox",
+      tags: [],
+    },
+  ];
+  const rtRes = await apiClient.applyRealtimeDelta({
+    deltas: [
+      {
+        table: "items",
+        type: "UPDATE",
+        record: {
+          id: "rt-heal-1",
+          title: "Sculpture Bangkok",
+          url: "https://www.sculpturebangkok.com/",
+          image_url: null,
+          media_items: [],
+          enrich_error: null,
+          folder_id: null,
+          status: "inbox",
+        },
+      },
+    ],
+  });
+  assert.equal(rtRes.ok, true);
+  assert.equal(rtRes.mode, "delta");
+  assert.equal(store.state.data.links[0].coverUrl, null);
+  assert.deepEqual(store.state.data.links[0].media_items, []);
+  assert.equal(store.state.data.links[0].enrich_error, null);
+  assert.equal(store.state.data.links[0].previewStatus, "ok");
+});
+
+

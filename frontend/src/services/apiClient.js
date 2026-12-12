@@ -432,6 +432,7 @@ export function mapBackendItemToUi(item, reminderMap = {}) {
     embed_url: item.embed_url || null,
     embed_type: item.embed_type || "none",
     enrichStatus: item.enrich_status || null,
+    enrich_error: item.enrich_error ?? null,
     previewStatus:
       item.preview_status ||
       item.previewStatus ||
@@ -2502,13 +2503,19 @@ export const apiClient = {
           if (existing) {
             const prevFolderId = existing.folderId ?? null;
             const hasFolderField = "folder_id" in delta.record;
+            const hasImageField = "image_url" in delta.record || "thumbnail_url" in delta.record;
+            const hasMediaItemsField = "media_items" in delta.record;
+            const hasEnrichErrorField = "enrich_error" in delta.record || "preview_status" in delta.record;
             const mapped = mapBackendItemToUi(delta.record);
             Object.assign(existing, {
               ...(hasFolderField ? { folderId: mapped.folderId } : {}),
+              ...(hasEnrichErrorField ? { enrich_error: mapped.enrich_error, previewStatus: mapped.previewStatus } : {}),
               title: mapped.title,
               description: mapped.description,
-              coverUrl: mapped.coverUrl || existing.coverUrl,
-              media_items: mapped.media_items?.length ? mapped.media_items : existing.media_items,
+              coverUrl: hasImageField ? mapped.coverUrl : (mapped.coverUrl || existing.coverUrl),
+              media_items: hasMediaItemsField
+                ? mapped.media_items
+                : (mapped.media_items?.length ? mapped.media_items : existing.media_items),
               embed_url: mapped.embed_url ?? existing.embed_url,
               embed_type: mapped.embed_type || existing.embed_type,
               status: mapped.status,

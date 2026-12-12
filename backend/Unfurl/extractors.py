@@ -102,8 +102,10 @@ _LOGIN_WALL_MARKERS = (
     "log in to facebook",
     "log in or sign up to view",
     "login • instagram",
+    "log in • instagram",
     "เข้าสู่ระบบ facebook",
     "เข้าสู่ระบบ instagram",
+    "เข้าสู่ระบบ • instagram",
     "เข้าสู่ระบบเพื่อดู",
     "you must log in to continue",
 )
@@ -345,7 +347,7 @@ def _extract_author_from_social_url(url: str, platform: str) -> Optional[str]:
     first = segments[0]
     if platform == "tiktok" and first.startswith("@"):
         return first
-    if platform == "instagram" and first.lower() not in ("p", "reel", "reels", "tv", "stories", "explore", "share", "accounts"):
+    if platform == "instagram" and first.lower() not in _IG_RESERVED_ROOT_PATHS:
         return first if first.startswith("@") else f"@{first}"
     if platform == "facebook" and first.lower() not in (
         "watch",
@@ -698,6 +700,8 @@ _IG_RESERVED_ROOT_PATHS = frozenset(
         "legal",
         "developer",
         "directory",
+        "api",
+        "static",
     }
 )
 
@@ -2595,7 +2599,9 @@ async def _extract_meta_social(canon_url: str, url_hash: str, platform: str) -> 
                     embed_url = None
             elif is_login_wall:
                 # Meta bounced server scraper to login wall; scrub junk text.
-                if not embed_url:
+                if platform == "instagram" and is_profile_or_page:
+                    preview_status = "no_media"
+                elif not embed_url:
                     preview_status = "private_or_restricted"
             else:
                 if meta_title and (not title or is_generic_or_noisy_title(title, platform, canon_url)):
@@ -2623,7 +2629,11 @@ async def _extract_meta_social(canon_url: str, url_hash: str, platform: str) -> 
                 platform == "facebook" and "HTTP 400" in err_msg
             ):
                 if not oembed_succeeded:
-                    preview_status = "private_or_restricted"
+                    preview_status = (
+                        "no_media"
+                        if platform == "instagram" and is_profile_or_page
+                        else "private_or_restricted"
+                    )
                     embed_url = None
             elif not oembed_succeeded and not title and not embed_url:
                 raise
@@ -2674,7 +2684,7 @@ async def _extract_meta_social(canon_url: str, url_hash: str, platform: str) -> 
     if platform == "instagram" and (not title or is_generic_or_noisy_title(title, "instagram", canon_url)) and not description:
         ig_url_author = _extract_author_from_social_url(canon_url, "instagram")
         if ig_url_author and preview_status != "private_or_restricted":
-            title = f"Post by {ig_url_author}"
+            title = ig_url_author if is_profile_or_page else f"Post by {ig_url_author}"
 
     if (
         platform == "facebook"

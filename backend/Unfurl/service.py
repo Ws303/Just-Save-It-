@@ -491,8 +491,7 @@ async def enrich_item(
                     storage_uploader=storage_uploader,
                     max_items=MAX_MEDIA_ITEMS,
                 )
-                if cached_media:
-                    cached_cover = cached_media[0]
+                cached_cover = cached_media[0] if cached_media else None
             updates: Dict[str, Any] = {
                 "canonical_url": str(donor.get("canonical_url") or canon_url),
                 "url_hash": dedup_hash,
@@ -718,7 +717,7 @@ async def refresh_item_preview_for_user(
             storage_uploader=storage_uploader,
             max_items=MAX_MEDIA_ITEMS,
         )
-        healed_cover = healed_media[0] if healed_media else existing_cover
+        healed_cover = healed_media[0] if healed_media else None
         media_updates = {
             "image_url": healed_cover,
             "media_items": healed_media,

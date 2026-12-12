@@ -94,6 +94,17 @@ def compress_image_to_webp(
     raise ValueError(f"Unable to compress cover image below {max_bytes} bytes.")
 
 
+PERMANENT_DEAD_IMAGE_STATUSES = frozenset({402, 404, 410})
+
+
+class PermanentImageFetchError(ValueError):
+    """Raised when an image URL returns a permanently dead HTTP status (402/404/410)."""
+
+    def __init__(self, message: str, *, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 def _validate_image_content_type(raw_ct: str) -> None:
     ct = (raw_ct or "").split(";")[0].strip().lower()
     if ct == "image/svg+xml" or ct.startswith("text/"):
@@ -114,6 +125,11 @@ async def download_image_safely(
         timeout_sec=timeout_sec,
     )
     if status_code != 200:
+        if status_code in PERMANENT_DEAD_IMAGE_STATUSES:
+            raise PermanentImageFetchError(
+                f"Image permanently unavailable (HTTP {status_code}).",
+                status_code=status_code,
+            )
         raise ValueError(f"Image fetch failed with HTTP {status_code}.")
 
     content_type = raw_ct.split(";")[0].strip().lower()
@@ -276,6 +292,13 @@ async def process_and_upload_cover(
         uploaded_webp = _upload_bytes(webp_bytes, "image/webp")
         if uploaded_webp:
             return uploaded_webp, True
+    except PermanentImageFetchError as exc:
+        logger.warning(
+            "Cover image permanently unavailable (HTTP %d) for hash=%s; dropping dead URL.",
+            exc.status_code,
+            url_hash,
+        )
+        return None, False
     except Exception as exc:
         logger.warning(
             "Cover WebP processing/upload degraded to external URL for hash=%s: %s",

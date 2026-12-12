@@ -1798,6 +1798,8 @@ async def test_b2_enrich_item_5_images_no_duplicate_cover_and_preserves_done(her
             return httpx.Response(200, headers={"Content-Type": "text/html; charset=utf-8"}, text=html, request=request)
         if str(request.url) == imgs[0]:
             return httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=jpeg_bytes, request=request)
+        if str(request.url) in imgs[1:]:
+            return httpx.Response(503, text="Transient image CDN timeout", request=request)
         return httpx.Response(404, request=request)
 
     hermetic_isolation.set_handler(handler)
@@ -2196,6 +2198,8 @@ async def test_enrich_item_preserves_existing_extension_media_on_empty_or_single
             return httpx.Response(403, text="Forbidden", request=request)
         if str(request.url) == dom_imgs_a[0]:
             return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=jpeg_bytes, request=request)
+        if str(request.url) in dom_imgs_a[1:]:
+            return httpx.Response(503, text="Transient CDN error", request=request)
         return httpx.Response(404, request=request)
 
     hermetic_isolation.set_handler(handler_a)
@@ -2241,6 +2245,8 @@ async def test_enrich_item_preserves_existing_extension_media_on_empty_or_single
             )
         if str(request.url) == og_fb_cover:
             return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=jpeg_bytes, request=request)
+        if str(request.url) in dom_imgs_b[1:] or request.url.path in ("/kept1.jpg", "/kept2.jpg"):
+            return httpx.Response(503, text="Transient CDN error", request=request)
         return httpx.Response(404, request=request)
 
     hermetic_isolation.set_handler(handler_b)
@@ -3055,6 +3061,8 @@ async def test_profile_pages_youtube_community_post_and_tiktok_photo_extraction(
                 ),
                 request=request,
             )
+        if url.startswith("https://i.ytimg.com/"):
+            return httpx.Response(503, text="Transient YT thumb error", request=request)
         return httpx.Response(404, request=request)
 
     hermetic_isolation.set_handler(handler)
@@ -3904,3 +3912,313 @@ async def test_s6_ig_carousel_preserve_on_force_refresh_cache_mirror_and_viewer_
     assert healed["item"]["title"] == "Keep Owner Title"
     assert healed["item"]["description"] == "Keep Owner Description"
     assert all(u.startswith("https://proj.supabase.co/") for u in healed["item"]["media_items"])
+
+
+@pytest.mark.asyncio
+async def test_ig_profile_login_wall_and_403_return_no_media_with_handle_and_keep_strict_private(
+    hermetic_isolation, mock_db, monkeypatch
+):
+    """W26: IG profile login-wall / 401 / 403 -> preview_status=no_media, @handle title, enrich_error=None; strict private & Extension media preserved."""
+    from Unfurl.extractors import _is_instagram_profile_url
+
+    monkeypatch.delenv("META_OEMBED_ACCESS_TOKEN", raising=False)
+    valid_jpeg = make_gradient_noise_jpeg_bytes(900, 900)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        path = request.url.path.rstrip("/") or "/"
+        if host == "www.instagram.com" and path == "/chumchumgrocery":
+            return httpx.Response(
+                302,
+                headers={"location": "https://www.instagram.com/accounts/login/?next=%2Fchumchumgrocery%2F"},
+                request=request,
+            )
+        if host == "www.instagram.com" and path.startswith("/accounts/login"):
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text="<html><head><title>Login • Instagram</title></head><body></body></html>",
+                request=request,
+            )
+        if host == "www.instagram.com" and path == "/bunny.shoot.film":
+            return httpx.Response(403, text="Forbidden", request=request)
+        if host == "www.instagram.com" and path == "/andyandfine_bkk":
+            return httpx.Response(401, text="Unauthorized", request=request)
+        if host == "www.instagram.com" and path == "/strict.private.user":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text="<html><head><title>@strict.private.user</title><meta name='description' content='This account is private'></head></html>",
+                request=request,
+            )
+        if host == "scontent.cdninstagram.com" and path == "/ext_dom_slide1.jpg":
+            return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=valid_jpeg, request=request)
+        return httpx.Response(404, request=request)
+
+    hermetic_isolation.set_handler(handler)
+
+    # Reserved IG paths must never be classified as profile URLs
+    for reserved in ("p", "reel", "reels", "tv", "stories", "explore", "share", "accounts", "direct", "about", "legal", "developer", "api", "static"):
+        assert _is_instagram_profile_url(f"https://www.instagram.com/{reserved}/") is False
+    assert _is_instagram_profile_url("https://www.instagram.com/chumchumgrocery/") is True
+
+    # (a) IG profile redirect to /accounts/login/ -> no_media + @chumchumgrocery
+    res_login = await extract_unfurl_metadata("https://www.instagram.com/chumchumgrocery/")
+    assert res_login.platform == "instagram"
+    assert res_login.preview_status == "no_media"
+    assert res_login.title == "@chumchumgrocery"
+    assert res_login.embed_url is None
+
+    # (b) IG profile HTTP 403 / 401 -> no_media + @handle
+    res_403 = await extract_unfurl_metadata("https://www.instagram.com/bunny.shoot.film/")
+    assert res_403.preview_status == "no_media"
+    assert res_403.title == "@bunny.shoot.film"
+
+    res_401 = await extract_unfurl_metadata("https://www.instagram.com/andyandfine_bkk/")
+    assert res_401.preview_status == "no_media"
+    assert res_401.title == "@andyandfine_bkk"
+
+    # (c) Strictly private IG profile -> stays private_or_restricted
+    res_priv = await extract_unfurl_metadata("https://www.instagram.com/strict.private.user/")
+    assert res_priv.preview_status == "private_or_restricted"
+
+    mock_db.tables["items"].append(
+        {
+            "id": "ig-prof-strict-priv",
+            "owner_id": "usr-w26",
+            "url": "https://www.instagram.com/strict.private.user/",
+            "canonical_url": "https://www.instagram.com/strict.private.user/",
+            "url_hash": compute_url_hash("https://www.instagram.com/strict.private.user/"),
+            "title": "https://www.instagram.com/strict.private.user/",
+            "enrich_status": "pending",
+            "enrich_attempts": 0,
+        }
+    )
+    priv_enriched = await enrich_item(mock_db, "ig-prof-strict-priv")
+    assert priv_enriched["item"]["enrich_error"] == "private_or_restricted"
+
+    # (d) enrich_item preserves custom MCP title vs replaces raw URL title with @handle
+    mock_db.tables["items"].append(
+        {
+            "id": "ig-prof-custom-title",
+            "owner_id": "usr-w26",
+            "url": "https://www.instagram.com/chumchumgrocery/",
+            "canonical_url": "https://www.instagram.com/chumchumgrocery/",
+            "url_hash": compute_url_hash("https://www.instagram.com/chumchumgrocery/"),
+            "title": "ChumChum Grocery (คาเฟ่วินเทจ)",
+            "enrich_status": "pending",
+            "enrich_attempts": 0,
+        }
+    )
+    custom_enriched = await enrich_item(mock_db, "ig-prof-custom-title")
+    assert custom_enriched["item"]["enrich_error"] is None
+    assert custom_enriched["item"]["title"] == "ChumChum Grocery (คาเฟ่วินเทจ)"
+    assert custom_enriched["item"]["image_url"] is None
+
+    mock_db.tables["items"].append(
+        {
+            "id": "ig-prof-raw-title",
+            "owner_id": "usr-w26-b",
+            "url": "https://www.instagram.com/bunny.shoot.film/",
+            "canonical_url": "https://www.instagram.com/bunny.shoot.film/",
+            "url_hash": compute_url_hash("https://www.instagram.com/bunny.shoot.film/"),
+            "title": "https://www.instagram.com/bunny.shoot.film/",
+            "enrich_status": "pending",
+            "enrich_attempts": 0,
+        }
+    )
+    raw_enriched = await enrich_item(mock_db, "ig-prof-raw-title")
+    assert raw_enriched["item"]["enrich_error"] is None
+    assert raw_enriched["item"]["title"] == "@bunny.shoot.film"
+    assert raw_enriched["item"]["image_url"] is None
+
+    # (e) Extension-supplied existing_media is preserved & uploaded to Storage
+    ext_slide = "https://scontent.cdninstagram.com/ext_dom_slide1.jpg"
+    mock_db.tables["items"].append(
+        {
+            "id": "ig-prof-ext-media",
+            "owner_id": "usr-w26-ext",
+            "url": "https://www.instagram.com/andyandfine_bkk/",
+            "canonical_url": "https://www.instagram.com/andyandfine_bkk/",
+            "url_hash": compute_url_hash("https://www.instagram.com/andyandfine_bkk/"),
+            "title": "Andy & Fine BKK",
+            "image_url": ext_slide,
+            "media_items": [ext_slide],
+            "enrich_status": "pending",
+            "enrich_attempts": 0,
+        }
+    )
+    ext_enriched = await enrich_item(mock_db, "ig-prof-ext-media")
+    assert ext_enriched["status"] == "ok"
+    assert ext_enriched["storage_uploaded"] is True
+    assert ext_enriched["item"]["enrich_error"] is None
+    assert len(ext_enriched["item"]["media_items"]) == 1
+    assert ext_enriched["item"]["image_url"].startswith("https://storage.example.com/")
+
+
+@pytest.mark.asyncio
+async def test_permanent_dead_image_402_404_410_dropped_while_500_degrades(hermetic_isolation, mock_db):
+    """W27: 402/404/410 images are dropped cleanly (incl. gallery promotion & force_refresh self-heal), while 401/403/500 keep graceful degrade."""
+    from Unfurl.service import refresh_item_preview_for_user
+    from Unfurl.webp_storage import process_and_upload_media_gallery
+
+    valid_jpeg = make_gradient_noise_jpeg_bytes(900, 600)
+    site_html_with_402 = (
+        "<html><head>"
+        '<meta property="og:title" content="Sculpture Bangkok">'
+        '<meta property="og:image" content="https://firebasestorage.googleapis.com/dead_402.jpg">'
+        "</head></html>"
+    )
+    site_html_no_img = "<html><head><title>Sculpture Bangkok</title></head></html>"
+    current_site_html = {"body": site_html_with_402}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        path = request.url.path
+        if host == "www.sculpturebangkok.com":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=current_site_html["body"],
+                request=request,
+            )
+        if host == "firebasestorage.googleapis.com":
+            if path == "/dead_402.jpg":
+                return httpx.Response(402, text="Payment Required: billing closed", request=request)
+            if path == "/dead_404.jpg":
+                return httpx.Response(404, text="Not Found", request=request)
+            if path == "/dead_410.jpg":
+                return httpx.Response(410, text="Gone", request=request)
+            if path == "/live_slide.jpg":
+                return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=valid_jpeg, request=request)
+            if path == "/hotlink_403.jpg":
+                return httpx.Response(403, text="Forbidden", request=request)
+            if path == "/unauth_401.jpg":
+                return httpx.Response(401, text="Unauthorized", request=request)
+            if path == "/transient_500.jpg":
+                return httpx.Response(500, text="Server Error", request=request)
+        return httpx.Response(404, request=request)
+
+    hermetic_isolation.set_handler(handler)
+    url_hash = compute_url_hash("https://www.sculpturebangkok.com/")
+
+    # 1. process_and_upload_cover drops 402/404/410 -> (None, False)
+    for dead_path in ("dead_402.jpg", "dead_404.jpg", "dead_410.jpg"):
+        res_url, stored = await process_and_upload_cover(
+            f"https://firebasestorage.googleapis.com/{dead_path}",
+            url_hash=url_hash,
+            db=mock_db,
+        )
+        assert res_url is None
+        assert stored is False
+
+    # 2. 401/403/500 keep graceful degrade to external URL
+    for degrade_path in ("hotlink_403.jpg", "unauth_401.jpg", "transient_500.jpg"):
+        ext_u = f"https://firebasestorage.googleapis.com/{degrade_path}"
+        res_url, stored = await process_and_upload_cover(ext_u, url_hash=url_hash, db=mock_db)
+        assert res_url == ext_u
+        assert stored is False
+
+    # 3. Multi-slide gallery drops 402 slide 0 and promotes live 200 slide 1
+    gallery_urls, gallery_uploaded = await process_and_upload_media_gallery(
+        [
+            "https://firebasestorage.googleapis.com/dead_402.jpg",
+            "https://firebasestorage.googleapis.com/live_slide.jpg",
+        ],
+        url_hash=url_hash,
+        db=mock_db,
+    )
+    assert gallery_uploaded is True
+    assert len(gallery_urls) == 1
+    assert gallery_urls[0].startswith("https://storage.example.com/")
+
+    # 4. Initial enrich_item drops 402 og:image -> image_url=None, media_items=[]
+    mock_db.tables["items"].append(
+        {
+            "id": "item-402-initial",
+            "owner_id": "usr-w27",
+            "url": "https://www.sculpturebangkok.com/",
+            "canonical_url": "https://www.sculpturebangkok.com/",
+            "url_hash": url_hash,
+            "title": "https://www.sculpturebangkok.com/",
+            "enrich_status": "pending",
+            "enrich_attempts": 0,
+        }
+    )
+    res_init = await enrich_item(mock_db, "item-402-initial")
+    assert res_init["item"]["title"] == "Sculpture Bangkok"
+    assert res_init["item"]["image_url"] is None
+    assert res_init["item"]["media_items"] == []
+
+    # 5. Existing stale row holding dead 402 URL self-heals on refresh_item_preview_for_user (force_refresh=True)
+    dead_url = "https://firebasestorage.googleapis.com/dead_402.jpg"
+    mock_db.tables["items"].append(
+        {
+            "id": "item-402-stale",
+            "owner_id": "usr-w27",
+            "url": "https://www.sculpturebangkok.com/",
+            "canonical_url": "https://www.sculpturebangkok.com/",
+            "url_hash": url_hash,
+            "title": "Sculpture Bangkok",
+            "image_url": dead_url,
+            "media_items": [dead_url],
+            "enrich_status": "unfurled",
+            "enrich_attempts": 1,
+        }
+    )
+    healed = await refresh_item_preview_for_user(mock_db, "usr-w27", "item-402-stale", preserve_title=True)
+    assert healed["status"] == "ok"
+    assert healed["item"]["image_url"] is None
+    assert healed["item"]["media_items"] == []
+
+    # Even if site later removes og:image completely, stale DB dead 402 URL still clears on force_refresh=True
+    current_site_html["body"] = site_html_no_img
+    mock_db.tables["items"].append(
+        {
+            "id": "item-402-stale-no-og",
+            "owner_id": "usr-w27",
+            "url": "https://www.sculpturebangkok.com/",
+            "canonical_url": "https://www.sculpturebangkok.com/",
+            "url_hash": url_hash,
+            "title": "Sculpture Bangkok",
+            "image_url": dead_url,
+            "media_items": [dead_url],
+            "enrich_status": "unfurled",
+            "enrich_attempts": 1,
+        }
+    )
+    healed_no_og = await refresh_item_preview_for_user(
+        mock_db, "usr-w27", "item-402-stale-no-og", preserve_title=True
+    )
+    assert healed_no_og["item"]["image_url"] is None
+    assert healed_no_og["item"]["media_items"] == []
+
+    # 6. Shared-folder viewer refresh_item_preview_for_user(preserve_title=True) also clears dead 402 image without mutating title/description
+    current_site_html["body"] = site_html_with_402
+    mock_db.tables["folders"].append({"id": "fld-w27-sh", "owner_id": "usr-w27-owner", "name": "Shared W27"})
+    mock_db.tables["folder_members"].append(
+        {"folder_id": "fld-w27-sh", "user_id": "usr-w27-viewer", "role": "viewer"}
+    )
+    mock_db.tables["items"].append(
+        {
+            "id": "item-402-viewer-heal",
+            "owner_id": "usr-w27-owner",
+            "folder_id": "fld-w27-sh",
+            "url": "https://www.sculpturebangkok.com/",
+            "canonical_url": "https://www.sculpturebangkok.com/",
+            "url_hash": url_hash,
+            "title": "Owner Kept Title",
+            "description": "Owner Kept Description",
+            "image_url": dead_url,
+            "media_items": [dead_url],
+            "enrich_status": "unfurled",
+        }
+    )
+    viewer_healed = await refresh_item_preview_for_user(
+        mock_db, "usr-w27-viewer", "item-402-viewer-heal", preserve_title=True
+    )
+    assert viewer_healed["item"]["image_url"] is None
+    assert viewer_healed["item"]["media_items"] == []
+    assert viewer_healed["item"]["title"] == "Owner Kept Title"
+    assert viewer_healed["item"]["description"] == "Owner Kept Description"
+

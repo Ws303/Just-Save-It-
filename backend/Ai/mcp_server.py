@@ -337,7 +337,10 @@ def create_item(
     is_pinned: Optional[bool] = None,
     enrich: bool = True,
 ) -> Dict[str, Any]:
-    """Create and save a new separate item into the library with note, folder, tags, pin/favorite, and auto-unfurl."""
+    """Create and save a new separate item into the library with note, folder, tags, pin/favorite, and auto-unfurl.
+
+    For Instagram links, prefer a post or reel URL (`/p/` or `/reel/`) over a profile URL when a preview image is desired.
+    """
     user_id = get_authenticated_user_id()
     db = get_active_db()
 

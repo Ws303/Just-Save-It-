@@ -70,6 +70,7 @@ const {
   MOBILE_CONTENT_TYPE_FILTERS,
   MOBILE_PLATFORM_FILTERS,
   buildMcpClientConfigJson,
+  extractMobileInstagramProfileHandle,
   filterMobileLinkItems,
   isOwnedWatchLaterFolder,
   matchesContentTypeFilter,
@@ -4644,5 +4645,28 @@ test("Invite deep-link route, pending token resume, and separated Android App Li
   const schemes = (autoVerifyFilters[0].data || []).map((d) => d.scheme);
   assert.deepEqual(schemes, ["https"], "autoVerify intentFilter must only declare https scheme (not custom sharely scheme)");
 });
+
+test("W28 Mobile IG profile handle extraction & no-preview fallback card parity", () => {
+  assert.equal(
+    extractMobileInstagramProfileHandle("https://www.instagram.com/chumchumgrocery/?igsh=123"),
+    "@chumchumgrocery",
+  );
+  assert.equal(extractMobileInstagramProfileHandle("https://instagram.com/bunny.shoot.film"), "@bunny.shoot.film");
+  for (const reserved of ["p/C9xyz", "reel/Abc123", "reels/Abc123", "explore", "stories", "direct", "api", "static"]) {
+    assert.equal(extractMobileInstagramProfileHandle(`https://www.instagram.com/${reserved}/`), "");
+  }
+  assert.equal(extractMobileInstagramProfileHandle("https://www.sculpturebangkok.com/"), "");
+  assert.equal(extractMobileInstagramProfileHandle(null), "");
+
+  const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const itemDetailSrc = readFileSync(resolve(mobileRoot, "app", "item", "[id].tsx"), "utf8");
+  assert.match(itemDetailSrc, /extractMobileInstagramProfileHandle/);
+  assert.match(itemDetailSrc, /noPreviewBox/);
+  assert.match(itemDetailSrc, /noPreviewHandlePill/);
+  assert.match(itemDetailSrc, /ไม่มีตัวอย่างลิงก์/);
+  assert.match(itemDetailSrc, /No link preview/);
+  assert.doesNotMatch(itemDetailSrc, /FIGMA_INK\./);
+});
+
 
 

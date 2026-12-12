@@ -3886,6 +3886,22 @@ a {
   color: var(--ink-private);
 }
 
+.figma-preview-fallback-handle {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-lavender);
+  color: var(--ink-ai);
+  font-size: 12.5px;
+  font-weight: 700;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .figma-preview-fallback-title {
   margin: 0;
   font-size: 14px;
