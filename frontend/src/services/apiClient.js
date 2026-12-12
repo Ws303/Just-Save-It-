@@ -52,6 +52,7 @@ let _refreshInFlightPromise = null;
 let _refreshInFlightContextKey = "";
 let _hydrateInFlightPromise = null;
 let _hydrateInFlightContextKey = "";
+let _hydrateReqSeq = 0;
 
 function getAuthContextKey() {
   const gen = Number(store.state.api?.authGeneration || 0);
@@ -221,8 +222,23 @@ function applyWorkspacePayload({ meData = null, folders = null, itemRows = null,
   }
 
   if (Array.isArray(folders)) {
-    store.state.data.folders = folders.map(mapBackendFolder);
-    if (!store.state.data.folders.some((f) => f.id === store.state.ui.activeFolderId)) {
+    const prevById = new Map((store.state.data.folders || []).map((f) => [f.id, f]));
+    store.state.data.folders = folders.map((rawFolder, idx) => {
+      const mapped = mapBackendFolder(rawFolder, idx);
+      const prev = prevById.get(mapped.id);
+      if (prev) {
+        if (!mapped.inviteUrl && prev.inviteUrl) mapped.inviteUrl = prev.inviteUrl;
+        if (prev.inviteSlug && prev.inviteSlug !== String(mapped.id || "").slice(0, 8)) {
+          mapped.inviteSlug = prev.inviteSlug;
+        }
+      }
+      return mapped;
+    });
+    const activeFid = store.state.ui.activeFolderId;
+    if (
+      activeFid !== "__watch_later__" &&
+      !store.state.data.folders.some((f) => f.id === activeFid)
+    ) {
       store.state.ui.activeFolderId = store.state.data.folders[0]?.id || null;
     }
   }
@@ -2234,7 +2250,7 @@ export const apiClient = {
     return res;
   },
 
-  async hydrateWorkspace() {
+  async hydrateWorkspace({ force = false } = {}) {
     if (store.state.api.mode !== "live") return { ok: true, hydrated: false };
     const isAuthenticatedLive = Boolean(store.state.api.bearerToken);
     if (!isAuthenticatedLive) {
@@ -2242,15 +2258,17 @@ export const apiClient = {
     }
 
     const startKey = getAuthContextKey();
-    const cached = loadWorkspaceCache(resolveCacheUserId());
-    if (cached) {
-      applyWorkspaceCacheSnapshot(cached);
+    if (!force) {
+      const cached = loadWorkspaceCache(resolveCacheUserId());
+      if (cached) {
+        applyWorkspaceCacheSnapshot(cached);
+      }
+      if (_hydrateInFlightPromise && _hydrateInFlightContextKey === startKey) {
+        return _hydrateInFlightPromise;
+      }
     }
 
-    if (_hydrateInFlightPromise && _hydrateInFlightContextKey === startKey) {
-      return _hydrateInFlightPromise;
-    }
-
+    const reqSeq = (_hydrateReqSeq += 1);
     const task = (async () => {
       try {
         const wsRes = await dispatchRequest({
@@ -2311,7 +2329,11 @@ export const apiClient = {
             if (batch.length === 0 || added === 0 || !candidateCursor || candidateCursor === nextCursor) break;
             nextCursor = candidateCursor;
           }
-          if (!store.state.data.user?.isAuthenticated || !isAuthContextCurrent(startKey)) {
+          if (
+            reqSeq !== _hydrateReqSeq ||
+            !store.state.data.user?.isAuthenticated ||
+            !isAuthContextCurrent(startKey)
+          ) {
             return { ok: false, hydrated: false, stale: true };
           }
           applyWorkspacePayload({
@@ -2424,7 +2446,11 @@ export const apiClient = {
           }
         }
 
-        if (!store.state.data.user?.isAuthenticated || !isAuthContextCurrent(startKey)) {
+        if (
+          reqSeq !== _hydrateReqSeq ||
+          !store.state.data.user?.isAuthenticated ||
+          !isAuthContextCurrent(startKey)
+        ) {
           return { ok: false, hydrated: false, stale: true };
         }
 
@@ -2558,13 +2584,14 @@ export const apiClient = {
     return this.hydrateWorkspace();
   },
 
-  async previewInvite(token) {
+  async previewInvite(token, { _retriesLeft = 2 } = {}) {
     const cleanToken = String(token || "").trim();
     if (!cleanToken) return { ok: false, status: 400, error: pickLang("ไม่พบ Invite Token", "Invite token not found") };
-    return dispatchRequest({
+    const res = await dispatchRequest({
       method: "GET",
       path: `/api/invites/${encodeURIComponent(cleanToken)}`,
       body: null,
+      skipAuthRefresh: true,
       skipUnauthRedirect: true,
       mockHandler: () => {
         const matched = store.state.data.folders.find((f) => f.inviteSlug === cleanToken || f.id === cleanToken) || store.state.data.folders[0];
@@ -2585,6 +2612,10 @@ export const apiClient = {
         };
       },
     });
+    if (res?.stale && _retriesLeft > 0) {
+      return this.previewInvite(cleanToken, { _retriesLeft: _retriesLeft - 1 });
+    }
+    return res;
   },
 
   async acceptInvite(tokenOrFolderId) {
@@ -2605,12 +2636,15 @@ export const apiClient = {
       return null;
     }
     if (store.state.api.mode === "live" && store.state.api.bearerToken) {
-      await this.hydrateWorkspace();
+      await this.hydrateWorkspace({ force: true });
       if (!isAuthContextCurrent(startKey)) {
         return null;
       }
       const joinedId = res.data?.folder_id || res.data?.joined_folder || folder?.id;
-      const hydratedFolder = getFolderById(joinedId) || store.state.data.folders[0] || { id: joinedId, name: pickLang("โฟลเดอร์ที่เข้าร่วม", "Joined folder") };
+      const hydratedFolder = getFolderById(joinedId) || {
+        id: joinedId,
+        name: store.state.ui.invitePreview?.folder_name || pickLang("โฟลเดอร์ที่เข้าร่วม", "Joined folder"),
+      };
       return hydratedFolder;
     }
     if (folder) {

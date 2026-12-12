@@ -1631,6 +1631,65 @@ export async function removeFolderMember(
   );
 }
 
+export interface FolderInvitePreview {
+  token: string;
+  valid: boolean;
+  reason?: string | null;
+  folder_id?: string;
+  folder_name?: string;
+  folder_emoji?: string;
+  folder_cover_url?: string | null;
+  role?: "viewer" | "editor" | string;
+  inviter_name?: string;
+  item_count?: number;
+  member_count?: number;
+  expires_at?: string | null;
+  never_expires?: boolean;
+  max_uses?: number | null;
+  use_count?: number;
+}
+
+export async function previewFolderInvite(token: string): Promise<ApiResult<FolderInvitePreview>> {
+  const cleanToken = String(token || "").trim();
+  if (!cleanToken) {
+    return {
+      ok: false,
+      status: 400,
+      data: null,
+      error: _apiTr("ไม่พบรหัสคำเชิญ", "Invite token not found"),
+    };
+  }
+  try {
+    const resp = await fetch(`${API_BASE}/api/invites/${encodeURIComponent(cleanToken)}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    const text = await resp.text();
+    let parsed: unknown = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = null;
+    }
+    const parsedObj = parsed && typeof parsed === "object" ? (parsed as JsonRecord) : null;
+    if (!resp.ok || !parsedObj) {
+      const detail =
+        parsedObj && typeof parsedObj.detail === "string"
+          ? String(parsedObj.detail)
+          : _apiTr("ไม่พบลิงก์คำเชิญนี้หรือลิงก์หมดอายุแล้ว", "This invite link is invalid or has expired");
+      return { ok: false, status: resp.status, data: null, error: detail };
+    }
+    return { ok: true, status: resp.status, data: parsedObj as unknown as FolderInvitePreview };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: getErrorMessage(err, _apiTr("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้", "Unable to reach server")),
+    };
+  }
+}
+
 export async function acceptFolderInvite(token: string): Promise<ApiResult<JsonRecord>> {
   return apiFetch<JsonRecord>(`/api/invites/${encodeURIComponent(token.trim())}/accept`, {
     method: "POST",

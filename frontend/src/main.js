@@ -43,6 +43,7 @@ if (typeof document !== "undefined") {
 }
 import { renderPostMenuAndDialog } from "./screens/common.js";
 import {
+  buildInviteNativeAppUrls,
   renderLoginScreen,
   renderEmailLoginScreen,
   renderCheckEmailScreen,
@@ -929,6 +930,99 @@ function loadPendingInvite() {
   }
 }
 
+let _invitePreviewReqSeq = 0;
+
+function loadInvitePreviewForToken(rawToken) {
+  const cleanToken = String(rawToken || "").trim();
+  if (!cleanToken) return Promise.resolve(null);
+  const seq = (_invitePreviewReqSeq += 1);
+  store.state.ui.invitePreviewLoading = true;
+  store.state.ui.invitePreviewError = "";
+  store.state.ui.invitePreview = null;
+  store.emit();
+
+  return apiClient
+    .previewInvite(cleanToken)
+    .then((res) => {
+      if (seq !== _invitePreviewReqSeq || String(store.state.ui.pendingInviteToken || "").trim() !== cleanToken) {
+        return res;
+      }
+      store.state.ui.invitePreviewLoading = false;
+      if (res?.ok && res.data) {
+        store.state.ui.invitePreview = res.data;
+        store.state.ui.invitePreviewError = "";
+        if (res.data.valid === false) {
+          savePendingInvite(null);
+        }
+      } else {
+        store.state.ui.invitePreview = null;
+        store.state.ui.invitePreviewError =
+          res?.error || pickLang("ไม่พบลิงก์คำเชิญนี้หรือลิงก์หมดอายุแล้ว", "This invite link is invalid or has expired");
+        if (res?.status === 404 || res?.status === 410) {
+          savePendingInvite(null);
+        }
+      }
+      store.emit();
+      return res;
+    })
+    .catch(() => {
+      if (seq !== _invitePreviewReqSeq || String(store.state.ui.pendingInviteToken || "").trim() !== cleanToken) {
+        return null;
+      }
+      store.state.ui.invitePreviewLoading = false;
+      store.state.ui.invitePreview = null;
+      store.state.ui.invitePreviewError = pickLang(
+        "ไม่สามารถโหลดรายละเอียดคำเชิญได้ กรุณาลองใหม่อีกครั้ง",
+        "Could not load invite details. Please try again."
+      );
+      store.emit();
+      return null;
+    });
+}
+
+function openInviteInNativeApp(rawToken, { autoAttempt = false } = {}) {
+  const cleanToken = String(rawToken || "").trim();
+  if (!cleanToken || typeof window === "undefined") return false;
+  const ua = String(navigator?.userAgent || "");
+  const isAndroid = /\bAndroid\b/i.test(ua);
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const { customSchemeUrl, androidIntentUrl } = buildInviteNativeAppUrls(cleanToken, window.location.href);
+
+  if (isAndroid && androidIntentUrl) {
+    window.location.href = androidIntentUrl;
+    return true;
+  }
+  if (isIos && customSchemeUrl && !autoAttempt) {
+    window.location.href = customSchemeUrl;
+    return true;
+  }
+  if (!autoAttempt) {
+    store.showToast(
+      pickLang(
+        "เปิดลิงก์นี้บนมือถือ Android หรือ iOS เพื่อเข้าผ่านแอป Sherlink",
+        "Open this link on Android or iOS to launch the Sherlink app"
+      )
+    );
+  }
+  return false;
+}
+
+function cleanInvitePathFromHistory() {
+  if (typeof window === "undefined" || !window.history?.replaceState) return;
+  try {
+    const cleanUrl = new URL(window.location.href);
+    const hadInvitePath = /^\/invite\/[^/?#]+/i.test(cleanUrl.pathname);
+    const hadInviteParam = cleanUrl.searchParams.has("invite") || cleanUrl.searchParams.has("web");
+    if (hadInvitePath || hadInviteParam) {
+      if (hadInvitePath) cleanUrl.pathname = "/";
+      cleanUrl.searchParams.delete("invite");
+      cleanUrl.searchParams.delete("role");
+      cleanUrl.searchParams.delete("web");
+      window.history.replaceState({}, "", cleanUrl.toString());
+    }
+  } catch {}
+}
+
 function completePostAuthNavigation(fallbackScreen = "home") {
   if (store.state.api.mode === "live") {
     apiClient.hydrateWorkspace().catch(() => {});
@@ -938,6 +1032,9 @@ function completePostAuthNavigation(fallbackScreen = "home") {
   store.state.ui.postAuthRedirect = null;
   if (store.state.ui.authContext === "invite" || store.state.ui.pendingInviteToken) {
     store.navigate("inviteLanding", { viewportMode: activeVp, allowGuestSwitch: true });
+    if (store.state.ui.pendingInviteToken && !store.state.ui.invitePreview && !store.state.ui.invitePreviewLoading) {
+      void loadInvitePreviewForToken(store.state.ui.pendingInviteToken);
+    }
     return;
   }
   const pendingMcpId = store.state.ui.mcpOAuthPendingId || loadPendingMcpOAuthId();
@@ -2186,6 +2283,10 @@ appEl.addEventListener("click", async (e) => {
     }
     return;
   }
+  if (d.openInviteInApp) {
+    openInviteInNativeApp(d.openInviteInApp, { autoAttempt: false });
+    return;
+  }
   if (d.acceptInvite) {
     const tokenOrFolder = ui.pendingInviteToken || d.acceptInvite;
     if (!hasValidSession(store.state) && store.state.api.mode === "live") {
@@ -2217,8 +2318,11 @@ appEl.addEventListener("click", async (e) => {
     }
     ui.pendingInviteToken = null;
     ui.invitePreview = null;
+    ui.invitePreviewLoading = false;
+    ui.invitePreviewError = "";
     ui.authContext = "app";
     savePendingInvite(null);
+    cleanInvitePathFromHistory();
     store.navigate("folderDetail", {
       activeFolderId: joined.id || d.acceptInvite,
       viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
@@ -2879,6 +2983,10 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.previewRecipientInvite) {
+    ui.pendingInviteToken = "";
+    ui.invitePreview = null;
+    ui.invitePreviewLoading = false;
+    ui.invitePreviewError = "";
     store.navigate("inviteLanding", { inviteFolderId: d.previewRecipientInvite });
     return;
   }
@@ -3855,18 +3963,23 @@ if (typeof navigator !== "undefined" && navigator.serviceWorker?.addEventListene
 }
 
 if (bootParams.inviteToken) {
-  apiClient
-    .previewInvite(bootParams.inviteToken)
-    .then((res) => {
-      if (res?.ok && res.data) {
-        store.state.ui.invitePreview = res.data;
-        if (res.data.valid === false) {
-          savePendingInvite(null);
+  void loadInvitePreviewForToken(bootParams.inviteToken);
+  if (typeof window !== "undefined" && !bootParams.oauthCode) {
+    try {
+      const curUrl = new URL(window.location.href);
+      const isWebFallback = curUrl.searchParams.get("web") === "1";
+      const hasOAuthHash = /(?:access_token|refresh_token|error)=/i.test(curUrl.hash || "");
+      const handoffKey = `sherlink_app_handoff_v1:${bootParams.inviteToken}`;
+      const alreadyAttempted = typeof sessionStorage !== "undefined" && sessionStorage.getItem(handoffKey) === "1";
+      if (!isWebFallback && !hasOAuthHash && !alreadyAttempted && !isQaModeEnabled()) {
+        const ua = String(navigator?.userAgent || "");
+        if (/\bAndroid\b/i.test(ua)) {
+          if (typeof sessionStorage !== "undefined") sessionStorage.setItem(handoffKey, "1");
+          openInviteInNativeApp(bootParams.inviteToken, { autoAttempt: true });
         }
-        store.emit();
       }
-    })
-    .catch(() => {});
+    } catch {}
+  }
 }
 
 // Hydrate health and live backend workspace cleanly in background

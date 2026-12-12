@@ -25,6 +25,7 @@ OAUTH_REQUEST_TTL_SECONDS = 600
 OAUTH_CODE_TTL_SECONDS = 60
 OAUTH_ACCESS_TTL_SECONDS = 3600
 OAUTH_REFRESH_TTL_SECONDS = 30 * 24 * 3600
+MAX_OAUTH_STATE_LENGTH = 4096
 
 DEFAULT_SCOPE = "mcp:tools"
 ALLOWED_SCOPES = frozenset({"mcp:tools", "offline_access"})
@@ -252,8 +253,8 @@ def normalize_mcp_resource(resource: Optional[str], api_origin: str) -> str:
         raise ValueError("Resource URI does not match this MCP server origin.")
 
     path = (raw_parsed.path or "").rstrip("/")
-    if path not in ("/mcp", "/mcp/sse"):
-        raise ValueError("Resource URI path must be /mcp or /mcp/sse.")
+    if path not in ("", "/mcp", "/mcp/sse"):
+        raise ValueError("Resource URI path must be /, /mcp, or /mcp/sse.")
 
     return canonical
 

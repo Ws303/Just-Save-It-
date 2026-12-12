@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import * as Linking from "expo-linking";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { completeOAuthWithTokens, exchangeOAuthCode } from "../src/api";
-import { parseOAuthCallbackUrl } from "../src/shareIntent";
+import { getPendingInviteToken, parseOAuthCallbackUrl } from "../src/shareIntent";
 import { loadSession, recordAuthDebugEvent } from "../src/storage";
 import { useI18n } from "../src/useI18n";
 
@@ -27,6 +27,11 @@ export default function AuthCallbackScreen() {
   useEffect(() => {
     let active = true;
 
+    const postAuthTarget = () => {
+      const pendingInvite = getPendingInviteToken();
+      return pendingInvite ? (`/invite/${encodeURIComponent(pendingInvite)}` as const) : ("/(tabs)" as const);
+    };
+
     async function finishAuth() {
       if (handledRef.current) return;
 
@@ -46,7 +51,7 @@ export default function AuthCallbackScreen() {
         const existing = await loadSession().catch(() => null);
         if (!active) return;
         if (existing?.access_token) {
-          router.replace("/(tabs)");
+          router.replace(postAuthTarget());
         } else {
           router.replace({ pathname: "/login", params: { oauthError: error } });
         }
@@ -60,11 +65,11 @@ export default function AuthCallbackScreen() {
         const res = await completeOAuthWithTokens(accessToken, refreshToken);
         if (!active) return;
         if (res.ok) {
-          router.replace("/(tabs)");
+          router.replace(postAuthTarget());
         } else {
           const existing = await loadSession().catch(() => null);
           if (existing?.access_token) {
-            router.replace("/(tabs)");
+            router.replace(postAuthTarget());
           } else {
             router.replace({
               pathname: "/login",
@@ -84,11 +89,11 @@ export default function AuthCallbackScreen() {
         const res = await exchangeOAuthCode(code);
         if (!active) return;
         if (res.ok) {
-          router.replace("/(tabs)");
+          router.replace(postAuthTarget());
         } else {
           const existing = await loadSession().catch(() => null);
           if (existing?.access_token) {
-            router.replace("/(tabs)");
+            router.replace(postAuthTarget());
           } else {
             router.replace({
               pathname: "/login",
@@ -104,7 +109,7 @@ export default function AuthCallbackScreen() {
       const existing = await loadSession().catch(() => null);
       if (existing?.access_token) {
         handledRef.current = true;
-        if (active) router.replace("/(tabs)");
+        if (active) router.replace(postAuthTarget());
         return;
       }
 
@@ -119,7 +124,7 @@ export default function AuthCallbackScreen() {
           if (!active || handledRef.current) return;
           if (sess?.access_token) {
             handledRef.current = true;
-            router.replace("/(tabs)");
+            router.replace(postAuthTarget());
           } else {
             setErrorText(
               tr(

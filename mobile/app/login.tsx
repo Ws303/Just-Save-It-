@@ -31,7 +31,12 @@ import { ShareSheetLoginModal } from "../src/components/ShareSheetLoginModal";
 import type { AppInkPalette, AppTheme } from "../src/figmaTheme";
 import { useAppColors } from "../src/useAppColors";
 import { useI18n } from "../src/useI18n";
-import { parseOAuthCallbackUrl, setShareSheetLoginFlowActive } from "../src/shareIntent";
+import {
+  getPendingInviteToken,
+  parseOAuthCallbackUrl,
+  setPendingInviteToken,
+  setShareSheetLoginFlowActive,
+} from "../src/shareIntent";
 import {
   getDebugBannerEnabled,
   loadSession,
@@ -47,11 +52,27 @@ type AuthViewMode = "landing" | "email" | "signup" | "forgot";
 export default function LoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { oauthError, sharedUrl, sharedTitle } = useLocalSearchParams<{
+  const { oauthError, sharedUrl, sharedTitle, inviteToken } = useLocalSearchParams<{
     oauthError?: string;
     sharedUrl?: string;
     sharedTitle?: string;
+    inviteToken?: string;
   }>();
+  const pendingInviteToken = typeof inviteToken === "string" ? inviteToken.trim() : "";
+  useEffect(() => {
+    if (pendingInviteToken) {
+      setPendingInviteToken(pendingInviteToken);
+    }
+  }, [pendingInviteToken]);
+
+  const navigateAfterLogin = () => {
+    const resolvedInvite = pendingInviteToken || getPendingInviteToken();
+    if (resolvedInvite) {
+      router.replace(`/invite/${encodeURIComponent(resolvedInvite)}`);
+    } else {
+      router.replace("/(tabs)");
+    }
+  };
   const [shareDismissed, setShareDismissed] = useState(false);
   const { ink, theme, isDark } = useAppColors();
   const { lang, setLang, t, tr } = useI18n();
@@ -174,7 +195,7 @@ export default function LoginScreen() {
         return;
       }
       if (typeof res.data?.access_token === "string" && res.data.access_token.trim().length > 0) {
-        router.replace("/(tabs)");
+        navigateAfterLogin();
       } else {
         Alert.alert(
           tr("สมัครสมาชิกสำเร็จ", "Sign-up successful"),
@@ -195,7 +216,7 @@ export default function LoginScreen() {
       setErrorText(res.error || tr("เข้าสู่ระบบไม่สำเร็จ", "Sign-in failed"));
       return;
     }
-    router.replace("/(tabs)");
+    navigateAfterLogin();
   }
 
   async function handleGoogleLogin() {
@@ -224,7 +245,7 @@ export default function LoginScreen() {
           if (!mountedRef.current) return;
           setBusy(false);
           if (res.ok) {
-            router.replace("/(tabs)");
+            navigateAfterLogin();
           } else {
             setErrorText(res.error || tr("บันทึกเซสชัน Google ไม่สำเร็จ", "Failed to save Google session"));
           }
@@ -235,7 +256,7 @@ export default function LoginScreen() {
           if (!mountedRef.current) return;
           setBusy(false);
           if (res.ok) {
-            router.replace("/(tabs)");
+            navigateAfterLogin();
           } else {
             setErrorText(res.error || tr("แลกรหัสเข้าสู่ระบบ Google ไม่สำเร็จ (PKCE)", "Failed to exchange Google sign-in code (PKCE)"));
           }
@@ -255,7 +276,7 @@ export default function LoginScreen() {
         if (!mountedRef.current) return;
         if (existing?.access_token) {
           setBusy(false);
-          router.replace("/(tabs)");
+          navigateAfterLogin();
           return;
         }
         if (!isOAuthExchangeInFlight() && i >= 1) {

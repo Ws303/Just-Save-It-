@@ -843,7 +843,7 @@ def test_oauth_basic_auth_json_body_expiry_deleted_user_and_uuid_guards(oauth_db
                 "redirect_uri": redirect_uri,
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
-                "state": "x" * 513,
+                "state": "x" * 4097,
             },
             follow_redirects=False,
         )
@@ -1122,3 +1122,90 @@ def test_mcp_root_endpoint_avoids_redirect_behind_render_host(oauth_db):
         )
         assert auth_resp.status_code == 200
         assert auth_resp.json()["result"]["serverInfo"]["name"] == "Sherlink MCP Server"
+
+
+def test_oauth_authorize_accepts_long_gemini_state_and_rejects_oversized(oauth_db):
+    user_id = "11111111-1111-4111-8111-111111111109"
+    oauth_db.tables["profiles"].append({"id": user_id})
+
+    redirect_uri = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test"
+    _, challenge = _pkce_pair()
+    long_state = "g_" + ("A" * 1600)
+    max_state = "m_" + ("B" * 4094)
+    too_long_state = "x" * 4097
+
+    with TestClient(app) as client:
+        reg = client.post(
+            "/oauth/register",
+            json={
+                "client_name": "Google",
+                "redirect_uris": [redirect_uri],
+                "token_endpoint_auth_method": "client_secret_post",
+                "grant_types": ["authorization_code", "refresh_token"],
+            },
+        )
+        assert reg.status_code == 201
+        cid = reg.json()["client_id"]
+
+        # 1. Long Google/Gemini-style state (1602 chars) + root-origin resource succeeds
+        auth_ok = client.get(
+            "/oauth/authorize",
+            params={
+                "response_type": "code",
+                "client_id": cid,
+                "redirect_uri": redirect_uri,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": long_state,
+                "resource": "http://testserver",
+            },
+            follow_redirects=False,
+        )
+        assert auth_ok.status_code == 302
+        consent_loc = auth_ok.headers["location"]
+        req_id = urllib.parse.parse_qs(urllib.parse.urlsplit(consent_loc).query)["mcp_oauth"][0]
+
+        app.dependency_overrides[get_current_user_id] = lambda: user_id
+        try:
+            dec = client.post(
+                "/oauth/authorize/decision",
+                json={"request_id": req_id, "approved": True},
+            )
+            assert dec.status_code == 200
+            cb_qs = urllib.parse.parse_qs(urllib.parse.urlsplit(dec.json()["redirect_url"]).query)
+            assert cb_qs["state"][0] == long_state
+            assert cb_qs["code"][0].startswith("jsi_oc_")
+        finally:
+            app.dependency_overrides.pop(get_current_user_id, None)
+
+        # 2. Exact 4096-char boundary succeeds
+        auth_boundary = client.get(
+            "/oauth/authorize",
+            params={
+                "response_type": "code",
+                "client_id": cid,
+                "redirect_uri": redirect_uri,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": max_state,
+            },
+            follow_redirects=False,
+        )
+        assert auth_boundary.status_code == 302
+
+        # 3. 4097 chars (> MAX_OAUTH_STATE_LENGTH) is rejected cleanly
+        auth_too_long = client.get(
+            "/oauth/authorize",
+            params={
+                "response_type": "code",
+                "client_id": cid,
+                "redirect_uri": redirect_uri,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": too_long_state,
+            },
+            follow_redirects=False,
+        )
+        assert auth_too_long.status_code == 400
+        assert auth_too_long.json()["error"] == "invalid_request"
+        assert "state" in auth_too_long.json()["error_description"].lower()

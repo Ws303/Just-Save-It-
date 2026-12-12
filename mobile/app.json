@@ -16,7 +16,10 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.woraset.justsaveit"
+      "bundleIdentifier": "com.woraset.justsaveit",
+      "associatedDomains": [
+        "applinks:just-save-it-web.onrender.com"
+      ]
     },
     "android": {
       "package": "com.woraset.justsaveit",
@@ -40,9 +43,6 @@
           "action": "VIEW",
           "autoVerify": true,
           "data": [
-            {
-              "scheme": "sharely"
-            },
             {
               "scheme": "https",
               "host": "just-save-it-web.onrender.com",

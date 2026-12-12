@@ -474,28 +474,58 @@ function formatInviteMetaSummary(preview) {
   return parts.join(" · ");
 }
 
+export function buildInviteNativeAppUrls(token, currentHref = "") {
+  const cleanToken = String(token || "").trim();
+  if (!cleanToken) return { customSchemeUrl: "", androidIntentUrl: "", fallbackWebUrl: "" };
+  const encodedToken = encodeURIComponent(cleanToken);
+  const customSchemeUrl = `sharely://invite/${encodedToken}`;
+  let fallbackWebUrl = `https://just-save-it-web.onrender.com/invite/${encodedToken}?web=1`;
+  if (currentHref) {
+    try {
+      const parsed = new URL(currentHref);
+      parsed.searchParams.set("web", "1");
+      fallbackWebUrl = parsed.toString();
+    } catch {}
+  }
+  const androidIntentUrl = `intent://invite/${encodedToken}#Intent;scheme=sharely;package=com.woraset.justsaveit;S.browser_fallback_url=${encodeURIComponent(fallbackWebUrl)};end`;
+  return { customSchemeUrl, androidIntentUrl, fallbackWebUrl };
+}
+
 export function renderInviteLandingScreen(state) {
+  const pendingToken = String(state.ui.pendingInviteToken || "").trim();
+  const isLiveTokenFlow = Boolean(pendingToken);
   const preview = state.ui.invitePreview || null;
-  const folder = getFolderById(state.ui.inviteFolderId || state.ui.activeFolderId) || state.data.folders[0] || null;
-  const folderId = preview?.folder_id || folder?.id || state.ui.inviteFolderId || "";
-  const folderName = preview?.folder_name || folder?.name || pickLang("โฟลเดอร์ที่แชร์", "Shared folder");
+  const previewError = isLiveTokenFlow && !preview ? String(state.ui.invitePreviewError || "").trim() : "";
+  const previewLoading = Boolean(
+    isLiveTokenFlow && !preview && !previewError && (state.ui.invitePreviewLoading || !preview)
+  );
+  const folder = isLiveTokenFlow ? null : (getFolderById(state.ui.inviteFolderId) || null);
+  const folderId = preview?.folder_id || folder?.id || (!isLiveTokenFlow ? state.ui.inviteFolderId || "" : "");
+  const folderName =
+    preview?.folder_name ||
+    folder?.name ||
+    (previewLoading ? pickLang("กำลังโหลดชื่อโฟลเดอร์...", "Loading folder...") : pickLang("โฟลเดอร์ที่แชร์", "Shared folder"));
   const folderCover = preview?.folder_cover_url || folder?.cover || "";
   const count = preview ? Number(preview.item_count || 0) : folder ? getFolderCount(folder) : 0;
   const memberCount = preview?.member_count ?? folder?.sharedCount ?? 0;
-  const inviterName = preview?.inviter_name || (folder && state.data.user?.isAuthenticated ? state.data.user.displayName : pickLang("เพื่อนของคุณ", "Your friend"));
-  const isInvalidInvite = Boolean(preview && preview.valid === false);
+  const inviterName = preview?.inviter_name || (!isLiveTokenFlow && folder && state.data.user?.isAuthenticated ? state.data.user.displayName : pickLang("เพื่อนของคุณ", "Your friend"));
+  const isInvalidInvite = Boolean((preview && preview.valid === false) || previewError);
   const invalidReasonMap = {
     revoked: pickLang("ลิงก์คำเชิญนี้ถูกยกเลิกโดยเจ้าของโฟลเดอร์แล้ว", "This invite link was revoked by the folder owner"),
     expired: pickLang("ลิงก์คำเชิญนี้หมดอายุแล้ว", "This invite link has expired"),
     max_uses_reached: pickLang("ลิงก์คำเชิญนี้ถูกใช้งานครบตามจำนวนที่กำหนดแล้ว", "This invite link has reached its maximum uses"),
   };
-  const invalidMessage = invalidReasonMap[preview?.reason] || pickLang("ลิงก์คำเชิญไม่ถูกต้องหรือหมดอายุแล้ว", "Invite link is invalid or expired");
+  const invalidMessage =
+    previewError ||
+    invalidReasonMap[preview?.reason] ||
+    pickLang("ลิงก์คำเชิญไม่ถูกต้องหรือหมดอายุแล้ว", "Invite link is invalid or expired");
   const isEditor = preview?.role === "editor";
   const roleBadge = isEditor ? pickLang("ผู้แก้ไข (Editor)", "Editor") : pickLang("ผู้ดู (Viewer)", "Viewer");
   const roleLabel = isEditor ? pickLang("เพิ่มและแก้ไขลิงก์ในโฟลเดอร์ได้", "Can add and edit links in this folder") : pickLang("เปิดดูลิงก์ในโฟลเดอร์ได้ (อ่านอย่างเดียว)", "Can view links in this folder (read-only)");
   const inviteMeta = formatInviteMetaSummary(preview);
   const isLoggedIn = Boolean(state.data.user?.isAuthenticated);
   const safeCover = safeImgUrl(folderCover);
+  const joinDisabled = Boolean(isInvalidInvite || previewLoading || (isLiveTokenFlow && !preview));
 
   return `
     <div class="screen-scroll">
@@ -510,19 +540,29 @@ export function renderInviteLandingScreen(state) {
         <div>
           <h2 style="margin:0 0 5px;font-size:24px;">${escHtml(pickLang("คำเชิญเข้าโฟลเดอร์", "Folder invitation"))}</h2>
           <p style="margin:0;font-size:14px;color:var(--ink-secondary);">
-            ${escHtml(pickLang(`${inviterName} ชวนคุณเข้าร่วมโฟลเดอร์ "${folderName}"`, `${inviterName} invited you to join "${folderName}"`))}
+            ${escHtml(
+              previewLoading
+                ? pickLang("กำลังตรวจสอบรายละเอียดคำเชิญโฟลเดอร์...", "Loading folder invitation details...")
+                : pickLang(`${inviterName} ชวนคุณเข้าร่วมโฟลเดอร์ "${folderName}"`, `${inviterName} invited you to join "${folderName}"`)
+            )}
           </p>
         </div>
 
         ${
-          isInvalidInvite
+          previewLoading
+            ? `<div class="settings-card" style="padding:18px;text-align:center;color:var(--ink-secondary);font-size:13.5px;">
+                 ${escHtml(pickLang("กำลังโหลดข้อมูลโฟลเดอร์ที่ได้รับเชิญ...", "Fetching invited folder details..."))}
+               </div>`
+            : isInvalidInvite
             ? `<div style="background:var(--bg-danger-soft);color:var(--ink-danger);border:1px solid var(--border-danger-soft);border-radius:12px;padding:12px;font-size:13px;font-weight:600;">
                  ${escHtml(invalidMessage)}
                </div>`
             : ""
         }
 
-        <div class="settings-card" style="border-color:var(--border-divider);">
+        ${
+          !previewLoading && !previewError
+            ? `<div class="settings-card" style="border-color:var(--border-divider);">
           <div style="height:148px;overflow:hidden;background:var(--bg-thumb);display:flex;align-items:center;justify-content:center;">
             ${
               safeCover
@@ -542,7 +582,9 @@ export function renderInviteLandingScreen(state) {
                 : ""
             }
           </div>
-        </div>
+        </div>`
+            : ""
+        }
 
         <div style="background:var(--bg-muted);border-radius:13px;padding:13px;display:flex;flex-direction:column;gap:8px;">
           <strong style="font-size:15px;">${escHtml(pickLang(`สิทธิ์เมื่อเข้าร่วมโฟลเดอร์ (${roleBadge})`, `Folder permissions (${roleBadge})`))}</strong>
@@ -557,13 +599,31 @@ export function renderInviteLandingScreen(state) {
         </div>
 
         <div style="margin-top:auto;display:flex;flex-direction:column;gap:8px;">
+          ${
+            isLiveTokenFlow && !isInvalidInvite
+              ? `<button
+                   type="button"
+                   class="btn-outline-pill"
+                   style="min-height:46px;width:100%;font-weight:700;"
+                   data-open-invite-in-app="${escHtml(pendingToken)}"
+                 >
+                   ${escHtml(pickLang("เปิดในแอป Sherlink", "Open in Sherlink App"))}
+                 </button>`
+              : ""
+          }
           <button
             type="button"
             class="btn-accent-pill full48"
             data-accept-invite="${escHtml(folderId)}"
-            ${isInvalidInvite ? "disabled" : ""}
+            ${joinDisabled ? "disabled" : ""}
           >
-            ${escHtml(isLoggedIn ? pickLang("เข้าร่วมโฟลเดอร์", "Join folder") : pickLang("เข้าสู่ระบบเพื่อเข้าร่วมโฟลเดอร์นี้", "Sign in to join this folder"))}
+            ${escHtml(
+              previewLoading
+                ? pickLang("กำลังโหลด...", "Loading...")
+                : isLoggedIn
+                  ? pickLang("เข้าร่วมโฟลเดอร์", "Join folder")
+                  : pickLang("เข้าสู่ระบบเพื่อเข้าร่วมโฟลเดอร์นี้", "Sign in to join this folder")
+            )}
           </button>
           ${
             isLoggedIn
@@ -581,7 +641,8 @@ export function renderInviteLandingScreen(state) {
 export function renderWebAuthView(state) {
   const screen = state.ui.screen;
   const preview = state.ui.invitePreview || null;
-  const invFolder = preview || getFolderById(state.ui.inviteFolderId || state.ui.activeFolderId) || null;
+  const hasLiveInviteToken = Boolean(String(state.ui.pendingInviteToken || "").trim());
+  const invFolder = preview || (!hasLiveInviteToken ? getFolderById(state.ui.inviteFolderId) : null);
   const invCover = safeImgUrl(preview?.folder_cover_url || invFolder?.cover || "");
   const isInvite = screen === "inviteLanding" || state.ui.authContext === "invite";
 

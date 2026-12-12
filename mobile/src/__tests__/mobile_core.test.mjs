@@ -4605,4 +4605,44 @@ test("W24: Dedicated Mobile MCP Integrations screen parity, guards, and runtime 
   }
 });
 
+test("Invite deep-link route, pending token resume, and separated Android App Links config", async () => {
+  const {
+    extractSharedUrlFromIntent,
+    setPendingInviteToken,
+    getPendingInviteToken,
+    consumePendingInviteToken,
+  } = await import("../shareIntent.ts");
+
+  // Invite URLs must never be misclassified as bookmark share payloads on cold start
+  assert.equal(
+    extractSharedUrlFromIntent("https://just-save-it-web.onrender.com/invite/tok_trip_99"),
+    null,
+  );
+  assert.equal(extractSharedUrlFromIntent("sharely://invite/tok_trip_99"), null);
+
+  setPendingInviteToken("  inv_tok_trip_99  ");
+  assert.equal(getPendingInviteToken(), "inv_tok_trip_99");
+  assert.equal(consumePendingInviteToken(), "inv_tok_trip_99");
+  assert.equal(getPendingInviteToken(), "");
+
+  const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const inviteRoutePath = resolve(mobileRoot, "app", "invite", "[token].tsx");
+  assert.equal(existsSync(inviteRoutePath), true, "mobile/app/invite/[token].tsx route must exist");
+  const inviteRouteSrc = readFileSync(inviteRoutePath, "utf8");
+  assert.match(inviteRouteSrc, /previewFolderInvite/);
+  assert.match(inviteRouteSrc, /acceptFolderInvite/);
+  assert.match(inviteRouteSrc, /setPendingInviteToken/);
+
+  const appJson = JSON.parse(readFileSync(resolve(mobileRoot, "app.json"), "utf8"));
+  assert.ok(
+    Array.isArray(appJson.expo?.ios?.associatedDomains) &&
+      appJson.expo.ios.associatedDomains.includes("applinks:just-save-it-web.onrender.com"),
+    "ios.associatedDomains must include applinks:just-save-it-web.onrender.com",
+  );
+  const autoVerifyFilters = (appJson.expo?.android?.intentFilters || []).filter((f) => f.autoVerify === true);
+  assert.equal(autoVerifyFilters.length, 1);
+  const schemes = (autoVerifyFilters[0].data || []).map((d) => d.scheme);
+  assert.deepEqual(schemes, ["https"], "autoVerify intentFilter must only declare https scheme (not custom sharely scheme)");
+});
+
 

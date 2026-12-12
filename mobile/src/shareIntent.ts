@@ -98,6 +98,9 @@ export function extractSharedUrlFromIntent(rawInput: string | null | undefined):
   if (/(?:sharely|justsaveit):\/\/\/*auth-callback|\/auth-callback(?:[/?#]|$)/i.test(trimmed)) {
     return null;
   }
+  if (extractInviteTokenFromUrl(trimmed)) {
+    return null;
+  }
 
   // 1. Handle custom scheme or web share_target URLs first, e.g.:
   // sharely://share?url=https%3A%2F%2Fexample.com&title=Test
@@ -192,6 +195,7 @@ export function extractInviteTokenFromUrl(rawInput: string | null | undefined): 
 }
 
 let _shareSheetLoginFlowActive = false;
+let _pendingInviteToken = "";
 
 export function setShareSheetLoginFlowActive(active: boolean): void {
   _shareSheetLoginFlowActive = active;
@@ -199,4 +203,18 @@ export function setShareSheetLoginFlowActive(active: boolean): void {
 
 export function isShareSheetLoginFlowActive(): boolean {
   return _shareSheetLoginFlowActive;
+}
+
+export function setPendingInviteToken(token: string | null | undefined): void {
+  _pendingInviteToken = String(token || "").trim();
+}
+
+export function getPendingInviteToken(): string {
+  return _pendingInviteToken;
+}
+
+export function consumePendingInviteToken(): string {
+  const tok = _pendingInviteToken;
+  _pendingInviteToken = "";
+  return tok;
 }

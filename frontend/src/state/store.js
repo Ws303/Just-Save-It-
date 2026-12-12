@@ -507,6 +507,8 @@ export const store = {
       aiDropdown: null, // "provider" | "model" | null
       inviteLoginEmail: "",
       invitePreview: null,
+      invitePreviewLoading: false,
+      invitePreviewError: "",
       pendingInviteToken: "",
       authEmail: "",
       authPassword: "",
@@ -855,6 +857,8 @@ export const store = {
     this.state.ui.mcpOAuthError = "";
     this.state.ui.mcpOAuthLoading = false;
     this.state.ui.mcpOAuthSubmitting = false;
+    this.state.ui.invitePreviewLoading = false;
+    this.state.ui.invitePreviewError = "";
     try {
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.removeItem("sherlink_pending_mcp_oauth_v1");
@@ -1076,6 +1080,8 @@ export const store = {
     this.state.ui.mcpOAuthError = "";
     this.state.ui.mcpOAuthLoading = false;
     this.state.ui.mcpOAuthSubmitting = false;
+    this.state.ui.invitePreviewLoading = false;
+    this.state.ui.invitePreviewError = "";
     try {
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.removeItem("sherlink_pending_mcp_oauth_v1");

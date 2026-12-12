@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, AppState, Platform, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
+import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { getRandomValues as expoGetRandomValues } from "expo-crypto";
 import { Stack, useRootNavigationState, useRouter, useSegments } from "expo-router";
 
@@ -18,7 +18,6 @@ import { StatusBar } from "expo-status-bar";
 import { getCachedLanguage, pickMobileLang } from "../src/i18n";
 import { useI18n } from "../src/useI18n";
 import {
-  acceptFolderInvite,
   completeOAuthWithTokens,
   ensureFreshSession,
   exchangeOAuthCode,
@@ -30,6 +29,7 @@ import {
 import {
   extractInviteTokenFromUrl,
   extractSharedUrlFromIntent,
+  getPendingInviteToken,
   isShareSheetLoginFlowActive,
   parseOAuthCallbackUrl,
 } from "../src/shareIntent";
@@ -109,6 +109,7 @@ function RootLayoutContent() {
   const hydratedUserRef = useRef<string>("");
   const pendingDeepLinkRef = useRef<string | null>(null);
   const pendingColdShareRef = useRef<{ url: string; title: string } | null>(null);
+  const handledInviteUrlRef = useRef<string>("");
   const systemScheme = useColorScheme();
   const [themeMode, setThemeMode] = useState<AppThemeMode>("light");
   const [bootState, setBootState] = useState<{ ready: boolean; hasSession: boolean }>({
@@ -126,7 +127,13 @@ function RootLayoutContent() {
   const routeHeadRef = useRef("");
   routeHeadRef.current = routeHead;
   const inAuthRouteRef = useRef(false);
-  inAuthRouteRef.current = routeHead === "login" || routeHead === "auth-callback";
+  inAuthRouteRef.current = routeHead === "login" || routeHead === "auth-callback" || routeHead === "invite";
+
+  useEffect(() => {
+    if (routeHead !== "invite") {
+      handledInviteUrlRef.current = "";
+    }
+  }, [routeHead]);
 
   useEffect(() => {
     void loadThemeMode().then((mode) => setThemeMode(mode)).catch(() => {});
@@ -155,7 +162,8 @@ function RootLayoutContent() {
           await ensureFreshSession().catch(() => {});
           const sessionKey = syncRes.session.user?.id || syncRes.session.access_token;
           if (routeHeadRef.current === "login" && !isShareSheetLoginFlowActive()) {
-            router.replace("/(tabs)");
+            const pendingInvite = getPendingInviteToken();
+            router.replace(pendingInvite ? `/invite/${encodeURIComponent(pendingInvite)}` : "/(tabs)");
             return;
           }
           if (syncRes.switchedAccount) {
@@ -219,15 +227,8 @@ function RootLayoutContent() {
       try {
         const inviteToken = extractInviteTokenFromUrl(rawUrl);
         if (inviteToken) {
-          const invRes = await acceptFolderInvite(inviteToken);
-          if (!active) return;
-          if (!invRes.ok) {
-            Alert.alert(
-              tr("เข้าร่วมโฟลเดอร์ไม่สำเร็จ", "Failed to join folder"),
-              invRes.error || tr("ลิงก์เชิญอาจหมดอายุหรือถูกยกเลิกแล้ว", "The invite link may have expired or been revoked"),
-            );
-          }
-          router.replace("/(tabs)/folders");
+          handledInviteUrlRef.current = rawUrl;
+          router.replace(`/invite/${encodeURIComponent(inviteToken)}`);
           return;
         }
 
@@ -253,11 +254,12 @@ function RootLayoutContent() {
         const inLogin = routeHead === "login";
         const inAuthCallback = routeHead === "auth-callback";
         const inShare = routeHead === "share";
+        const inInvite = routeHead === "invite";
 
         if (!session?.access_token) {
           hydratedUserRef.current = "";
           setBootState((prev) => (prev.hasSession ? { ...prev, hasSession: false } : prev));
-          if (!inLogin && !inAuthCallback && !inShare) {
+          if (!inLogin && !inAuthCallback && !inShare && !inInvite) {
             const coldShare = pendingColdShareRef.current;
             pendingColdShareRef.current = null;
             if (coldShare) {
@@ -275,7 +277,8 @@ function RootLayoutContent() {
         setBootState((prev) => (prev.hasSession ? prev : { ...prev, hasSession: true }));
 
         if (inLogin && !isShareSheetLoginFlowActive()) {
-          router.replace("/(tabs)");
+          const pendingInvite = getPendingInviteToken();
+          router.replace(pendingInvite ? `/invite/${encodeURIComponent(pendingInvite)}` : "/(tabs)");
         }
 
         await ensureFreshSession().catch(() => {});
@@ -287,7 +290,7 @@ function RootLayoutContent() {
           const liveSess = await loadSession().catch(() => null);
           if (active && !liveSess?.access_token) {
             hydratedUserRef.current = "";
-            if (!inLogin && !inAuthCallback) {
+            if (!inLogin && !inAuthCallback && !inInvite) {
               router.replace("/login");
             }
             return;
@@ -334,11 +337,13 @@ function RootLayoutContent() {
             const res = await completeOAuthWithTokens(oauth.accessToken, oauth.refreshToken);
             if (active) {
               if (res.ok) {
-                router.replace("/(tabs)");
+                const pendingInvite = getPendingInviteToken();
+                router.replace(pendingInvite ? `/invite/${encodeURIComponent(pendingInvite)}` : "/(tabs)");
               } else {
                 const existing = await loadSession().catch(() => null);
                 if (existing?.access_token) {
-                  router.replace("/(tabs)");
+                  const pendingInvite = getPendingInviteToken();
+                  router.replace(pendingInvite ? `/invite/${encodeURIComponent(pendingInvite)}` : "/(tabs)");
                 } else {
                   router.replace({
                     pathname: "/login",
@@ -353,11 +358,13 @@ function RootLayoutContent() {
             const res = await exchangeOAuthCode(oauth.code);
             if (active) {
               if (res.ok) {
-                router.replace("/(tabs)");
+                const pendingInvite = getPendingInviteToken();
+                router.replace(pendingInvite ? `/invite/${encodeURIComponent(pendingInvite)}` : "/(tabs)");
               } else {
                 const existing = await loadSession().catch(() => null);
                 if (existing?.access_token) {
-                  router.replace("/(tabs)");
+                  const pendingInvite = getPendingInviteToken();
+                  router.replace(pendingInvite ? `/invite/${encodeURIComponent(pendingInvite)}` : "/(tabs)");
                 } else {
                   router.replace({
                     pathname: "/login",
@@ -368,6 +375,14 @@ function RootLayoutContent() {
             }
             return;
           }
+        }
+
+        const inviteToken = extractInviteTokenFromUrl(rawUrl);
+        if (inviteToken) {
+          if (handledInviteUrlRef.current === rawUrl) return;
+          handledInviteUrlRef.current = rawUrl;
+          router.replace(`/invite/${encodeURIComponent(inviteToken)}`);
+          return;
         }
 
         const session = await loadSession();
@@ -385,20 +400,6 @@ function RootLayoutContent() {
             return;
           }
           pendingDeepLinkRef.current = rawUrl;
-          return;
-        }
-
-        const inviteToken = extractInviteTokenFromUrl(rawUrl);
-        if (inviteToken) {
-          const invRes = await acceptFolderInvite(inviteToken);
-          if (!active) return;
-          if (!invRes.ok) {
-            Alert.alert(
-              tr("เข้าร่วมโฟลเดอร์ไม่สำเร็จ", "Failed to join folder"),
-              invRes.error || tr("ลิงก์เชิญอาจหมดอายุหรือถูกยกเลิกแล้ว", "The invite link may have expired or been revoked"),
-            );
-          }
-          router.replace("/(tabs)/folders");
           return;
         }
 
@@ -427,7 +428,8 @@ function RootLayoutContent() {
     bootState.ready &&
     !bootState.hasSession &&
     routeHead !== "login" &&
-    routeHead !== "auth-callback";
+    routeHead !== "auth-callback" &&
+    routeHead !== "invite";
 
   useEffect(() => {
     if (!showWebAuthGuard) return;
@@ -497,6 +499,7 @@ function RootLayoutContent() {
         <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="auth-callback" options={{ headerShown: false }} />
         <Stack.Screen name="share" options={{ headerShown: false }} />
+        <Stack.Screen name="invite/[token]" options={{ headerShown: false }} />
         <Stack.Screen name="item/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="folder/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="mcp-integrations" options={{ headerShown: false }} />

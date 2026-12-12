@@ -23,6 +23,7 @@ from .mcp_oauth_brain import (
     ALLOWED_AUTH_METHODS,
     ALLOWED_GRANT_TYPES,
     DEFAULT_SCOPE,
+    MAX_OAUTH_STATE_LENGTH,
     OAUTH_CODE_TTL_SECONDS,
     OAUTH_REQUEST_TTL_SECONDS,
     hash_oauth_secret,
@@ -357,7 +358,7 @@ def authorize_oauth_start(
             "PKCE S256 code_challenge and code_challenge_method=S256 are required.",
         )
 
-    if state is not None and len(state) > 512:
+    if state is not None and len(state) > MAX_OAUTH_STATE_LENGTH:
         return _oauth_error_response(400, "invalid_request", "state exceeds maximum allowed length.")
 
     try:

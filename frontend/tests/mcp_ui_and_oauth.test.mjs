@@ -335,3 +335,141 @@ test("S4: OAuth pending state cleanup, ?section=mcp Google redirect, and Web con
     store.state.ui.mcpOAuthError = "";
   }
 });
+
+test("Invite regression: previewInvite retries on authGeneration bump, landing never leaks folders[0], and native app URLs + assetlinks are valid", async () => {
+  const { renderInviteLandingScreen, buildInviteNativeAppUrls } = await import("../src/screens/auth.js");
+  const origFetch = globalThis.fetch;
+  const origMode = store.state.api.mode;
+  const origFolders = store.state.data.folders;
+  const origActiveFolderId = store.state.ui.activeFolderId;
+  const origPendingToken = store.state.ui.pendingInviteToken;
+  const origPreview = store.state.ui.invitePreview;
+  const origLoading = store.state.ui.invitePreviewLoading;
+  const origErr = store.state.ui.invitePreviewError;
+
+  try {
+    // 1. Live invite token landing MUST NOT fall back to folders[0] while loading or on error
+    store.state.data.folders = [
+      { id: "own-folder-1", name: "โฟลเดอร์ส่วนตัวที่ไม่เกี่ยว", cover: null, role: "owner" },
+    ];
+    store.state.ui.activeFolderId = "own-folder-1";
+    store.state.ui.pendingInviteToken = "tok-pattaya-123";
+    store.state.ui.invitePreview = null;
+    store.state.ui.invitePreviewLoading = true;
+    store.state.ui.invitePreviewError = "";
+
+    const loadingHtml = renderInviteLandingScreen(store.state);
+    assert.doesNotMatch(loadingHtml, /โฟลเดอร์ส่วนตัวที่ไม่เกี่ยว/);
+    assert.match(loadingHtml, /data-open-invite-in-app="tok-pattaya-123"/);
+    assert.match(loadingHtml, /data-accept-invite=""\s+disabled/);
+
+    // Once preview arrives, exact invited folder name renders (still never folders[0])
+    store.state.ui.invitePreviewLoading = false;
+    store.state.ui.invitePreview = {
+      token: "tok-pattaya-123",
+      valid: true,
+      folder_id: "fld-pattaya",
+      folder_name: "ทริปเที่ยวพัทยา",
+      inviter_name: "ปป",
+      item_count: 5,
+      member_count: 2,
+      role: "viewer",
+    };
+    const loadedHtml = renderInviteLandingScreen(store.state);
+    assert.match(loadedHtml, /ทริปเที่ยวพัทยา/);
+    assert.doesNotMatch(loadedHtml, /โฟลเดอร์ส่วนตัวที่ไม่เกี่ยว/);
+    assert.match(loadedHtml, /data-open-invite-in-app="tok-pattaya-123"/);
+
+    // 2. previewInvite retries automatically if authGeneration bumps mid-flight
+    store.state.api.mode = "live";
+    let fetchCount = 0;
+    globalThis.fetch = async () => {
+      fetchCount += 1;
+      if (fetchCount === 1) {
+        store.state.api.authGeneration = (store.state.api.authGeneration || 0) + 1;
+      }
+      return new Response(
+        JSON.stringify({
+          token: "tok-pattaya-123",
+          valid: true,
+          folder_id: "fld-pattaya",
+          folder_name: "ทริปเที่ยวพัทยา",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+    const pvRes = await apiClient.previewInvite("tok-pattaya-123");
+    assert.equal(pvRes.ok, true);
+    assert.equal(pvRes.data?.folder_name, "ทริปเที่ยวพัทยา");
+    assert.equal(fetchCount, 2, "previewInvite must retry once after stale authGeneration bump");
+
+    // 3. Native app handoff URL builder produces valid sharely:// and Android intent:// with ?web=1 fallback
+    const urls = buildInviteNativeAppUrls("tok-pattaya-123", "https://just-save-it-web.onrender.com/invite/tok-pattaya-123");
+    assert.equal(urls.customSchemeUrl, "sharely://invite/tok-pattaya-123");
+    assert.match(urls.androidIntentUrl, /^intent:\/\/invite\/tok-pattaya-123#Intent;scheme=sharely;package=com\.woraset\.justsaveit;S\.browser_fallback_url=/);
+    assert.match(urls.fallbackWebUrl, /[?&]web=1/);
+
+    // 4. Android App Links assetlinks.json exists and targets com.woraset.justsaveit
+    const assetLinksRaw = fs.readFileSync(path.join(frontendRoot, ".well-known", "assetlinks.json"), "utf8");
+    const assetLinks = JSON.parse(assetLinksRaw);
+    assert.ok(Array.isArray(assetLinks) && assetLinks.length >= 1);
+    assert.equal(assetLinks[0]?.target?.package_name, "com.woraset.justsaveit");
+
+    // 5. Out-of-order pre-join hydrateWorkspace cannot clobber newer force: true hydrateWorkspace
+    const origAuth = store.state.data.user.isAuthenticated;
+    const origBearer = store.state.api.bearerToken;
+    store.state.data.user.isAuthenticated = true;
+    store.state.api.bearerToken = "live-jwt-race-test";
+    let resolveSlowPreJoin;
+    let callIdx = 0;
+    globalThis.fetch = async () => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        await new Promise((r) => {
+          resolveSlowPreJoin = r;
+        });
+        return new Response(
+          JSON.stringify({ folders: [{ id: "old-f1", name: "Old Only" }], items: [], tags: [], reminders: [] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          folders: [
+            { id: "old-f1", name: "Old Only" },
+            { id: "joined-f2", name: "ทริปเที่ยวพัทยา" },
+          ],
+          items: [],
+          tags: [],
+          reminders: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+    try {
+      const slowTask = apiClient.hydrateWorkspace();
+      const fastForced = await apiClient.hydrateWorkspace({ force: true });
+      assert.equal(fastForced.ok, true);
+      assert.ok(store.state.data.folders.some((f) => f.id === "joined-f2"));
+      resolveSlowPreJoin();
+      const slowResult = await slowTask;
+      assert.equal(slowResult.stale, true);
+      assert.ok(
+        store.state.data.folders.some((f) => f.id === "joined-f2"),
+        "Stale pre-join hydrate must not overwrite newly joined folder",
+      );
+    } finally {
+      store.state.data.user.isAuthenticated = origAuth;
+      store.state.api.bearerToken = origBearer;
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    store.state.api.mode = origMode;
+    store.state.data.folders = origFolders;
+    store.state.ui.activeFolderId = origActiveFolderId;
+    store.state.ui.pendingInviteToken = origPendingToken;
+    store.state.ui.invitePreview = origPreview;
+    store.state.ui.invitePreviewLoading = origLoading;
+    store.state.ui.invitePreviewError = origErr;
+  }
+});

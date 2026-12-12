@@ -442,18 +442,19 @@ export function renderFolderSheets(state) {
 
   // 24 Share Folder Sheet: 319:3107 (Discord-style expiry, max uses & role)
   if (sheet.type === "invite") {
-    const folder = getFolderById(sheet.folderId) || state.data.folders[0];
+    const folder = getFolderById(sheet.folderId);
     if (!folder) return "";
     const count = getFolderCount(folder);
     const sharePerm = state.ui.sharePermission === "editor" ? "editor" : "viewer";
     const inviteExpiry = state.ui.inviteExpiry || "7d";
     const inviteMaxUses = String(state.ui.inviteMaxUses ?? "");
     const shareState = state.ui.shareSheetState || "idle";
-    const inviteUrl = buildFolderInviteUrl(folder, sharePerm, folder.inviteUrl);
 
     const memberBundle = state.ui.folderMembers?.[folder.id] || null;
     const members = Array.isArray(memberBundle?.members) ? memberBundle.members : [];
     const activeInvites = Array.isArray(memberBundle?.active_invites) ? memberBundle.active_invites : [];
+    const preferredInviteUrl = activeInvites[0]?.invite_url || folder.inviteUrl || "";
+    const inviteUrl = buildFolderInviteUrl(folder, sharePerm, preferredInviteUrl);
     const ownerId = memberBundle?.owner_id || folder.ownerId || "";
     const { isOwner } = computeWebFolderShareState(folder, memberBundle);
     const folderCoverThumb = safeImgUrl(folder.cover) || resolveMediaThumbUrl((state.data.links || []).find((l) => l.folderId === folder.id)) || "";
@@ -656,7 +657,7 @@ export function renderFolderSheets(state) {
 
   // 24.1 Folder · เลือกแอปแชร์
   if (sheet.type === "inviteShareApp") {
-    const folder = getFolderById(sheet.folderId) || state.data.folders[0];
+    const folder = getFolderById(sheet.folderId);
     if (!folder) return "";
     return `
       <div class="modal-backdrop" data-close-sheet="1">
@@ -683,12 +684,15 @@ export function renderFolderSheets(state) {
   }
 
   if (sheet.type === "invitePreview") {
-    const folder = getFolderById(sheet.folderId) || state.data.folders[0];
+    const folder = getFolderById(sheet.folderId);
     if (!folder) return "";
+    const activeInvites = Array.isArray(state.ui.folderMembers?.[folder.id]?.active_invites)
+      ? state.ui.folderMembers[folder.id].active_invites
+      : [];
     const inviteUrl = buildFolderInviteUrl(
       folder,
       state.ui.sharePermission || "viewer",
-      folder.inviteUrl
+      activeInvites[0]?.invite_url || folder.inviteUrl
     );
     return `
       <div class="modal-backdrop" data-close-sheet="1">
