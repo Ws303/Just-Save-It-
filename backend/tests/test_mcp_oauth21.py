@@ -1074,3 +1074,51 @@ def test_oauth_basic_auth_json_body_expiry_deleted_user_and_uuid_guards(oauth_db
             for row in oauth_db.tables["mcp_oauth_tokens"]
             if row.get("family_id") == race_fam
         )
+
+
+def test_mcp_root_endpoint_avoids_redirect_behind_render_host(oauth_db):
+    user_id = "11111111-1111-4111-8111-111111111108"
+    oauth_db.tables["profiles"].append({"id": user_id})
+    pat = "jsi_live_render_no_redirect_token"
+    oauth_db.tables["api_tokens"].append(
+        {
+            "id": "pat-no-redir",
+            "user_id": user_id,
+            "token_hash": hash_oauth_secret(pat),
+            "token_prefix": pat[:16],
+            "name": "Gemini Web",
+        }
+    )
+
+    render_headers = {
+        "Host": "just-save-it-api.onrender.com",
+        "X-Forwarded-Proto": "https",
+        "Accept": "application/json, text/event-stream",
+    }
+    with TestClient(app) as client:
+        unauth_resp = client.post(
+            "/mcp",
+            follow_redirects=False,
+            headers=render_headers,
+            json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+        )
+        assert unauth_resp.status_code == 401
+        assert "resource_metadata=" in (unauth_resp.headers.get("www-authenticate") or "")
+
+        auth_resp = client.post(
+            "/mcp",
+            follow_redirects=False,
+            headers={**render_headers, "Authorization": f"Bearer {pat}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "gemini", "version": "1.0"},
+                },
+            },
+        )
+        assert auth_resp.status_code == 200
+        assert auth_resp.json()["result"]["serverInfo"]["name"] == "Sherlink MCP Server"

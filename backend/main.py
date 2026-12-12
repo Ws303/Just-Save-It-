@@ -153,6 +153,9 @@ class _UnhandledExceptionMiddleware:
         if scope.get("type") != "http":
             await self.asgi_app(scope, receive, send)
             return
+        if scope.get("path") == "/mcp":
+            # Avoid Starlette's 307 trailing-slash redirect on canonical POST /mcp behind HTTPS proxies
+            scope = {**scope, "path": "/mcp/", "raw_path": b"/mcp/"}
         response_started = False
 
         async def _send_wrapper(message):
