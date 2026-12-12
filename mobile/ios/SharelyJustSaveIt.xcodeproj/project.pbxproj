@@ -21,6 +21,7 @@
 		C1D2E3F40000000000000001 /* SherlinkSharedAuthModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F40000000000000011 /* SherlinkSharedAuthModule.swift */; };
 		C1D2E3F40000000000000002 /* SherlinkSharedAuthBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F40000000000000012 /* SherlinkSharedAuthBridge.m */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
+		F11748462D0722820044C1D9 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748452D0722820044C1D9 /* SceneDelegate.swift */; };
 		F85C675A2D71FE9F6990198C /* libPods-SharelyJustSaveIt.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 6EB00AF04AE74CC067AC5BCE /* libPods-SharelyJustSaveIt.a */; };
 /* End PBXBuildFile section */
 
@@ -71,6 +72,7 @@
 		E3A855E060C5BEB772D09226 /* Pods-SharelyJustSaveIt.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-SharelyJustSaveIt.release.xcconfig"; path = "Target Support Files/Pods-SharelyJustSaveIt/Pods-SharelyJustSaveIt.release.xcconfig"; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = SharelyJustSaveIt/AppDelegate.swift; sourceTree = "<group>"; };
+		F11748452D0722820044C1D9 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = SharelyJustSaveIt/SceneDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* SharelyJustSaveIt-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "SharelyJustSaveIt-Bridging-Header.h"; path = "SharelyJustSaveIt/SharelyJustSaveIt-Bridging-Header.h"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -97,6 +99,7 @@
 			isa = PBXGroup;
 			children = (
 				F11748412D0307B40044C1D9 /* AppDelegate.swift */,
+				F11748452D0722820044C1D9 /* SceneDelegate.swift */,
 				C1D2E3F40000000000000011 /* SherlinkSharedAuthModule.swift */,
 				C1D2E3F40000000000000012 /* SherlinkSharedAuthBridge.m */,
 				F11748442D0722820044C1D9 /* SharelyJustSaveIt-Bridging-Header.h */,
@@ -420,6 +423,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */,
+				F11748462D0722820044C1D9 /* SceneDelegate.swift in Sources */,
 				C1D2E3F40000000000000001 /* SherlinkSharedAuthModule.swift in Sources */,
 				C1D2E3F40000000000000002 /* SherlinkSharedAuthBridge.m in Sources */,
 				104CCA77BB7C51F300616544 /* ExpoModulesProvider.swift in Sources */,

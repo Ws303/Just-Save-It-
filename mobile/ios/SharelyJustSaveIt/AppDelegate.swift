@@ -8,6 +8,8 @@ public class AppDelegate: ExpoAppDelegate {
 
   var reactNativeDelegate: ExpoReactNativeFactoryDelegate?
   var reactNativeFactory: RCTReactNativeFactory?
+  private var initialLaunchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  private var hasStartedReactNative = false
 
   public override func application(
     _ application: UIApplication,
@@ -19,17 +21,32 @@ public class AppDelegate: ExpoAppDelegate {
 
     reactNativeDelegate = delegate
     reactNativeFactory = factory
+    initialLaunchOptions = launchOptions
     bindReactNativeFactory(factory)
 
-#if os(iOS) || os(tvOS)
-    window = UIWindow(frame: UIScreen.main.bounds)
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  func startReactNativeIfNeeded(in window: UIWindow) {
+    self.window = window
+    guard !hasStartedReactNative, let factory = reactNativeFactory else { return }
+    hasStartedReactNative = true
     factory.startReactNative(
       withModuleName: "main",
       in: window,
-      launchOptions: launchOptions)
-#endif
+      launchOptions: initialLaunchOptions)
+  }
 
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  public func application(
+    _ application: UIApplication,
+    configurationForConnecting connectingSceneSession: UISceneSession,
+    options: UIScene.ConnectionOptions
+  ) -> UISceneConfiguration {
+    let configuration = UISceneConfiguration(
+      name: "Default Configuration",
+      sessionRole: connectingSceneSession.role)
+    configuration.delegateClass = SceneDelegate.self
+    return configuration
   }
 
   // Linking API
