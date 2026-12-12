@@ -16,31 +16,26 @@ import {
 } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import {
   isPostClearSafeToNavigate,
   runGuardedBusyAction,
   shouldNavigateAfterLogout,
 } from "../../src/actionGuards";
 import {
-  buildMcpClientConfigJson,
-  createMcpToken,
   deactivatePushDevice,
   deleteMyAccount,
   exportWorkspaceJson,
   fetchWorkspace,
   flushOfflineQueue,
   getOfflineQueueCount,
-  listMcpTokens,
   logoutAccount,
   registerPushDevice,
-  revokeMcpToken,
   sendPasswordResetEmail,
   submitBetaFeedback,
   syncRemindersFromServer,
   updateAccountEmail,
   updateProfileDisplayName,
-  type McpTokenRecord,
 } from "../../src/api";
 import {
   APPEARANCE_MODE_OPTIONS,
@@ -100,7 +95,6 @@ const VIDEO_PREVIEW_MODE_OPTIONS: Array<{
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ openSecurity?: string }>();
   const insets = useSafeAreaInsets();
   const initialCache = getMemoryCachedWorkspace();
 
@@ -123,10 +117,6 @@ export default function ProfileScreen() {
   const [displayModalOpen, setDisplayModalOpen] = useState(false);
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
   const [newEmailDraft, setNewEmailDraft] = useState("");
-  const [mcpTokens, setMcpTokens] = useState<McpTokenRecord[]>([]);
-  const [mcpTokenName, setMcpTokenName] = useState("");
-  const [latestMcpRawToken, setLatestMcpRawToken] = useState("");
-  const [loadingMcpTokens, setLoadingMcpTokens] = useState(false);
   const [helpModalOpen, setHelpModalOpen] = useState(false);
   const [supportTopic, setSupportTopic] = useState("");
   const [supportDetail, setSupportDetail] = useState("");
@@ -138,13 +128,8 @@ export default function ProfileScreen() {
   const [deletePhrase, setDeletePhrase] = useState("");
   const [busyAction, setBusyAction] = useState("");
   const [emailBusy, setEmailBusy] = useState(false);
-  const [creatingMcp, setCreatingMcp] = useState(false);
-  const [revokingTokenIds, setRevokingTokenIds] = useState<string[]>([]);
   const actionSeqRef = useRef(0);
   const emailSeqRef = useRef(0);
-  const mcpCreateSeqRef = useRef(0);
-  const mcpLoadSeqRef = useRef(0);
-  const revokeInFlightRef = useRef<Set<string>>(new Set());
   const lastAuthGenRef = useRef(getAuthGeneration());
   const deleteInFlightRef = useRef(false);
   const mountedRef = useRef(true);
@@ -174,62 +159,10 @@ export default function ProfileScreen() {
     if (lastAuthGenRef.current === currGen) return;
     lastAuthGenRef.current = currGen;
     emailSeqRef.current += 1;
-    mcpCreateSeqRef.current += 1;
-    mcpLoadSeqRef.current += 1;
-    revokeInFlightRef.current.clear();
     setEmailBusy(false);
-    setCreatingMcp(false);
-    setLoadingMcpTokens(false);
-    setRevokingTokenIds([]);
     setSecurityModalOpen(false);
-    setMcpTokens([]);
-    setLatestMcpRawToken("");
-    setMcpTokenName("");
     setNewEmailDraft("");
   }, []);
-
-  useEffect(() => {
-    if (params.openSecurity === "1") {
-      resetSecurityStateForAuthChange();
-      setSecurityModalOpen(true);
-      router.setParams({ openSecurity: undefined });
-    }
-  }, [params.openSecurity, router, resetSecurityStateForAuthChange]);
-
-  const loadMcpTokens = useCallback(async () => {
-    const startGen = getAuthGeneration();
-    const loadSeq = (mcpLoadSeqRef.current += 1);
-    setLoadingMcpTokens(true);
-    try {
-      const res = await listMcpTokens();
-      if (
-        getAuthGeneration() !== startGen ||
-        mcpLoadSeqRef.current !== loadSeq ||
-        !mountedRef.current
-      ) {
-        return;
-      }
-      if (res.ok && Array.isArray(res.data?.tokens)) {
-        setMcpTokens(res.data.tokens);
-      } else if (res.status === 401) {
-        setMcpTokens([]);
-      }
-    } finally {
-      if (
-        getAuthGeneration() === startGen &&
-        mcpLoadSeqRef.current === loadSeq &&
-        mountedRef.current
-      ) {
-        setLoadingMcpTokens(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    if (securityModalOpen) {
-      void loadMcpTokens();
-    }
-  }, [securityModalOpen, loadMcpTokens]);
 
   const loadProfile = useCallback(async () => {
     resetSecurityStateForAuthChange();
@@ -388,9 +321,7 @@ export default function ProfileScreen() {
   }
 
   function closeSecurityModal() {
-    mcpCreateSeqRef.current += 1;
     setSecurityModalOpen(false);
-    setLatestMcpRawToken("");
     setNewEmailDraft("");
   }
 
@@ -420,98 +351,11 @@ export default function ProfileScreen() {
         Alert.alert(
           tr("ส่งคำขอยืนยันอีเมลแล้ว", "Confirmation email sent"),
           tr(
-            tr("กรุณาตรวจสอบกล่องจดหมายของอีเมลเดิมและอีเมลใหม่เพื่อยืนยันการเปลี่ยนแปลง", "Please check both your old and new email inboxes to confirm the change"),
+            "กรุณาตรวจสอบกล่องจดหมายของอีเมลเดิมและอีเมลใหม่เพื่อยืนยันการเปลี่ยนแปลง",
             "Please check both your current and new email inboxes to confirm the change.",
           ),
         );
       },
-    );
-  }
-
-  async function handleCreateMcpToken() {
-    await runGuardedBusyAction(
-      mcpCreateSeqRef,
-      setCreatingMcp,
-      async (isStale) => {
-        const res = await createMcpToken(mcpTokenName);
-        if (isStale()) return;
-        if (!res.ok || !res.data) {
-          Alert.alert(
-            tr("สร้าง Token ไม่สำเร็จ", "Could not create token"),
-            res.error || tr("กรุณาลองใหม่", "Please try again."),
-          );
-          return;
-        }
-        const rawTok = String(res.data.token || "").trim();
-        setLatestMcpRawToken(rawTok);
-        setMcpTokenName("");
-        void loadMcpTokens();
-      },
-    );
-  }
-
-  async function handleCopyOrShareMcp(text: string, title: string, webSuccessMsg: string) {
-    if (!text) return;
-    if (
-      Platform.OS === "web" &&
-      typeof navigator !== "undefined" &&
-      navigator.clipboard &&
-      typeof navigator.clipboard.writeText === "function"
-    ) {
-      try {
-        await navigator.clipboard.writeText(text);
-        Alert.alert(webSuccessMsg);
-        return;
-      } catch {
-        // fallback to Share
-      }
-    }
-    try {
-      await Share.share({ title, message: text });
-    } catch {
-      Alert.alert(tr("แชร์ไม่สำเร็จ", "Share failed"));
-    }
-  }
-
-  function handleRevokeMcpToken(tok: McpTokenRecord) {
-    const startGen = getAuthGeneration();
-    if (!tok.id || revokeInFlightRef.current.has(tok.id)) return;
-    Alert.alert(
-      tr("เพิกถอน Token?", "Revoke token?"),
-      tr(
-        tr(`ต้องการเพิกถอน "${tok.name || "MCP Token"}" ใช่ไหม? AI Client ที่ใช้ Token นี้จะเชื่อมต่อไม่ได้อีก`, `Revoke "${tok.name || "MCP Token"}"? AI clients using this token will lose access.`),
-        `Revoke "${tok.name || "MCP Token"}"? Clients using this token will lose access.`,
-      ),
-      [
-        { text: tr("ยกเลิก", "Cancel"), style: "cancel" },
-        {
-          text: tr("เพิกถอน", "Revoke"),
-          style: "destructive",
-          onPress: () => {
-            if (getAuthGeneration() !== startGen || revokeInFlightRef.current.has(tok.id)) return;
-            revokeInFlightRef.current.add(tok.id);
-            setRevokingTokenIds((prev) => (prev.includes(tok.id) ? prev : [...prev, tok.id]));
-            void revokeMcpToken(tok.id)
-              .then((res) => {
-                if (getAuthGeneration() !== startGen || !mountedRef.current) return;
-                if (!res.ok) {
-                  Alert.alert(
-                    tr("เพิกถอนไม่สำเร็จ", "Could not revoke token"),
-                    res.error || tr("กรุณาลองใหม่", "Please try again."),
-                  );
-                  return;
-                }
-                setMcpTokens((prev) => prev.filter((item) => item.id !== tok.id));
-              })
-              .finally(() => {
-                revokeInFlightRef.current.delete(tok.id);
-                if (mountedRef.current) {
-                  setRevokingTokenIds((prev) => prev.filter((id) => id !== tok.id));
-                }
-              });
-          },
-        },
-      ],
     );
   }
 
@@ -778,6 +622,24 @@ export default function ProfileScreen() {
                 <View style={styles.rowTexts}>
                   <Text style={styles.rowTitle}>{t("aiConnection")}</Text>
                   <Text style={styles.rowHint}>{tr("จัดการผู้ให้บริการ โมเดล และ API Key", "Manage providers, models, and API keys.")}</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
+            </Pressable>
+
+            <Pressable
+              style={[styles.settingsRow, styles.rowDivider]}
+              onPress={() => router.push("/mcp-integrations")}
+            >
+              <View style={styles.rowLeft}>
+                <MaterialCommunityIcons
+                  name="connection"
+                  size={20}
+                  color={ink.inkSecondary}
+                />
+                <View style={styles.rowTexts}>
+                  <Text style={styles.rowTitle}>{t("mcpTitle")}</Text>
+                  <Text style={styles.rowHint}>{t("mcpMenuSub")}</Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={18} color={ink.inkSecondary} />
@@ -1142,144 +1004,6 @@ export default function ProfileScreen() {
                     : tr("ส่งลิงก์ตั้งหรือเปลี่ยนรหัสผ่าน", "Send password reset email")}
                 </Text>
               </Pressable>
-
-              {/* MCP Tokens Section */}
-              <View style={styles.securitySection}>
-                <View style={styles.sheetHead}>
-                  <Text style={styles.subLabel}>
-                    {tr("เชื่อมต่อ AI ภายนอก (MCP Tokens)", "External AI Integrations (MCP Tokens)")}
-                  </Text>
-                  <Pressable
-                    style={styles.smallRefreshPill}
-                    hitSlop={8}
-                    disabled={loadingMcpTokens}
-                    onPress={() => void loadMcpTokens()}
-                  >
-                    <Text style={[styles.smallRefreshText, { color: theme.accentText }]}>
-                      {loadingMcpTokens ? tr("กำลังโหลด...", "Loading...") : tr("รีเฟรช", "Refresh")}
-                    </Text>
-                  </Pressable>
-                </View>
-                <Text style={styles.rowHint}>
-                  {tr(
-                    tr("สร้าง Personal Access Token สำหรับเชื่อมต่อ Sherlink เข้ากับ Claude Desktop, Cursor หรือ AI Client อื่น ๆ", "Create a Personal Access Token to connect Sherlink with Claude Desktop, Cursor, or other AI clients"),
-                    "Create a Personal Access Token to connect Sherlink to Claude Desktop, Cursor, or other MCP clients.",
-                  )}
-                </Text>
-
-                <View style={styles.inlineInputRow}>
-                  <TextInput
-                    style={[styles.input, { flex: 1 }]}
-                    value={mcpTokenName}
-                    onChangeText={setMcpTokenName}
-                    placeholder={tr("เช่น Claude Desktop", "e.g. Claude Desktop")}
-                    placeholderTextColor={ink.inkSecondary}
-                    autoCapitalize="none"
-                  />
-                  <Pressable
-                    style={[
-                      styles.primaryModalBtn,
-                      {
-                        backgroundColor: theme.accent,
-                        minHeight: 46,
-                        justifyContent: "center",
-                        opacity: creatingMcp ? 0.65 : 1,
-                      },
-                    ]}
-                    disabled={creatingMcp}
-                    onPress={() => void handleCreateMcpToken()}
-                  >
-                    <Text style={styles.primaryModalBtnText}>
-                      {creatingMcp
-                        ? tr("กำลังสร้าง...", "Creating...")
-                        : tr("สร้าง Token", "Create Token")}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {latestMcpRawToken ? (
-                  <View style={[styles.mcpRawBanner, { borderColor: theme.softBorder, backgroundColor: theme.soft }]}>
-                    <Text style={[styles.mcpRawTitle, { color: theme.accentText }]}>
-                      {tr("บันทึก Token นี้ไว้ทันที (แสดงครั้งเดียว):", "Copy this token now (shown once):")}
-                    </Text>
-                    <Text selectable style={styles.mcpRawCode}>
-                      {latestMcpRawToken}
-                    </Text>
-                    <View style={styles.mcpActionRow}>
-                      <Pressable
-                        style={styles.mcpOutlineBtn}
-                        hitSlop={6}
-                        onPress={() =>
-                          void handleCopyOrShareMcp(
-                            latestMcpRawToken,
-                            "Sherlink MCP Token",
-                            tr("คัดลอก MCP Token แล้ว", "MCP Token copied"),
-                          )
-                        }
-                      >
-                        <Text style={styles.mcpOutlineBtnText}>
-                          {tr("คัดลอก / แชร์ Token", "Copy / Share Token")}
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        style={styles.mcpOutlineBtn}
-                        hitSlop={6}
-                        onPress={() =>
-                          void handleCopyOrShareMcp(
-                            buildMcpClientConfigJson(latestMcpRawToken),
-                            "sherlink-mcp-config.json",
-                            tr("คัดลอก Config (JSON) แล้ว", "MCP Config (JSON) copied"),
-                          )
-                        }
-                      >
-                        <Text style={styles.mcpOutlineBtnText}>
-                          {tr("คัดลอก / แชร์ Config (JSON)", "Copy / Share Config (JSON)")}
-                        </Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                ) : null}
-
-                {mcpTokens.filter((tok) => !tok.revoked_at).length === 0 ? (
-                  <Text style={styles.rowHint}>
-                    {loadingMcpTokens
-                      ? tr("กำลังโหลดรายการ Token...", "Loading active tokens...")
-                      : tr("ยังไม่มี Token ที่ใช้งานอยู่", "No active tokens yet")}
-                  </Text>
-                ) : (
-                  <View style={styles.mcpTokenList}>
-                    {mcpTokens
-                      .filter((tok) => !tok.revoked_at)
-                      .map((tok) => (
-                        <View key={tok.id} style={styles.mcpTokenRow}>
-                          <View style={{ flex: 1, minWidth: 0 }}>
-                            <Text style={styles.mcpTokenName} numberOfLines={1}>
-                              {tok.name || "MCP Token"}
-                            </Text>
-                            <Text style={styles.rowHint} numberOfLines={1}>
-                              {tok.token_prefix || tok.prefix || "jsi_live_"}…
-                            </Text>
-                          </View>
-                          <Pressable
-                            style={[
-                              styles.mcpRevokeBtn,
-                              revokingTokenIds.includes(tok.id) && { opacity: 0.55 },
-                            ]}
-                            hitSlop={6}
-                            disabled={revokingTokenIds.includes(tok.id)}
-                            onPress={() => handleRevokeMcpToken(tok)}
-                          >
-                            <Text style={[styles.mcpRevokeBtnText, { color: theme.accentText }]}>
-                              {revokingTokenIds.includes(tok.id)
-                                ? tr("กำลังเพิกถอน...", "Revoking...")
-                                : tr("เพิกถอน", "Revoke")}
-                            </Text>
-                          </Pressable>
-                        </View>
-                      ))}
-                  </View>
-                )}
-              </View>
 
               <Pressable
                 style={[styles.actionTile, { minHeight: 46 }]}
@@ -1938,89 +1662,5 @@ const createStyles = (ink: AppInkPalette, theme: AppTheme, isDark: boolean) =>
       flexDirection: "row",
       alignItems: "center",
       gap: 8,
-    },
-    smallRefreshPill: {
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 999,
-      backgroundColor: ink.bgMuted,
-      minHeight: 32,
-      justifyContent: "center",
-    },
-    smallRefreshText: {
-      fontSize: 12,
-      fontWeight: "700",
-    },
-    mcpRawBanner: {
-      borderWidth: 1,
-      borderRadius: 12,
-      padding: 10,
-      gap: 8,
-    },
-    mcpRawTitle: {
-      fontSize: 12.5,
-      fontWeight: "700",
-    },
-    mcpRawCode: {
-      fontSize: 12,
-      color: ink.inkPrimary,
-      backgroundColor: ink.bgCard,
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      borderRadius: 8,
-      fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }),
-    },
-    mcpActionRow: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: 8,
-    },
-    mcpOutlineBtn: {
-      minHeight: 38,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: ink.borderCard,
-      backgroundColor: ink.bgCard,
-      justifyContent: "center",
-    },
-    mcpOutlineBtnText: {
-      fontSize: 12.5,
-      fontWeight: "700",
-      color: ink.inkPrimary,
-    },
-    mcpTokenList: {
-      gap: 6,
-    },
-    mcpTokenRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 8,
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: ink.borderCard,
-      backgroundColor: ink.bgMuted,
-    },
-    mcpTokenName: {
-      fontSize: 13.5,
-      fontWeight: "700",
-      color: ink.inkPrimary,
-    },
-    mcpRevokeBtn: {
-      minHeight: 36,
-      paddingHorizontal: 12,
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: ink.borderCard,
-      backgroundColor: ink.bgCard,
-      justifyContent: "center",
-    },
-    mcpRevokeBtnText: {
-      fontSize: 12.5,
-      fontWeight: "700",
     },
   });

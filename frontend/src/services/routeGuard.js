@@ -24,6 +24,8 @@ export const PROTECTED_SCREENS = Object.freeze([
   "linkDetail",
   "savedPreview",
   "ai",
+  "mcp",
+  "mcpConsent",
   "profile",
   "display",
   "security",

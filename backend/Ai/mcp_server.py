@@ -86,6 +86,11 @@ from Database.text_hygiene import (
 from Reminders.schemas import SnoozeReminderRequest
 from Reminders.service import list_reminders_for_user, snooze_reminder_for_user
 from .content_extractor import validate_safe_url
+from .mcp_oauth_brain import (
+    resolve_public_api_origin,
+    strip_bearer_prefix,
+    verify_mcp_oauth_access_token,
+)
 from .schemas import SummarizeRequest
 from .summarizer_service import (
     check_item_access_permission,
@@ -165,9 +170,7 @@ def verify_mcp_token(raw_token: str, db: Any = None) -> str:
     if not raw_token or not raw_token.strip():
         raise PermissionError("Missing API token.")
 
-    clean_token = raw_token.strip()
-    if clean_token.startswith("Bearer "):
-        clean_token = clean_token.split("Bearer ", 1)[1].strip()
+    clean_token = strip_bearer_prefix(raw_token)
 
     token_hash = hashlib.sha256(clean_token.encode("utf-8")).hexdigest()
     client = db if db is not None else get_active_db()
@@ -1157,24 +1160,48 @@ if mcp is not None:
 
 
 class MCPAuthMiddleware(BaseHTTPMiddleware):
-    """Middleware enforcing Tenant Isolation for Remote MCP requests."""
+    """Middleware enforcing Tenant Isolation (OAuth 2.1 jsi_oat_* & PAT jsi_live_*) for Remote MCP."""
 
     async def dispatch(self, request: Request, call_next):
+        if request.method.upper() == "OPTIONS":
+            return await call_next(request)
+
+        api_origin = resolve_public_api_origin(request)
+        www_auth = (
+            f'Bearer realm="sherlink-mcp", '
+            f'resource_metadata="{api_origin}/.well-known/oauth-protected-resource"'
+        )
         auth_header = request.headers.get("Authorization") or request.headers.get("X-API-Token")
         raw_token = auth_header
 
-        if not raw_token:
+        if not raw_token or not raw_token.strip():
             return Response(
                 content="Unauthorized: Provide your MCP token via Authorization: Bearer <token> header.",
                 status_code=401,
+                headers={"WWW-Authenticate": www_auth},
             )
 
+        clean_token = strip_bearer_prefix(raw_token)
+
         try:
-            user_id = await asyncio.to_thread(resolve_user_id_from_token, raw_token)
+            if clean_token.startswith("jsi_oat_"):
+                expected_resource = f"{api_origin}/mcp"
+                user_id = await asyncio.to_thread(
+                    verify_mcp_oauth_access_token,
+                    clean_token,
+                    None,
+                    expected_resource,
+                )
+            else:
+                user_id = await asyncio.to_thread(resolve_user_id_from_token, raw_token)
             token_reset = _current_user_id_ctx.set(user_id)
             try:
                 return await call_next(request)
             finally:
                 _current_user_id_ctx.reset(token_reset)
         except PermissionError as pe:
-            return Response(content=str(pe), status_code=401)
+            return Response(
+                content=str(pe),
+                status_code=401,
+                headers={"WWW-Authenticate": www_auth},
+            )

@@ -462,7 +462,7 @@ export const store = {
       inspectorVisible: false,
       inspectorTab: "controls", // "controls" | "logs" | "mcp" | "matrix"
       screen: initialWorkspace.user?.isAuthenticated ? "home" : "login",
-      pcSection: "home", // "home" | "folders" | "folderDetail" | "favorite" | "linkDetail" | "ai" | "profile" | "display" | "security" | "help" | "notifications"
+      pcSection: "home", // "home" | "folders" | "folderDetail" | "favorite" | "linkDetail" | "ai" | "mcp" | "profile" | "display" | "security" | "help" | "notifications"
       prevScreen: "home",
       activeFolderId: initialWorkspace.folders[0]?.id || null,
       activeLinkId: initialWorkspace.links[1]?.id || initialWorkspace.links[0]?.id || null,
@@ -527,6 +527,15 @@ export const store = {
       filterDrawerOpen: false,
       mcpTokens: [],
       latestMcpRawToken: "",
+      mcpConnections: [],
+      mcpOAuthClients: [],
+      mcpCanonicalUrl: "",
+      latestMcpOAuthClient: null,
+      mcpOAuthPendingId: "",
+      mcpOAuthRequest: null,
+      mcpOAuthLoading: false,
+      mcpOAuthError: "",
+      mcpOAuthSubmitting: false,
       itemEngagementById: {},
       emojiPickerOpenForItemId: null,
       emojiPickerTab: "popular",
@@ -694,6 +703,7 @@ export const store = {
       folderDetail: "folderDetail",
       linkDetail: "linkDetail",
       ai: "ai",
+      mcp: "mcp",
       profile: "profile",
       display: "display",
       security: "security",
@@ -773,6 +783,12 @@ export const store = {
       this.state.ui.editingCommentId = null;
       this.state.ui.editingCommentDraft = "";
       this.state.ui.commentDraftByItemId = {};
+      this.state.ui.mcpTokens = [];
+      this.state.ui.latestMcpRawToken = "";
+      this.state.ui.mcpConnections = [];
+      this.state.ui.mcpOAuthClients = [];
+      this.state.ui.latestMcpOAuthClient = null;
+      this.state.api.mcpApiToken = "";
     }
     if (isAccountSwitch && typeof window !== "undefined") {
       this.state.data.folders = [];
@@ -829,6 +845,24 @@ export const store = {
     this.state.ui.editingCommentDraft = "";
     this.state.ui.commentDraftByItemId = {};
     this.state.ui.aiTesting = false;
+    this.state.ui.mcpTokens = [];
+    this.state.ui.latestMcpRawToken = "";
+    this.state.ui.mcpConnections = [];
+    this.state.ui.mcpOAuthClients = [];
+    this.state.ui.latestMcpOAuthClient = null;
+    this.state.ui.mcpOAuthPendingId = "";
+    this.state.ui.mcpOAuthRequest = null;
+    this.state.ui.mcpOAuthError = "";
+    this.state.ui.mcpOAuthLoading = false;
+    this.state.ui.mcpOAuthSubmitting = false;
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.removeItem("sherlink_pending_mcp_oauth_v1");
+      }
+    } catch {
+      // ignore storage errors
+    }
+    this.state.api.mcpApiToken = "";
     this.state.api.bearerToken = "";
     this.state.api.refreshToken = "";
     this.state.api.jwtClaims = null;
@@ -1032,6 +1066,24 @@ export const store = {
     this.state.ui.editingCommentDraft = "";
     this.state.ui.commentDraftByItemId = {};
     this.state.ui.aiTesting = false;
+    this.state.ui.mcpTokens = [];
+    this.state.ui.latestMcpRawToken = "";
+    this.state.ui.mcpConnections = [];
+    this.state.ui.mcpOAuthClients = [];
+    this.state.ui.latestMcpOAuthClient = null;
+    this.state.ui.mcpOAuthPendingId = "";
+    this.state.ui.mcpOAuthRequest = null;
+    this.state.ui.mcpOAuthError = "";
+    this.state.ui.mcpOAuthLoading = false;
+    this.state.ui.mcpOAuthSubmitting = false;
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.removeItem("sherlink_pending_mcp_oauth_v1");
+      }
+    } catch {
+      // ignore storage errors
+    }
+    this.state.api.mcpApiToken = "";
     this.state.ui.notificationScreenOpen = false;
     this.state.ui.showNotifications = false;
     this.showToast(pickLang("รีเซ็ตข้อมูลทดสอบทั้งหมดกลับเป็นค่าเริ่มต้นแล้ว", "Reset all demo data to defaults"));

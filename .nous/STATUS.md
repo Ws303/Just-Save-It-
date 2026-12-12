@@ -9,10 +9,10 @@
 
 | Surface / Area | Layer | Status | Verification Artifact |
 | :--- | :--- | :--- | :--- |
-| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (207 passed, 0 failed) + 22 MCP Tools + `GET`/`HEAD /health` 200 |
-| DB Migrations & Schema (`0001..0016`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced & Applied | `test_schema_sql_parity_with_migrations_0010_and_0011`, `0012_and_0013`, `0016_and_schema` + `0015`/`0016` applied live on Supabase Cloud (`pnqjamwhgzqzvpiytcln`) |
-| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (67 passed, 0 failed across 6 files) + `ui_eye.py` Light/Dark/EN PNGs |
-| Mobile App (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (39 passed, 0 failed), Scoped Realtime, Android export (1,201 modules) |
+| Backend API & Remote MCP (`backend/`) | All | `[x]` Verified | `pytest -q` (216 passed, 0 failed) + 22 MCP Tools + OAuth 2.1 (`jsi_oat_` + `jsi_live_`) + `GET`/`HEAD /health` 200 |
+| DB Migrations & Schema (`0001..0017`, `schema.sql`, `local_db.py`) | Data | `[x]` Synced & Applied | `test_migration_0017_schema_sql_and_local_db_parity` + `0015`/`0016`/`0017` (`20261212053212`) applied live on Supabase Cloud (`pnqjamwhgzqzvpiytcln`) with verified RLS |
+| Web & PC PWA (`frontend/`) | Controller / Brain / Data | `[x]` Verified | `node --test tests/*.mjs` (76 passed, 0 failed across 7 files) + `ui_eye.py` Light/Dark/EN PNGs |
+| Mobile App (`mobile/`) | Controller / Brain / Data | `[x]` Verified | `npx tsc --noEmit` (Exit 0), `mobile_core.test.mjs` (41 passed, 0 failed), `/mcp-integrations`, Android export (1,203 modules) |
 | iOS Share Extension (`mobile/ios/SherlinkShareExtension/`) | Controller / Data | `[ ]` Pending macOS/Xcode Device QA | Static Swift audit passed (`ShareModels.swift`, `ShareSheetView.swift`, `ShareApiClient.swift`, `ShareKeychainStore.swift` `ShareL10n` + separate-copy fields); runtime device/simulator QA requires macOS/Xcode |
 | Browser Extension (`extension/`) | Controller / Data | `[x]` Verified | `node --check extension/*.js` (Exit 0) + `extension/i18n.js` TH/EN VM DOM & Web sync test + separate-row duplicate warning |
 | Nous v3.1 Non-Breaking Rails (`.nous/`, `ruff.toml`) | Governance | `[x]` Active | `verify.py --project C:\Projects\Just-Save-It-` (Exit 0) |
@@ -40,6 +40,25 @@
 | W17 | Offline Queues Preserve Multiple Duplicate URLs and Sync Separate Copies on flush (`mobile/src/storage.ts`, `extension/api.js`) | `mobile_core.test.mjs` + `cycle2_regressions.test.mjs` | `[x]` |
 | W18 | IG Carousel Slide 2+ Hardening & Description Leak Elimination (`_resolve_media_with_existing`, 7-day Meta storage mirroring, viewer media-only healing, stale preview request guards, Case 3 fallback, `[role="dialog"]` DOM priority) | `test_unfurl_engine.py` + `ui_parity_and_fixes.test.mjs` + `mobile_core.test.mjs` | `[x]` |
 | W19 | Complete TH/EN i18n Across Chrome Extension (`extension/i18n.js` + `SHERLINK_EXTENSION_LANG` bridge sync + context menus/notifications), Web, Mobile, iOS Share Extension (`ShareL10n`), and Backend (`summary_language` + English fallback strings) with tightened test gates | `ui_parity_and_fixes.test.mjs` + `mobile_core.test.mjs` + `pytest -q` | `[x]` |
+| W20 | MCP OAuth 2.1 Discovery & DCR (`RFC 9728 / 8414 / 7591`): `401 WWW-Authenticate resource_metadata`, `/.well-known/*`, `POST /oauth/register` with SSRF/scheme `redirect_uri` guard & IP rate limit | `backend/tests/test_mcp_oauth21.py` | `[x]` |
+| W21 | MCP OAuth 2.1 PKCE `S256` Handshake, Refresh Rotation Family Replay Protection & Dual-Token Auth (`jsi_oat_` + backward-compatible `jsi_live_`), `0017_mcp_oauth21.sql` + `schema.sql` + `local_db.py` + account cleanup | `backend/tests/test_mcp_oauth21.py` + `test_mcp_full_parity.py` + `pytest -q` (216 passed) | `[x]` |
+| W22 | Web/PC Dedicated MCP Page (`frontend/src/screens/mcp.js`), OAuth Consent Screen (`/?mcp_oauth=`), Clean `Account & Security` Separation (zero MCP UI), AI shortcut rewire & TH/EN i18n | `frontend/tests/mcp_ui_and_oauth.test.mjs` + `ui_eye.py` Light/Dark/EN PNGs | `[x]` |
+| W23 | Chrome Extension `⋯` Overflow Submenu Quick Shortcut (`เชื่อมต่อ AI ภายนอก (MCP) ↗` -> `${webOrigin}/?section=mcp`) with Figma `319:541` preserved | `node --check extension/*.js` + `mcp_ui_and_oauth.test.mjs` | `[x]` |
+| W24 | Mobile (iOS & Android) Dedicated `/mcp-integrations` Screen with 4-Section Parity, Clean `securityModalOpen` Separation, AI shortcut rewire, 0 `Buffer`, 0 `FIGMA_INK.`, 44px touch targets | `npx tsc --noEmit` + `mobile_core.test.mjs` (41 passed) + Android Expo export (1,203 modules) | `[x]` |
+| W25 | Full `verify.py` Exit `0`, Independent Read-Only Auditor `VERDICT: PASS`, Cloud `0017` Migration & `.nous/` Living Map Sync | `verify.py` Exit `0` + Read-Only Re-Audit `VERDICT: PASS (0/0/0/0/0)` + Cloud `0017` (`20261212053212`) + `.nous/` synced | `[x]` |
+
+## Active Planned Initiative — MCP OAuth 2.1 & Dedicated Cross-Device MCP UI
+- **Detailed Plan:** `docs/plans/2026-12-12-mcp-oauth21-and-cross-device-ui-plan.md`
+
+| Checkpoint | Slice | Title | Executor | Reasoning | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **CP1** | **S1** | DB `0017_mcp_oauth21.sql` + Backend OAuth 2.1 Engine, Discovery, DCR, Token Rotation & MCP Dual-Auth | `AGY Hydrogen` | Native | `[x]` |
+| **CP1** | **S2** | Backend OAuth 2.1, PKCE, Replay, Dual-Auth & `0017` Schema Parity Tests + CP1 Audit Gate (`muse-glimmer-30b` 2-Strike stall -> `AGY Hydrogen` fallback; Re-Audit `VERDICT: PASS 0/0/0/0/2`) | `my-models/muse-glimmer-30b` -> `AGY Hydrogen` | `default` | `[x]` |
+| **CP2** | **S3** | Web/PC Dedicated MCP Page (`mcp.js`), OAuth Consent Screen, Clean Security & Extension Shortcut | `AGY Hydrogen` | Native | `[x]` |
+| **CP2** | **S4** | Web/PC/Extension MCP UI, Separation & Consent Tests + `ui_eye.py` Visual QA Gate | `my-models/qwen3.8-27b` | `#fast` | `[x]` |
+| **CP3** | **S5** | Mobile Dedicated `/mcp-integrations` Screen, Clean Security Modal & Typed API Client | `AGY Hydrogen` | Native | `[x]` |
+| **CP3** | **S6** | Mobile MCP Parity, Security Separation & Runtime API Tests (`muse-glimmer-30b` + `qwen3.8-27b#fast` 2-Strike stall -> `AGY Hydrogen` fallback) | `my-models/muse-glimmer-30b` -> `AGY Hydrogen` | `default` | `[x]` |
+| **CP3** | **S7** | Full `verify.py`, Android Export (`1,203` modules), Read-Only Re-Audit (`VERDICT: PASS 0/0/0/0/0`), Cloud `0017` (`20261212053212`) & `.nous/` Sync | `AGY Hydrogen` + Read-Only Auditor | Native | `[x]` |
 
 ## Supabase Cloud & Production Deployment Checklist (CEO Action Required)
 
@@ -48,9 +67,10 @@
 3. ~~**Run `supabase/migrations/0013_universal_item_comments_reactions.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Verified already applied on live Supabase Cloud (`2026-12-11`, `verify_supabase_rls_0010_0014.py`).
 4. ~~**Run `supabase/migrations/0014_permission_lifecycle_and_account_cleanup.sql` in Supabase Cloud SQL Editor**~~ — `[x]` Applied to live Supabase Cloud via Supabase MCP & verified (`2026-12-11`, `verify_supabase_rls_0010_0014.py` Groups A–F + clean teardown).
 5. ~~**Run `0015_canonicalize_url_c_collation.sql` & `0016_allow_duplicate_user_items.sql` in Supabase Cloud**~~ — `[x]` Applied live via Supabase MCP on project `pnqjamwhgzqzvpiytcln` (`2026-12-12`).
-6. **Merge `comment-react` into deployment branch (`feat/sherlink-figma-redesign` / `main`) & rebuild Mobile APK / reload Chrome Extension** when CEO approves promotion to live Render Web/API and stores.
-7. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
-8. **Branch & PR:** Stabilization changes (`W13`–`W19`) are ready in local branch `comment-react` (NOT pushed without CEO approval).
+6. ~~**Run `supabase/migrations/0017_mcp_oauth21.sql` in Supabase Cloud (`pnqjamwhgzqzvpiytcln`)**~~ — `[x]` Applied live via Supabase MCP (`version 20261212053212`, `2026-12-12`; verified RLS on 4 new tables + `delete_user_account_data` + `get_advisors` security).
+7. **Merge `comment-react` into deployment branch (`feat/sherlink-figma-redesign` / `main`) & rebuild Mobile APK / reload Chrome Extension** when CEO approves promotion to live Render Web/API and stores. Also ensure `PUBLIC_API_URL` (`https://just-save-it-api.onrender.com`) is set in Render (`render.yaml`).
+8. **Verify Supabase Auth Settings** (`Authentication -> Settings`): ensure Access Token expiry and Refresh Token Reuse Interval (`>= 10s`) match production session longevity targets, and keep `sharely://auth-callback` + `https://just-save-it-web.onrender.com/**` in Redirect URLs.
+9. **Branch & PR:** Stabilization (`W13`–`W19`) and MCP OAuth 2.1 + Cross-Device MCP UI (`W20`–`W24`) changes are ready in local branch `comment-react` (NOT pushed without CEO approval).
 
 ## AI Blind-Spots & Risks
 - **Hermes Regex `/v` Crash:** Upgrading `query-string` beyond `7.1.3` breaks Hermes (`hermesc.exe`) while `expo-router@5.1.11` requires `query-string` at runtime without declaring it.
@@ -79,3 +99,4 @@
 | 2026-12-10 | Full Deep Audit Waves 1–3 (`0014`, Permission/Account Lifecycle, Auth/Extension/Mobile Offline & Realtime, MCP Tokens UI, F7 Filter, F16 Export JSON, Pin Icon Parity, TH/EN i18n, U1–U7 Polish, M1–M7 Hygiene) | `L1–L5`: Backend/Web/Mobile/iOS/Extension fixes + full Playwright PNG inspection + regression test suites | Active |
 | 2026-12-11 | Mobile & Web Parity S1–S7 (`detailNavContext` scoped prev/next + Web `savedPreview`/notification nav, `virtual-inbox` Favorite/Add + Home `viewer` guard + Watch Later dedup, F7 Filters, MCP Tokens UI + Account Email update, Favorites Realtime, TH/EN i18n) | `L1–L5`: `detailNavContext.ts`, `isOwnedWatchLaterFolder`, `inferMobileContentType`, auth-gen/seq isolation, Independent Read-Only Audit `VERDICT: PASS (0/0/0/2/3)` + all 5 polish items fixed (`folders`/`folder` Watch Later dedup & move view retention, `_clearUserScopedStorageUnlocked`, `closeSecurityModal` seq bump, runtime `clearSession` & legacy Watch Later tests), `verify.py --diff` Exit 0, Android export (1,201 modules) | Active |
 | 2026-12-12 | Stabilization CP1–CP3 (`S1–S7c`, `W13`–`W19`): `0015` COLLATE `"C"`, Auth session longevity (Web `30d`/Ext/Mobile `<1500B`/Mobile Web SecureStore bypass), Home full scroll, `0016` separate-row duplicate items + pre/post warnings & queue URL preservation, IG Carousel slide 2+ non-destructive healing & stale-preview guards, Chrome Extension `i18n.js` + Web sync, remaining TH/EN i18n & tightened AST-span test gates | `L1–L5`: Live `0015`/`0016` migrations, `pytest` (`207`), Frontend (`67` incl. Extension VM/DOM & tightened span scanner), Mobile (`39` incl. Swift `ShareModels`), Android bundle (`1,201` modules), `ui_eye.py` Desktop & Mobile Light/Dark/EN screenshots | Active |
+| 2026-12-12 | MCP OAuth 2.1 & Cross-Device Dedicated MCP UI (`CP1–CP3`, `W20`–`W25`): RFC 9728/8414/7591 Discovery+DCR, PKCE `S256`, rotation replay family revocation, dual auth (`jsi_oat_`+`jsi_live_`), `0017_mcp_oauth21.sql`, Web `mcp.js` + Consent + `?section=mcp` OAuth redirect preservation + `sessionStorage` leak hardening + confirm/stale guards, Extension `openMcpBtn`, Mobile `/mcp-integrations` (`revealBanner` web copy feedback), Clean `Account & Security` separation | `L1–L5`: Live Supabase Cloud `0017` (`20261212053212`), Backend `pytest` (`216`), Frontend (`76`), Mobile (`41`), Expo Android bundle (`1,203` modules), `ui_eye.py` (`5/5`), CP1 & CP2/CP3 Read-Only Re-Audits (`VERDICT: PASS`), full `verify.py` Exit `0` | Active |

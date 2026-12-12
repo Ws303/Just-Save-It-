@@ -73,6 +73,7 @@ import {
   resolveDetailNavIds,
 } from "./screens/links.js";
 import { renderAiScreen } from "./screens/ai.js";
+import { renderMcpScreen, renderMcpConsentScreen } from "./screens/mcp.js";
 import {
   renderProfileScreen,
   renderDisplayScreen,
@@ -140,6 +141,10 @@ function renderActiveMobileScreen(state) {
       return renderSavedPreviewScreen(state);
     case "ai":
       return renderAiScreen(state);
+    case "mcp":
+      return renderMcpScreen(state);
+    case "mcpConsent":
+      return renderMcpConsentScreen(state);
     case "profile":
       return renderProfileScreen(state);
     case "display":
@@ -847,6 +852,61 @@ appEl.addEventListener("change", async (e) => {
 });
 
 const PENDING_INVITE_STORAGE_KEY = "sharely_pending_invite_v1";
+const PENDING_MCP_OAUTH_STORAGE_KEY = "sherlink_pending_mcp_oauth_v1";
+
+function savePendingMcpOAuthId(requestId) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (requestId) {
+      sessionStorage.setItem(PENDING_MCP_OAUTH_STORAGE_KEY, String(requestId).trim());
+    } else {
+      sessionStorage.removeItem(PENDING_MCP_OAUTH_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+function loadPendingMcpOAuthId() {
+  try {
+    if (typeof sessionStorage === "undefined") return "";
+    return String(sessionStorage.getItem(PENDING_MCP_OAUTH_STORAGE_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function loadMcpPageData() {
+  if (store.state.api.mode === "live" && store.state.data.user?.isAuthenticated) {
+    apiClient.listMcpConnections().catch(() => {});
+    apiClient.listMcpTokens().catch(() => {});
+  }
+}
+
+const _mcpActionInFlight = new Set();
+
+async function _runConfirmedMcpAction({
+  inFlightKey,
+  confirmMessage,
+  requestFn,
+  successMessage,
+  failMessage,
+}) {
+  if (!inFlightKey || _mcpActionInFlight.has(inFlightKey)) return;
+  if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(confirmMessage)) {
+    return;
+  }
+  _mcpActionInFlight.add(inFlightKey);
+  try {
+    const res = await requestFn();
+    if (res?.stale) return;
+    if (res?.ok) {
+      store.showToast(successMessage);
+    } else {
+      store.showToast(res?.error || failMessage);
+    }
+  } finally {
+    _mcpActionInFlight.delete(inFlightKey);
+  }
+}
 
 function savePendingInvite(token, role = "viewer") {
   try {
@@ -880,12 +940,29 @@ function completePostAuthNavigation(fallbackScreen = "home") {
     store.navigate("inviteLanding", { viewportMode: activeVp, allowGuestSwitch: true });
     return;
   }
+  const pendingMcpId = store.state.ui.mcpOAuthPendingId || loadPendingMcpOAuthId();
+  if (pendingMcpId) {
+    store.state.ui.mcpOAuthPendingId = pendingMcpId;
+    store.navigate("mcpConsent", { viewportMode: activeVp });
+    apiClient.fetchMcpOAuthRequest(pendingMcpId).catch(() => {});
+    return;
+  }
   if (redirect && redirect.screen) {
     if (redirect.screen === "linkDetail") {
       navigateToLinkDetail(redirect.activeLinkId ?? store.state.ui.activeLinkId, {
         viewportMode: redirect.viewportMode || activeVp,
         activeFolderId: redirect.activeFolderId ?? store.state.ui.activeFolderId,
       });
+      return;
+    }
+    if (redirect.screen === "mcp") {
+      _pendingOpenSection = null;
+      cleanHandledQueryParams(["section"]);
+      store.navigate("mcp", {
+        viewportMode: redirect.viewportMode || activeVp,
+        pcSection: redirect.pcSection || "mcp",
+      });
+      loadMcpPageData();
       return;
     }
     store.navigate(redirect.screen, {
@@ -1076,6 +1153,7 @@ appEl.addEventListener("click", async (e) => {
       const nameInput = document.getElementById("mcpTokenNameInput");
       const tokenName = nameInput?.value?.trim() || "MCP Client";
       const res = await apiClient.createMcpToken(tokenName);
+      if (res?.stale) return;
       if (res?.ok) {
         if (nameInput) nameInput.value = "";
         store.showToast(pickLang(`สร้าง MCP Token "${tokenName}" แล้ว`, `Created MCP Token "${tokenName}"`));
@@ -1086,6 +1164,7 @@ appEl.addEventListener("click", async (e) => {
     }
     if (act === "refresh-mcp-tokens") {
       const res = await apiClient.listMcpTokens();
+      if (res?.stale) return;
       if (res?.ok) {
         store.showToast(pickLang("รีเฟรชรายการ MCP Token แล้ว", "MCP Token list refreshed"));
       } else {
@@ -1128,14 +1207,138 @@ appEl.addEventListener("click", async (e) => {
       store.showToast(copied ? pickLang("คัดลอก MCP Config (JSON) แล้ว", "MCP Config (JSON) copied") : pickLang("คัดลอกอัตโนมัติไม่สำเร็จ", "Auto-copy failed"));
       return;
     }
+    if (act === "dismiss-mcp-raw-token") {
+      ui.latestMcpRawToken = "";
+      store.emit();
+      return;
+    }
     if (act === "revoke-mcp-token") {
       const tokId = d.id || d.tokenId;
       if (!tokId) return;
-      const res = await apiClient.revokeMcpToken(tokId);
+      await _runConfirmedMcpAction({
+        inFlightKey: `tok:${tokId}`,
+        confirmMessage: pickLang(
+          "ต้องการเพิกถอน MCP Token นี้ใช่ไหม? AI Client ที่ใช้ Token นี้จะเชื่อมต่อไม่ได้อีก",
+          "Revoke this MCP Token? Clients using it will lose access.",
+        ),
+        requestFn: () => apiClient.revokeMcpToken(tokId),
+        successMessage: pickLang("เพิกถอน MCP Token แล้ว", "MCP Token revoked"),
+        failMessage: pickLang("เพิกถอน MCP Token ไม่สำเร็จ", "Failed to revoke MCP Token"),
+      });
+      return;
+    }
+    if (act === "copy-mcp-url") {
+      const base = (store.state.api.baseUrl || "https://just-save-it-api.onrender.com").replace(/\/+$/, "");
+      const mcpUrl = (ui.mcpCanonicalUrl || `${base}/mcp`).trim();
+      const copied = await copyText(mcpUrl);
+      store.showToast(copied ? pickLang("คัดลอก MCP URL แล้ว", "MCP URL copied") : pickLang("คัดลอกอัตโนมัติไม่สำเร็จ", "Auto-copy failed"));
+      return;
+    }
+    if (act === "refresh-mcp-connections") {
+      const res = await apiClient.listMcpConnections();
+      if (res?.stale) return;
       if (res?.ok) {
-        store.showToast(pickLang("เพิกถอน MCP Token แล้ว", "MCP Token revoked"));
+        store.showToast(pickLang("รีเฟรชรายการแอป AI ที่เชื่อมต่อแล้ว", "Connected AI apps refreshed"));
       } else {
-        store.showToast(res?.error || pickLang("เพิกถอน MCP Token ไม่สำเร็จ", "Failed to revoke MCP Token"));
+        store.showToast(res?.error || pickLang("โหลดรายการเชื่อมต่อไม่สำเร็จ", "Failed to load connected AI apps"));
+      }
+      return;
+    }
+    if (act === "revoke-mcp-connection") {
+      const famId = d.id;
+      if (!famId) return;
+      await _runConfirmedMcpAction({
+        inFlightKey: `conn:${famId}`,
+        confirmMessage: pickLang(
+          "ต้องการยกเลิกการเชื่อมต่อแอป AI นี้ใช่ไหม? แอปจะต้องขออนุญาตเข้าสู่ระบบใหม่",
+          "Disconnect this AI app? It will need to sign in and authorize again.",
+        ),
+        requestFn: () => apiClient.revokeMcpConnection(famId),
+        successMessage: pickLang("ยกเลิกการเชื่อมต่อแอป AI แล้ว", "AI app disconnected"),
+        failMessage: pickLang("ยกเลิกการเชื่อมต่อไม่สำเร็จ", "Failed to disconnect AI app"),
+      });
+      return;
+    }
+    if (act === "create-mcp-oauth-client") {
+      const nameInput = document.getElementById("mcpManualClientNameInput");
+      const redirectInput = document.getElementById("mcpManualRedirectUriInput");
+      const clientName = nameInput?.value?.trim() || "MCP Client";
+      const redirectUri = redirectInput?.value?.trim() || "";
+      if (!redirectUri) {
+        store.showToast(pickLang("กรุณากรอก Redirect URL ก่อนสร้าง Client", "Please enter a Redirect URL first"));
+        return;
+      }
+      const res = await apiClient.createManualMcpOAuthClient(clientName, redirectUri);
+      if (res?.stale) return;
+      if (res?.ok) {
+        if (nameInput) nameInput.value = "";
+        if (redirectInput) redirectInput.value = "";
+        store.showToast(pickLang(`สร้าง OAuth Client "${clientName}" แล้ว`, `Created OAuth Client "${clientName}"`));
+      } else {
+        store.showToast(res?.error || pickLang("สร้าง OAuth Client ไม่สำเร็จ", "Failed to create OAuth Client"));
+      }
+      return;
+    }
+    if (act === "dismiss-mcp-oauth-client") {
+      ui.latestMcpOAuthClient = null;
+      store.emit();
+      return;
+    }
+    if (act === "copy-mcp-oauth-client-id") {
+      const cid = String(ui.latestMcpOAuthClient?.client_id || "").trim();
+      if (!cid) return;
+      const copied = await copyText(cid);
+      store.showToast(copied ? pickLang("คัดลอก Client ID แล้ว", "Client ID copied") : pickLang("คัดลอกอัตโนมัติไม่สำเร็จ", "Auto-copy failed"));
+      return;
+    }
+    if (act === "copy-mcp-oauth-client-secret") {
+      const csec = String(ui.latestMcpOAuthClient?.client_secret || "").trim();
+      if (!csec) return;
+      const copied = await copyText(csec);
+      store.showToast(copied ? pickLang("คัดลอก Client Secret แล้ว", "Client Secret copied") : pickLang("คัดลอกอัตโนมัติไม่สำเร็จ", "Auto-copy failed"));
+      return;
+    }
+    if (act === "revoke-mcp-oauth-client") {
+      const cid = d.id;
+      if (!cid) return;
+      await _runConfirmedMcpAction({
+        inFlightKey: `client:${cid}`,
+        confirmMessage: pickLang(
+          "ต้องการเพิกถอน OAuth Client นี้ใช่ไหม? แอปที่ใช้ Client ID นี้จะเชื่อมต่อไม่ได้อีก",
+          "Revoke this OAuth Client? Apps using this Client ID will lose access.",
+        ),
+        requestFn: () => apiClient.revokeManualMcpOAuthClient(cid),
+        successMessage: pickLang("เพิกถอน OAuth Client แล้ว", "OAuth Client revoked"),
+        failMessage: pickLang("เพิกถอน OAuth Client ไม่สำเร็จ", "Failed to revoke OAuth Client"),
+      });
+      return;
+    }
+    if (act === "mcp-oauth-approve" || act === "mcp-oauth-deny") {
+      if (ui.mcpOAuthSubmitting) return;
+      const reqId = String(ui.mcpOAuthRequest?.request_id || ui.mcpOAuthPendingId || loadPendingMcpOAuthId() || "").trim();
+      if (!reqId) {
+        store.showToast(pickLang("ไม่พบรหัสคำขอ OAuth", "Missing OAuth request ID"));
+        return;
+      }
+      const approved = act === "mcp-oauth-approve";
+      const res = await apiClient.submitMcpOAuthDecision(reqId, approved);
+      if (res?.stale) return;
+      if (res?.ok && res.data?.redirect_url && /^https?:\/\//i.test(res.data.redirect_url)) {
+        savePendingMcpOAuthId(null);
+        ui.mcpOAuthPendingId = "";
+        ui.mcpOAuthRequest = null;
+        if (typeof window !== "undefined") {
+          window.location.replace(res.data.redirect_url);
+        }
+      } else {
+        const msg = res?.error || pickLang("ไม่สามารถดำเนินการอนุญาต OAuth ได้", "Could not complete OAuth authorization");
+        if (res?.status === 404 || res?.status === 410) {
+          savePendingMcpOAuthId(null);
+          ui.mcpOAuthPendingId = "";
+          ui.mcpOAuthError = msg;
+          store.emit();
+        }
+        store.showToast(msg);
       }
       return;
     }
@@ -1778,8 +1981,8 @@ appEl.addEventListener("click", async (e) => {
       ui.pcSection = d.pcSection;
       ui.notificationScreenOpen = d.pcSection === "notifications";
       store.emit();
-      if (d.pcSection === "security" && store.state.api.mode === "live" && store.state.data.user?.isAuthenticated) {
-        apiClient.listMcpTokens().catch(() => {});
+      if (d.pcSection === "mcp") {
+        loadMcpPageData();
       }
     }
     return;
@@ -1795,8 +1998,8 @@ appEl.addEventListener("click", async (e) => {
       viewportMode: ui.viewportMode === "web" ? "web" : "mobile",
       allowGuestSwitch: ui.authContext === "invite" || ["login", "emailLogin", "checkEmail"].includes(d.goScreen),
     });
-    if (navOk && d.goScreen === "security" && store.state.api.mode === "live" && store.state.data.user?.isAuthenticated) {
-      apiClient.listMcpTokens().catch(() => {});
+    if (navOk && d.goScreen === "mcp") {
+      loadMcpPageData();
     }
     return;
   }
@@ -3381,13 +3584,15 @@ function extractFirstHttpUrl(rawText = "") {
 
 function parseInitialRouteParams() {
   if (typeof window === "undefined") {
-    return { inviteToken: null, role: "viewer", oauthCode: null, itemId: null, shareTarget: false, sharedUrl: "", sharedTitle: "" };
+    return { inviteToken: null, role: "viewer", oauthCode: null, mcpOAuthId: null, openSection: null, itemId: null, shareTarget: false, sharedUrl: "", sharedTitle: "" };
   }
   const url = new URL(window.location.href);
   const pathMatch = url.pathname.match(/^\/invite\/([^/?#]+)/i);
   let inviteToken = pathMatch ? decodeURIComponent(pathMatch[1]) : url.searchParams.get("invite");
   let role = url.searchParams.get("role") || "";
   const oauthCode = url.searchParams.get("code");
+  let mcpOAuthId = url.searchParams.get("mcp_oauth");
+  const openSection = url.searchParams.get("section");
   const itemId = url.searchParams.get("item");
   const shareTarget = url.searchParams.get("share_target") === "1";
   const sharedUrl =
@@ -3404,10 +3609,19 @@ function parseInitialRouteParams() {
   } else if (!inviteToken) {
     savePendingInvite(null);
   }
+  if (mcpOAuthId) {
+    savePendingMcpOAuthId(mcpOAuthId);
+  } else if (oauthCode || hasOAuthHash) {
+    mcpOAuthId = loadPendingMcpOAuthId() || null;
+  } else {
+    savePendingMcpOAuthId(null);
+  }
   return {
     inviteToken: inviteToken ? String(inviteToken).trim() : null,
     role: role || "viewer",
     oauthCode,
+    mcpOAuthId: mcpOAuthId ? String(mcpOAuthId).trim() : null,
+    openSection: openSection ? String(openSection).trim() : null,
     itemId: itemId ? String(itemId).trim() : null,
     shareTarget,
     sharedUrl,
@@ -3417,6 +3631,7 @@ function parseInitialRouteParams() {
 
 const bootParams = parseInitialRouteParams();
 let _pendingOpenItemId = bootParams.itemId || null;
+let _pendingOpenSection = bootParams.openSection || null;
 let _pendingShareDraft =
   bootParams.shareTarget && (bootParams.sharedUrl || bootParams.sharedTitle)
     ? { url: bootParams.sharedUrl || "", title: bootParams.sharedTitle || "" }
@@ -3433,6 +3648,13 @@ function cleanHandledQueryParams(keys = []) {
 
 function applyPendingDeepLinks() {
   if (!store.state.data.user?.isAuthenticated) return;
+  if (_pendingOpenSection === "mcp") {
+    _pendingOpenSection = null;
+    cleanHandledQueryParams(["section"]);
+    const vp = store.state.ui.viewportMode === "web" ? "web" : "mobile";
+    store.navigate("mcp", { viewportMode: vp, pcSection: "mcp" });
+    loadMcpPageData();
+  }
   if (_pendingOpenItemId) {
     const targetItem = getLinkById(_pendingOpenItemId);
     if (targetItem) {
@@ -3480,6 +3702,9 @@ if (bootParams.inviteToken) {
   store.state.ui.authContext = "invite";
   savePendingInvite(bootParams.inviteToken, bootParams.role);
 }
+if (bootParams.mcpOAuthId) {
+  store.state.ui.mcpOAuthPendingId = bootParams.mcpOAuthId;
+}
 
 store.applyAppearanceToDom();
 if (!isQaModeEnabled()) {
@@ -3498,6 +3723,18 @@ if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
 }
 if (bootParams.inviteToken) {
   store.state.ui.screen = "inviteLanding";
+} else if (bootParams.mcpOAuthId) {
+  if (store.state.ui.authGuardEnabled === false || hasRefreshableSession(store.state)) {
+    store.state.ui.screen = "mcpConsent";
+  } else {
+    store.state.ui.viewportMode = resolveDefaultViewportMode();
+    store.state.ui.screen = "login";
+    store.state.ui.postAuthRedirect = {
+      screen: "mcpConsent",
+      viewportMode: resolveDefaultViewportMode(),
+    };
+  }
+  apiClient.fetchMcpOAuthRequest(bootParams.mcpOAuthId).catch(() => {});
 } else if (
   store.state.ui.authGuardEnabled !== false &&
   !hasRefreshableSession(store.state) &&
@@ -3505,6 +3742,19 @@ if (bootParams.inviteToken) {
 ) {
   store.state.ui.viewportMode = resolveDefaultViewportMode();
   store.state.ui.screen = "login";
+  if (_pendingOpenSection === "mcp") {
+    store.state.ui.postAuthRedirect = {
+      screen: "mcp",
+      pcSection: "mcp",
+      viewportMode: resolveDefaultViewportMode(),
+    };
+  }
+} else if (_pendingOpenSection === "mcp" && store.state.data.user?.isAuthenticated) {
+  _pendingOpenSection = null;
+  cleanHandledQueryParams(["section"]);
+  store.state.ui.screen = "mcp";
+  store.state.ui.pcSection = "mcp";
+  loadMcpPageData();
 }
 const scheduleRenderApp = createFrameCoalescer(renderApp);
 store.subscribe(scheduleRenderApp);

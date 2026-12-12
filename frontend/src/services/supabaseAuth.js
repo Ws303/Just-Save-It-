@@ -38,7 +38,7 @@ export function buildAuthRedirectUrl(runtimeWindow = typeof window !== "undefine
   try {
     const u = new URL(runtimeWindow.location.href);
     const keep = new URLSearchParams();
-    for (const k of ["invite", "role", "qa"]) {
+    for (const k of ["invite", "role", "qa", "section"]) {
       const v = u.searchParams.get(k);
       if (v) keep.set(k, v);
     }

@@ -405,16 +405,16 @@ export default function AiSettingsScreen() {
 
         <Pressable
           style={styles.mcpShortcutCard}
-          onPress={() => router.push("/(tabs)/profile?openSecurity=1" as never)}
+          onPress={() => router.push("/mcp-integrations")}
         >
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={styles.mcpShortcutTitle}>
-              {tr("เชื่อมต่อ AI ภายนอก (MCP Tokens)", "External AI Integrations (MCP Tokens)")}
+              {t("mcpTitle")}
             </Text>
             <Text style={styles.tinyHint}>
               {tr(
-                "สร้างหรือจัดการ Token สำหรับ Claude Desktop / Cursor",
-                "Create or manage access tokens for Claude Desktop / Cursor",
+                "เชื่อม Gemini, Claude, ChatGPT หรือจัดการ MCP Tokens",
+                "Connect Gemini, Claude, ChatGPT, or manage MCP tokens",
               )}
             </Text>
           </View>

@@ -499,6 +499,7 @@ function RootLayoutContent() {
         <Stack.Screen name="share" options={{ headerShown: false }} />
         <Stack.Screen name="item/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="folder/[id]" options={{ headerShown: false }} />
+        <Stack.Screen name="mcp-integrations" options={{ headerShown: false }} />
       </Stack>
 
       {showWebAuthGuard ? (

@@ -8,11 +8,11 @@
 
 | ส่วนงาน | ตำแหน่งหลัก | สถานะปัจจุบัน |
 | --- | --- | --- |
-| **Backend API & MCP Server** | `backend/` (`Login`, `Database`, `Unfurl`, `Reminders`, `Ai`) | FastAPI + Pydantic v2 + `/mcp` (SSE & Streamable HTTP, **22 Tools** ครบทั้ง F20, pin/favorite, members/invites, reminders/snooze, preview, profile/export), Zero-Config `LocalDevDatabase`, `GET`/`HEAD /health`, rate limiters enforced (429) |
-| **Database Schema & Migrations** | `supabase/migrations/0001..0014`, `backend/Database/schema.sql` | 14 ตาราง + RLS + Triggers + RPCs (`search_user_items_for_user`, `accept_invite_for_user`, `delete_user_account_data`, `0010`..`0014`) ซิงก์ตรงกัน 100% |
-| **Web & PC PWA** | `frontend/` (`src/`, `styles/`, `tests/`, `sw.js`, `config.js`) | เชื่อมต่อ Backend จริงแล้ว (SWR `localStorage` cache + `/api/workspace` + Supabase Realtime self-echo per-entity), รองรับ Light/Dark Mode (รวม PC Login), **TH/EN i18n**, PC 2-column `.pc-link-grid`, MCP Tokens UI, Quick Media Filters (`F7`), Export JSON/CSV (`F16`), Recurring Reminders, Pin ในโฟลเดอร์, Shared Folder Comments & IG-Style Reactions (`F20`) |
-| **Mobile App & iOS Share Ext** | `mobile/` (`app/`, `src/`, `ios/SherlinkShareExtension/`) | Expo SDK 53 + Expo Router `5.1.11`, Light/Dark dynamic `useAppColors()`, **TH/EN i18n**, pure-JS JWT decode (`0` `Buffer`), 2-mode Safari Sheet, Edit Title, Duplicate Warning (Mobile + Swift), Export JSON/CSV, Folder Pinning (Unified Pin icon via `MaterialCommunityIcons`), Shared Folder Comments & Reactions + Workspace Realtime (`realtimeWorkspace.ts`), `"query-string": "7.1.3"` pinned สำหรับ Hermes |
-| **Browser Extension (MV3)** | `extension/` (`popup.html/css/js`, `api.js`, `background.js`, `content_assist.js`) | Load unpacked พร้อมใช้งานทันที รองรับ auto-refresh JWT, pre-save duplicate warning banner + post-save `deduplicated` status, AI summarize (`save_to_note: false`), และคีย์ลัดบันทึกทันใจ |
+| **Backend API & MCP Server** | `backend/` (`Login`, `Database`, `Unfurl`, `Reminders`, `Ai`) | FastAPI + Pydantic v2 + `/mcp` (**22 Tools**, OAuth 2.1 `jsi_oat_` + PAT `jsi_live_`, RFC 9728/8414/7591 Discovery & DCR, PKCE `S256`), Zero-Config `LocalDevDatabase`, `GET`/`HEAD /health`, rate limiters enforced (429) |
+| **Database Schema & Migrations** | `supabase/migrations/0001..0017`, `backend/Database/schema.sql` | 18 ตาราง + RLS + Triggers + RPCs (`0010`..`0017` incl. MCP OAuth 2.1 + `delete_user_account_data`) ซิงก์ตรงกัน 100% (`0017` รอ CEO ยืนยันยิงขึ้น Cloud) |
+| **Web & PC PWA** | `frontend/` (`src/`, `styles/`, `tests/`, `sw.js`, `config.js`) | เชื่อมต่อ Backend จริงแล้ว (SWR `localStorage` cache + `/api/workspace` + Supabase Realtime), Light/Dark Mode, **TH/EN i18n**, PC 2-column, หน้า `mcp.js` + OAuth Consent แยกจาก Security, Quick Filters (`F7`), Export (`F16`), Pin, F20 Comments/Reactions |
+| **Mobile App & iOS Share Ext** | `mobile/` (`app/`, `src/`, `ios/SherlinkShareExtension/`) | Expo SDK 53 + Expo Router `5.1.11`, Light/Dark dynamic `useAppColors()`, **TH/EN i18n**, pure-JS JWT (`0` `Buffer`), หน้า `/mcp-integrations` แยกจาก Security Modal, Safari Sheet, Edit Title, Separate-Copy Duplicate Warning, Pin, F20 Realtime, `"query-string": "7.1.3"` pinned สำหรับ Hermes |
+| **Browser Extension (MV3)** | `extension/` (`popup.html/css/js`, `i18n.js`, `api.js`, `background.js`, `content_assist.js`) | Load unpacked พร้อมใช้งาน รองรับ TH/EN (`i18n.js`), auto-refresh JWT, pre/post duplicate warning, AI summarize (`save_to_note: false`), และเมนูลัด `⋯` เปิดหน้า MCP (`/?section=mcp`) |
 | **Nous v3.1 Governance** | `.nous/` (`STATUS.md`, `ARCHITECTURE.md`, `layers/`, `rules.json`), `ruff.toml` | บังคับ guardrail เชิงกลผ่าน `tools/verify.py` (0 `as any`, 0 `Buffer`, 0 static `FIGMA_INK.`, 0 `except: pass`) |
 
 ---
@@ -32,9 +32,9 @@ Just-Save-It-/
 │   ├── Database/                    # client.py, local_db.py, supabase_client.py, repository.py, router.py, schemas.py, text_hygiene.py, schema.sql
 │   ├── Unfurl/                      # /api/preview, /refresh-preview, /video, extractors.py (incl. Lemon8), security.py (SSRF), webp_storage.py
 │   ├── Reminders/                   # /api/reminders*, local-sync, unroller.py (DST-safe / iOS 64 slots), push_adapters.py
-│   ├── Ai/                          # /api/ai/summarize (3 tiers), llm_client.py, content_extractor.py, mcp_server.py
+│   ├── Ai/                          # /api/ai/summarize, llm_client.py, content_extractor.py, mcp_server.py, mcp_oauth_brain.py, mcp_oauth_router.py
 │   ├── scripts/verify_supabase_live.py
-│   └── tests/                       # Pytest suite (189 tests)
+│   └── tests/                       # Pytest suite (incl. test_mcp_oauth21.py)
 ├── frontend/
 │   ├── index.html / config.js / sw.js / manifest.webmanifest
 │   ├── styles/                      # tokens.css (Light + Dark WCAG AA), app.css
@@ -42,11 +42,11 @@ Just-Save-It-/
 │   │   ├── main.js                  # Controller event loop, auth context guards, realtime bindings
 │   │   ├── state/store.js           # Central state, URL normalization, duplicate match, pinned-first sorting
 │   │   ├── services/                # apiClient.js (SWR + field-scoped rollback), supabaseAuth.js, realtimeClient.js, pushClient.js, routeGuard.js
-│   │   └── screens/                 # auth.js, common.js, folders.js, links.js, webExtension.js, ai.js, profile.js, home.js
-│   └── tests/                       # security_and_state.test.mjs + ui_parity_and_fixes.test.mjs
+│   │   └── screens/                 # auth.js, common.js, folders.js, links.js, mcp.js, webExtension.js, ai.js, profile.js, home.js
+│   └── tests/                       # security_and_state.test.mjs, ui_parity_and_fixes.test.mjs, mcp_ui_and_oauth.test.mjs, ...
 ├── mobile/
 │   ├── package.json                 # สำคัญ: คง "query-string": "7.1.3" ใน dependencies & overrides เสมอ
-│   ├── app/                         # Expo Router screens ((tabs)/*, folder/[id].tsx, item/[id].tsx, login.tsx, auth-callback.tsx)
+│   ├── app/                         # Expo Router screens ((tabs)/*, folder/[id].tsx, item/[id].tsx, mcp-integrations.tsx, login.tsx, auth-callback.tsx)
 │   ├── src/                         # api.ts (pure-JS base64/JWT), storage.ts (FIFO queue), itemHelpers.ts, figmaTheme.ts, useAppColors.ts
 │   ├── src/__tests__/mobile_core.test.mjs
 │   └── ios/SherlinkShareExtension/  # SwiftUI Share Extension (ShareModels.swift, ShareSheetView.swift, ShareApiClient.swift)

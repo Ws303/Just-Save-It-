@@ -58,12 +58,12 @@
     "node --check docs/kanban/board-data.js"
   ],
   "fast_test_commands": [
-    "powershell -NoProfile -Command \"Set-Location frontend; node --test tests/security_and_state.test.mjs tests/ui_parity_and_fixes.test.mjs tests/cycle2_regressions.test.mjs tests/shared_comments_reactions.test.mjs tests/wave1_auth_and_roles.test.mjs tests/wave2_wave3_features.test.mjs\"",
+    "powershell -NoProfile -Command \"Set-Location frontend; node --test tests/security_and_state.test.mjs tests/ui_parity_and_fixes.test.mjs tests/cycle2_regressions.test.mjs tests/shared_comments_reactions.test.mjs tests/wave1_auth_and_roles.test.mjs tests/wave2_wave3_features.test.mjs tests/mcp_ui_and_oauth.test.mjs\"",
     "node --test mobile/src/__tests__/mobile_core.test.mjs"
   ],
   "test_commands": [
     "powershell -NoProfile -Command \"Set-Location backend; python -m pytest -q\"",
-    "powershell -NoProfile -Command \"Set-Location frontend; node --test tests/security_and_state.test.mjs tests/ui_parity_and_fixes.test.mjs tests/cycle2_regressions.test.mjs tests/shared_comments_reactions.test.mjs tests/wave1_auth_and_roles.test.mjs tests/wave2_wave3_features.test.mjs\"",
+    "powershell -NoProfile -Command \"Set-Location frontend; node --test tests/security_and_state.test.mjs tests/ui_parity_and_fixes.test.mjs tests/cycle2_regressions.test.mjs tests/shared_comments_reactions.test.mjs tests/wave1_auth_and_roles.test.mjs tests/wave2_wave3_features.test.mjs tests/mcp_ui_and_oauth.test.mjs\"",
     "node --test mobile/src/__tests__/mobile_core.test.mjs"
   ]
 }

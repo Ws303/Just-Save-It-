@@ -35,6 +35,8 @@ services:
         value: "^chrome-extension://[a-p]{32}$"
       - key: APP_URL
         value: "https://just-save-it-web.onrender.com"
+      - key: PUBLIC_API_URL
+        value: "https://just-save-it-api.onrender.com"
       - key: VAPID_SUBJECT
         value: "mailto:support@justsaveit.app"
       - key: VAPID_PUBLIC_KEY

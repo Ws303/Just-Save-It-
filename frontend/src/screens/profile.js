@@ -70,6 +70,17 @@ export function renderProfileBody(state) {
               ${icons.chevronRight(17)}
             </button>
 
+            <button type="button" class="settings-row" ${isWeb ? `data-pc-section="mcp"` : `data-go-screen="mcp"`}>
+              <div class="inline-flex-row" style="gap:12px;">
+                <span style="color:var(--ink-secondary);display:inline-flex;">${icons.link(20)}</span>
+                <div>
+                  <div style="font-size:15px;font-weight:700;">${escHtml(t("mcpTitle"))}</div>
+                  <div class="tiny-hint">${escHtml(t("mcpMenuSub"))}</div>
+                </div>
+              </div>
+              ${icons.chevronRight(17)}
+            </button>
+
             <button type="button" class="settings-row" ${isWeb ? `data-pc-section="display"` : `data-go-screen="display"`}>
               <div class="inline-flex-row" style="gap:12px;">
                 <span style="color:var(--ink-secondary);display:inline-flex;">${icons.palette(20)}</span>
@@ -256,51 +267,6 @@ export function renderSecurityBody(state) {
               ${escHtml(pickLang("คัดลอก Token", "Copy Token"))}
             </button>
           </div>
-        </div>
-
-        <hr style="border:none;border-top:1px solid var(--border-divider);width:100%;" />
-
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <strong style="font-size:15px;">${escHtml(pickLang("เชื่อมต่อ AI ภายนอก (MCP Tokens)", "External AI Integrations (MCP Tokens)"))}</strong>
-            <button type="button" class="figma-detail-edit-pill" data-action="refresh-mcp-tokens">${escHtml(pickLang("รีเฟรช", "Refresh"))}</button>
-          </div>
-          <p class="tiny-hint" style="margin:0;">${escHtml(pickLang("สร้าง Personal Access Token สำหรับเชื่อมต่อ Sherlink เข้ากับ Claude Desktop, Cursor หรือ AI Client อื่น ๆ", "Create a Personal Access Token to connect Sherlink to Claude Desktop, Cursor, or other MCP clients."))}</p>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <input class="field-input" style="flex:1;" type="text" id="mcpTokenNameInput" placeholder="${escHtml(pickLang("เช่น Claude Desktop", "e.g. Claude Desktop"))}" />
-            <button type="button" class="btn-accent-pill" style="height:44px;padding:0 16px;white-space:nowrap;" data-action="create-mcp-token">${escHtml(pickLang("สร้าง Token", "Create Token"))}</button>
-          </div>
-          ${
-            state.ui.latestMcpRawToken
-              ? `<div style="background:var(--bg-muted);border:1px solid var(--border-card);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
-                   <strong style="font-size:12.5px;color:var(--theme-accent-text);">${escHtml(pickLang("บันทึก Token นี้ไว้ทันที (แสดงครั้งเดียว):", "Copy this token now (shown once):"))}</strong>
-                   <code style="font-size:12px;word-break:break-all;background:var(--bg-card);padding:6px 8px;border-radius:8px;">${escHtml(state.ui.latestMcpRawToken)}</code>
-                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                     <button type="button" class="btn-outline-pill" data-action="copy-mcp-raw-token">${escHtml(pickLang("คัดลอก Token", "Copy Token"))}</button>
-                     <button type="button" class="btn-outline-pill" data-action="copy-mcp-config">${escHtml(pickLang("คัดลอก Config (JSON)", "Copy Config (JSON)"))}</button>
-                   </div>
-                 </div>`
-              : ""
-          }
-          ${
-            Array.isArray(state.ui.mcpTokens) && state.ui.mcpTokens.length > 0
-              ? `<div style="display:flex;flex-direction:column;gap:6px;">
-                   ${state.ui.mcpTokens
-                     .filter((tok) => !tok?.revoked_at)
-                     .map(
-                       (tok) => `
-                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border-card);border-radius:10px;">
-                       <div style="min-width:0;">
-                         <div style="font-size:13.5px;font-weight:700;color:var(--ink-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(tok.name || "MCP Token")}</div>
-                         <div class="tiny-hint">${escHtml(tok.token_prefix || "jsi_live_")}…</div>
-                       </div>
-                       <button type="button" class="btn-outline-pill" style="min-height:36px;padding:0 12px;color:var(--theme-accent-text);" data-action="revoke-mcp-token" data-id="${escHtml(tok.id)}">${escHtml(pickLang("เพิกถอน", "Revoke"))}</button>
-                     </div>`
-                     )
-                     .join("")}
-                 </div>`
-              : `<p class="tiny-hint" style="margin:0;">${escHtml(pickLang("ยังไม่มี Token ที่ใช้งานอยู่", "No active tokens yet"))}</p>`
-          }
         </div>
 
         <hr style="border:none;border-top:1px solid var(--border-divider);width:100%;" />

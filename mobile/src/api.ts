@@ -132,6 +132,34 @@ export interface McpTokenRecord {
   revoked_at?: string | null;
 }
 
+export interface McpOAuthConnection {
+  family_id: string;
+  client_id?: string;
+  client_name?: string;
+  scope?: string;
+  created_at?: string;
+  last_used_at?: string | null;
+  access_expires_at?: string;
+  refresh_expires_at?: string | null;
+}
+
+export interface McpOAuthClientRecord {
+  client_id: string;
+  client_name?: string;
+  name?: string;
+  client_secret?: string;
+  redirect_uris?: string[];
+  token_endpoint_auth_method?: string;
+  scope?: string;
+  created_at?: string;
+}
+
+export interface McpConnectionsPayload {
+  connections?: McpOAuthConnection[];
+  oauth_clients?: McpOAuthClientRecord[];
+  mcp_url?: string;
+}
+
 type WorkspacePayload = {
   me: JsonRecord | null;
   items: MobileLinkItem[];
@@ -1892,6 +1920,35 @@ export async function createMcpToken(name: string): Promise<ApiResult<McpTokenRe
 
 export async function revokeMcpToken(tokenId: string): Promise<ApiResult<JsonRecord>> {
   return apiFetch<JsonRecord>(`/api/auth/tokens/${encodeURIComponent(tokenId)}`, { method: "DELETE" });
+}
+
+export async function listMcpConnections(): Promise<ApiResult<McpConnectionsPayload>> {
+  return apiFetch<McpConnectionsPayload>("/api/mcp/connections");
+}
+
+export async function revokeMcpConnection(familyId: string): Promise<ApiResult<JsonRecord>> {
+  return apiFetch<JsonRecord>(`/api/mcp/connections/${encodeURIComponent(familyId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function createManualMcpOAuthClient(
+  name: string,
+  redirectUri: string,
+): Promise<ApiResult<McpOAuthClientRecord>> {
+  return apiFetch<McpOAuthClientRecord>("/api/mcp/oauth-clients", {
+    method: "POST",
+    body: {
+      name: name.trim() || "Mobile Client",
+      redirect_uri: redirectUri.trim(),
+    },
+  });
+}
+
+export async function revokeManualMcpOAuthClient(clientId: string): Promise<ApiResult<JsonRecord>> {
+  return apiFetch<JsonRecord>(`/api/mcp/oauth-clients/${encodeURIComponent(clientId)}`, {
+    method: "DELETE",
+  });
 }
 
 export async function exportWorkspaceJson(): Promise<ApiResult<JsonRecord>> {

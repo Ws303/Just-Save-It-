@@ -506,6 +506,12 @@ def delete_my_account(
         db.table("daily_ai_usage").delete().eq("user_id", user_id).execute()
         db.table("api_tokens").delete().eq("user_id", user_id).execute()
         try:
+            db.table("mcp_oauth_codes").delete().eq("user_id", user_id).execute()
+            db.table("mcp_oauth_tokens").delete().eq("user_id", user_id).execute()
+            db.table("mcp_oauth_clients").delete().eq("owner_user_id", user_id).execute()
+        except Exception as exc:
+            logger.debug("Optional mcp_oauth cleanup skipped during account deletion: %s", exc)
+        try:
             db.table("beta_feedback").delete().eq("user_id", user_id).execute()
         except Exception as exc:
             logger.debug("Optional beta_feedback cleanup skipped during account deletion: %s", exc)

@@ -3979,15 +3979,14 @@ test("S1-S6 Mobile & Web Parity: detailNavContext scoping, F7 filters, virtual-i
   assert.match(foldersSrc, /const uncatFolder = folders\.find/);
   assert.match(foldersSrc, /const regularFolders = folders\.filter/);
 
-  // S4 MCP Tokens UI & Email update + auth-gen isolation & isolated seq refs
-  assert.match(profileSrc, /listMcpTokens/);
-  assert.match(profileSrc, /createMcpToken/);
-  assert.match(profileSrc, /revokeMcpToken/);
+  // S4/W24 Security separation (Email only in Profile Security) + dedicated /mcp-integrations routing
   assert.match(profileSrc, /updateAccountEmail/);
   assert.match(profileSrc, /resetSecurityStateForAuthChange/);
-  assert.match(profileSrc, /mcpCreateSeqRef/);
   assert.match(profileSrc, /emailSeqRef/);
-  assert.match(aiSrc, /\/\(tabs\)\/profile\?openSecurity=1/);
+  assert.doesNotMatch(profileSrc, /listMcpTokens|createMcpToken|revokeMcpToken|openSecurity=1/);
+  assert.match(profileSrc, /router\.push\("\/mcp-integrations"\)/);
+  assert.match(aiSrc, /router\.push\("\/mcp-integrations"\)/);
+  assert.doesNotMatch(aiSrc, /openSecurity=1/);
 
   const apiSrc = readFileSync(new URL("../api.ts", import.meta.url), "utf8");
   assert.match(apiSrc, /updateAccountEmail[\s\S]*?ensureFreshSession\(60\)[\s\S]*?refreshSessionDetailed\(\)/);
@@ -4463,6 +4462,147 @@ test("Mobile sharely://share route exists and extracts URL from route params bef
 
   const homeSrc = readFileSync(resolve(here, "../../app/(tabs)/index.tsx"), "utf8");
   assert.match(homeSrc, /router\.setParams\(\{\s*sharedUrl:\s*undefined,\s*sharedTitle:\s*undefined\s*\}\)/);
+});
+
+test("W24: Dedicated Mobile MCP Integrations screen parity, guards, and runtime API calls", async () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const layoutSrc = readFileSync(resolve(here, "../../app/_layout.tsx"), "utf8");
+  const mcpScreenSrc = readFileSync(resolve(here, "../../app/mcp-integrations.tsx"), "utf8");
+  const i18nSrc = readFileSync(resolve(here, "../i18n.ts"), "utf8");
+
+  // 1. Route registration & dedicated screen parity contracts
+  assert.match(layoutSrc, /<Stack\.Screen\s+name="mcp-integrations"/);
+  assert.match(mcpScreenSrc, /listMcpConnections/);
+  assert.match(mcpScreenSrc, /revokeMcpConnection/);
+  assert.match(mcpScreenSrc, /listMcpTokens/);
+  assert.match(mcpScreenSrc, /createMcpToken/);
+  assert.match(mcpScreenSrc, /revokeMcpToken/);
+  assert.match(mcpScreenSrc, /createManualMcpOAuthClient/);
+  assert.match(mcpScreenSrc, /revokeManualMcpOAuthClient/);
+  assert.match(mcpScreenSrc, /buildMcpClientConfigJson/);
+  assert.match(mcpScreenSrc, /useAppColors\(\)/);
+  assert.match(mcpScreenSrc, /useI18n\(\)/);
+  assert.match(mcpScreenSrc, /getAuthGeneration\(\)/);
+  assert.match(mcpScreenSrc, /mcpLoadSeqRef/);
+  assert.match(mcpScreenSrc, /mcpCreateSeqRef/);
+  assert.match(mcpScreenSrc, /manualCreateSeqRef/);
+  assert.match(mcpScreenSrc, /manualExpanded/);
+  assert.match(i18nSrc, /mcpTitle:/);
+  assert.match(i18nSrc, /mcpConnectedAppsTitle:/);
+  assert.match(i18nSrc, /mcpManualTitle:/);
+
+  // 2. Enforce repo guardrails on mcp-integrations.tsx (no FIGMA_INK., Buffer, or any)
+  assert.doesNotMatch(mcpScreenSrc, /FIGMA_INK\./);
+  assert.doesNotMatch(mcpScreenSrc, /\bBuffer\b/);
+  assert.doesNotMatch(mcpScreenSrc, /\bas\s+any\b|:\s*any\b/);
+
+  // 3. Runtime API tests for MCP OAuth 2.1 connections & manual OAuth clients
+  const {
+    listMcpConnections,
+    revokeMcpConnection,
+    createManualMcpOAuthClient,
+    revokeManualMcpOAuthClient,
+  } = await import("../api.ts");
+
+  const mem = new Map();
+  const memBackend = {
+    getItem: async (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: async (k, v) => {
+      mem.set(k, String(v));
+    },
+    removeItem: async (k) => {
+      mem.delete(k);
+    },
+  };
+  __setStorageBackendsForTests({ standard: memBackend, secure: memBackend });
+
+  const origFetch = globalThis.fetch;
+  const makeFreshJwt = (sub) => {
+    const body = btoa(JSON.stringify({ sub, exp: Math.floor(Date.now() / 1000) + 3600 }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    return `eyJhbGciOiJIUzI1NiJ9.${body}.sig`;
+  };
+
+  try {
+    await clearSession();
+    await saveSession({
+      access_token: makeFreshJwt("u-mcp-1"),
+      refresh_token: "rt-mcp-1",
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      user: { id: "u-mcp-1", email: "mcp@test.local" },
+    });
+
+    const seenCalls = [];
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+      const hdrs = init?.headers && typeof init.headers === "object" ? init.headers : {};
+      const authHeader = String(hdrs.Authorization || hdrs.authorization || "");
+      seenCalls.push({ url: u, method, body: init?.body ? String(init.body) : "", hasAuth: authHeader.startsWith("Bearer ") });
+      if (!authHeader.startsWith("Bearer ")) {
+        return new Response(JSON.stringify({ detail: "Unauthorized" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (u.endsWith("/api/mcp/connections") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            mcp_url: "https://api.example.com/mcp",
+            connections: [{ family_id: "fam-1", client_name: "Gemini Web", client_id: "cid-1" }],
+            oauth_clients: [{ client_id: "cid-1", client_name: "Custom", redirect_uris: ["https://claude.ai/cb"] }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (u.includes("/api/mcp/connections/fam%2F1") && method === "DELETE") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (u.endsWith("/api/mcp/oauth-clients") && method === "POST") {
+        return new Response(
+          JSON.stringify({ client_id: "cid-manual", client_secret: "sec-1", client_name: "Cursor" }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (u.includes("/api/mcp/oauth-clients/cid%201") && method === "DELETE") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ detail: "unexpected" }), { status: 500 });
+    };
+
+    const listRes = await listMcpConnections();
+    assert.equal(listRes.ok, true);
+    assert.equal(listRes.data?.connections?.length, 1);
+
+    const revConnRes = await revokeMcpConnection("fam/1");
+    assert.equal(revConnRes.ok, true);
+
+    const createClientRes = await createManualMcpOAuthClient("  Cursor  ", " https://cursor.sh/oauth ");
+    assert.equal(createClientRes.ok, true);
+    assert.equal(createClientRes.data?.client_id, "cid-manual");
+
+    const revClientRes = await revokeManualMcpOAuthClient("cid 1");
+    assert.equal(revClientRes.ok, true);
+
+    assert.equal(seenCalls.length, 4);
+    assert.ok(seenCalls.every((c) => c.hasAuth));
+    assert.deepEqual(
+      JSON.parse(seenCalls[2].body),
+      { name: "Cursor", redirect_uri: "https://cursor.sh/oauth" },
+    );
+
+    // After clearSession, no Bearer header is sent and 401 is surfaced cleanly
+    await clearSession();
+    const afterLogout = await listMcpConnections();
+    assert.equal(afterLogout.ok, false);
+    assert.equal(afterLogout.status, 401);
+    assert.equal(seenCalls.at(-1)?.hasAuth, false);
+  } finally {
+    globalThis.fetch = origFetch;
+    await clearSession();
+  }
 });
 
 

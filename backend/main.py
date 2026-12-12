@@ -22,6 +22,11 @@ from starlette.applications import Starlette
 _BACKEND_DIR = Path(__file__).resolve().parent
 load_dotenv(dotenv_path=_BACKEND_DIR / ".env", override=False)
 
+from Ai.mcp_oauth_router import (
+    mcp_management_router,
+    oauth_router,
+    well_known_router,
+)
 from Ai.mcp_server import MCPAuthMiddleware, mcp
 from Ai.router import router as ai_router
 from Database.router import router as database_router
@@ -178,8 +183,12 @@ app.add_middleware(
     allow_credentials=_cors_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["WWW-Authenticate", "Mcp-Session-Id"],
 )
 
+app.include_router(well_known_router)
+app.include_router(oauth_router)
+app.include_router(mcp_management_router)
 app.include_router(login_router)
 app.include_router(database_router)
 app.include_router(ai_router)

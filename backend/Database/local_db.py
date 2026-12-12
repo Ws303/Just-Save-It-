@@ -38,18 +38,27 @@ ALL_TABLES: Tuple[str, ...] = (
     "devices",
     "daily_ai_usage",
     "api_tokens",
+    "mcp_oauth_clients",
+    "mcp_oauth_requests",
+    "mcp_oauth_codes",
+    "mcp_oauth_tokens",
     "beta_feedback",
     "item_comments",
     "item_reactions",
 )
 
 COMPOSITE_KEY_TABLES = {"folder_members", "item_tags", "daily_ai_usage", "folder_invites"}
+NON_UUID_PK_TABLES = COMPOSITE_KEY_TABLES | {"mcp_oauth_clients", "mcp_oauth_codes"}
 TIMESTAMPED_TABLES = {
     "profiles",
     "folders",
     "reminders",
     "devices",
     "api_tokens",
+    "mcp_oauth_clients",
+    "mcp_oauth_requests",
+    "mcp_oauth_codes",
+    "mcp_oauth_tokens",
     "beta_feedback",
     "item_comments",
     "item_reactions",
@@ -298,8 +307,10 @@ class LocalTableProxy:
     def _prepare_row_for_insert(self, raw: Dict[str, Any]) -> Dict[str, Any]:
         row = deepcopy(raw)
         now_iso = _utc_now_iso()
-        if self._table_name not in COMPOSITE_KEY_TABLES and not row.get("id"):
+        if self._table_name not in NON_UUID_PK_TABLES and not row.get("id"):
             row["id"] = str(uuid.uuid4())
+        if self._table_name == "mcp_oauth_tokens" and not row.get("family_id"):
+            row["family_id"] = str(uuid.uuid4())
         if self._table_name in TIMESTAMPED_TABLES and "created_at" not in row:
             row["created_at"] = now_iso
         if self._table_name in {"profiles", "folders", "items", "reminders"} and "updated_at" not in row:

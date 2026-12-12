@@ -23,7 +23,7 @@ function renderAuthLangPill() {
 }
 
 function renderAuthBanner(state) {
-  const { authError, postAuthRedirect } = state.ui;
+  const { authError, postAuthRedirect, mcpOAuthPendingId, mcpOAuthRequest } = state.ui;
   const authMode = getAuthMode(state);
   const modeLabel =
     authMode === "supabase"
@@ -32,7 +32,13 @@ function renderAuthBanner(state) {
         ? "FastAPI Backend Auth"
         : "Mock Simulator";
 
-  const redirectNote = postAuthRedirect?.screen
+  const oauthNote = mcpOAuthPendingId
+    ? `<div style="background:var(--bg-lavender-soft);color:var(--ink-ai);border:1px solid var(--border-lavender);border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;">
+        ${pickLang(`เข้าสู่ระบบเพื่ออนุญาตให้ "${escHtml(mcpOAuthRequest?.client_name || "แอป AI ภายนอก")}" เชื่อมต่อกับ Sherlink`, `Sign in to authorize "${escHtml(mcpOAuthRequest?.client_name || "External AI App")}" to connect to Sherlink.`)}
+      </div>`
+    : "";
+
+  const redirectNote = postAuthRedirect?.screen && postAuthRedirect.screen !== "mcpConsent"
     ? `<div style="background:var(--bg-warn-soft);color:var(--ink-warn);border:1px solid var(--border-warn-soft);border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;">
         ${pickLang(`หน้า "${escHtml(postAuthRedirect.screen)}" ต้องเข้าสู่ระบบก่อนใช้งาน`, `Please sign in before accessing "${escHtml(postAuthRedirect.screen)}".`)}
       </div>`
@@ -51,7 +57,7 @@ function renderAuthBanner(state) {
   </div>`
     : "";
 
-  return `${modeBadge}${redirectNote}${errNote}`;
+  return `${modeBadge}${oauthNote}${redirectNote}${errNote}`;
 }
 
 function renderSharelyCherryWordmark({ size = "md", withCherry = false } = {}) {

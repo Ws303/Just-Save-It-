@@ -7,6 +7,7 @@ import { store } from "../src/state/store.js";
 import { renderLoginScreen, renderWebAuthView } from "../src/screens/auth.js";
 import { renderHomeScreen } from "../src/screens/home.js";
 import { renderProfileBody, renderSecurityBody } from "../src/screens/profile.js";
+import { renderMcpBody } from "../src/screens/mcp.js";
 import { renderAiPanelBody } from "../src/screens/ai.js";
 import { renderSaveAndReminderSheets } from "../src/screens/links.js";
 import { noteLocalMutation, isRecentLocalEcho } from "../src/services/realtimeClient.js";
@@ -77,16 +78,20 @@ test("Wave 2/3 [C3, H4, H7, F7, U3, U4]: MCP Tokens UI, recurring reminder, F7 f
   assert.equal(AI_PROVIDER_PRESETS.every((p) => !/backend\/Ai|X-AI-Provider/i.test(p.description)), true);
   assert.equal(MCP_TOOLS_CATALOG.length, 22);
 
-  // C3: MCP Tokens management rendered cleanly in Security section
+  // C3: MCP Tokens management rendered cleanly in the dedicated MCP screen (S4: NOT inside Security)
   store.state.ui.latestMcpRawToken = "jsi_live_test_token_123";
   store.state.ui.mcpTokens = [
     { id: "tok-1", name: "Claude Desktop", token_prefix: "jsi_live_abc", revoked_at: null },
   ];
+  const mcpHtml = renderMcpBody(store.state);
+  assert.match(mcpHtml, /id="mcpTokenNameInput"/);
+  assert.match(mcpHtml, /data-action="create-mcp-token"/);
+  assert.match(mcpHtml, /data-action="copy-mcp-raw-token"/);
+  assert.match(mcpHtml, /data-action="revoke-mcp-token" data-id="tok-1"/);
+  // Negative: Account & Security no longer contains any MCP controls
   const secHtml = renderSecurityBody(store.state);
-  assert.match(secHtml, /id="mcpTokenNameInput"/);
-  assert.match(secHtml, /data-action="create-mcp-token"/);
-  assert.match(secHtml, /data-action="copy-mcp-raw-token"/);
-  assert.match(secHtml, /data-action="revoke-mcp-token" data-id="tok-1"/);
+  assert.doesNotMatch(secHtml, /create-mcp-token/);
+  assert.doesNotMatch(secHtml, /mcpTokenNameInput/);
 
   // H4 + H7 + U2: Reminder sheet renders recurring controls & 24h time input
   const firstLink = store.state.data.links[0];

@@ -265,6 +265,7 @@
   const els = {
     healthBadge: document.getElementById("healthBadge"),
     openWebBtn: document.getElementById("openWebBtn"),
+    openMcpBtn: document.getElementById("openMcpBtn"),
     toggleSettingsBtn: document.getElementById("toggleSettingsBtn"),
     settingsPanel: document.getElementById("settingsPanel"),
     submenuAccountRow: document.getElementById("submenuAccountRow"),
@@ -386,6 +387,10 @@
 
   function openSharelyWeb() {
     chrome.tabs.create({ url: getWebAppOrigin() });
+  }
+
+  function openSharelyMcp() {
+    chrome.tabs.create({ url: `${getWebAppOrigin()}/?section=mcp` });
   }
 
   function renderOfflineQueueCount(queue) {
@@ -1913,6 +1918,7 @@
 
   function bindEvents() {
     els.openWebBtn.addEventListener("click", openSharelyWeb);
+    if (els.openMcpBtn) els.openMcpBtn.addEventListener("click", openSharelyMcp);
     els.openWebBlockedBtn.addEventListener("click", openSharelyWeb);
 
     els.toggleSettingsBtn.addEventListener("click", () => {

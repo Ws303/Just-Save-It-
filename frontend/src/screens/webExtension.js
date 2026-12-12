@@ -30,6 +30,7 @@ import {
   resolveFolderDetailTarget,
 } from "./folders.js";
 import { renderProfileBody, renderDisplayBody, renderSecurityBody, renderHelpBody } from "./profile.js";
+import { renderMcpBody, renderMcpConsentScreen } from "./mcp.js";
 import {
   canEditItemTitle,
   canPinItemInFolder,
@@ -528,6 +529,9 @@ export function renderPcFavoriteListInner(state) {
 }
 
 export function renderWebView(state) {
+  if (state.ui.screen === "mcpConsent") {
+    return renderMcpConsentScreen(state);
+  }
   if (["login", "emailLogin", "checkEmail", "inviteLanding"].includes(state.ui.screen)) {
     return renderWebAuthView(state);
   }
@@ -806,6 +810,19 @@ export function renderWebView(state) {
         ${renderAiPanelBody(state)}
       </div>
     `;
+  } else if (section === "mcp") {
+    mainContent = `
+      <button type="button" class="pc-back-link-btn" data-pc-section="profile">${icons.back(16)}<span>${escHtml(pickLang("กลับไปโปรไฟล์", "Back to profile"))}</span></button>
+      <header class="pc-main-header">
+        <div class="pc-main-title-wrap">
+          <h1 class="pc-main-title">${escHtml(t("mcpTitle"))}</h1>
+          <span class="pc-main-sub">${escHtml(t("mcpSubtitle"))}</span>
+        </div>
+      </header>
+      <div class="pc-panel-card" style="max-width:680px;display:flex;flex-direction:column;gap:14px;">
+        ${renderMcpBody(state)}
+      </div>
+    `;
   } else if (section === "profile") {
     mainContent = `
       <header class="pc-main-header">
@@ -837,7 +854,7 @@ export function renderWebView(state) {
       <header class="pc-main-header">
         <div class="pc-main-title-wrap">
           <h1 class="pc-main-title">${escHtml(t("accountSecurity"))}</h1>
-          <span class="pc-main-sub">${escHtml(pickLang("จัดการอีเมล รหัสผ่าน และโทเค็นเชื่อมต่อ", "Manage your email, password, and access tokens"))}</span>
+          <span class="pc-main-sub">${escHtml(pickLang("จัดการอีเมล รหัสผ่าน และ Extension", "Manage your email, password, and Extension"))}</span>
         </div>
       </header>
       <div class="pc-panel-card" style="max-width:680px;display:flex;flex-direction:column;gap:16px;">
@@ -858,7 +875,7 @@ export function renderWebView(state) {
     `;
   }
 
-  const profileGroupActive = ["profile", "display", "security", "help"].includes(section);
+  const profileGroupActive = ["profile", "display", "security", "mcp", "help"].includes(section);
 
   return `
     <div class="pc-shell" data-node-id="383:8963">

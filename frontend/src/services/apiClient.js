@@ -3104,6 +3104,197 @@ export const apiClient = {
     return res;
   },
 
+  async listMcpConnections() {
+    const startKey = getAuthContextKey();
+    const res = await dispatchRequest({
+      method: "GET",
+      path: "/api/mcp/connections",
+      body: null,
+      mockHandler: () => {
+        const base = (store.state.api.baseUrl || "https://just-save-it-api.onrender.com").replace(/\/+$/, "");
+        return {
+          status: 200,
+          data: {
+            connections: Array.isArray(store.state.ui.mcpConnections) ? store.state.ui.mcpConnections : [],
+            oauth_clients: Array.isArray(store.state.ui.mcpOAuthClients) ? store.state.ui.mcpOAuthClients : [],
+            mcp_url: `${base}/mcp`,
+          },
+        };
+      },
+    });
+    if (res.ok && isAuthContextCurrent(startKey)) {
+      store.state.ui.mcpConnections = Array.isArray(res.data?.connections) ? res.data.connections : [];
+      store.state.ui.mcpOAuthClients = Array.isArray(res.data?.oauth_clients) ? res.data.oauth_clients : [];
+      if (res.data?.mcp_url) {
+        store.state.ui.mcpCanonicalUrl = String(res.data.mcp_url);
+      }
+      store.emit();
+    }
+    return res;
+  },
+
+  async revokeMcpConnection(familyId) {
+    if (!familyId) return { ok: false, status: 400, error: pickLang("ไม่พบ Connection ID", "Connection ID not found") };
+    const startKey = getAuthContextKey();
+    const res = await dispatchRequest({
+      method: "DELETE",
+      path: `/api/mcp/connections/${encodeURIComponent(familyId)}`,
+      body: null,
+      mockHandler: () => ({
+        status: 200,
+        data: { revoked: true, family_id: familyId, revoked_at: new Date().toISOString() },
+      }),
+    });
+    if (res.ok && isAuthContextCurrent(startKey)) {
+      store.state.ui.mcpConnections = (store.state.ui.mcpConnections || []).filter((c) => c.family_id !== familyId);
+      store.emit();
+    }
+    return res;
+  },
+
+  async createManualMcpOAuthClient(name, redirectUri) {
+    const cleanName = String(name || "").trim() || "MCP Client";
+    const cleanUri = String(redirectUri || "").trim();
+    if (!cleanUri) {
+      return { ok: false, status: 400, error: pickLang("กรุณาระบุ Redirect URL", "Please enter a Redirect URL") };
+    }
+    const startKey = getAuthContextKey();
+    const res = await dispatchRequest({
+      method: "POST",
+      path: "/api/mcp/oauth-clients",
+      body: { name: cleanName, redirect_uri: cleanUri },
+      mockHandler: () => {
+        const cid = `jsi_cli_mock_${generateUuid().replace(/-/g, "").slice(0, 16)}`;
+        const csec = `jsi_cs_mock_${generateUuid().replace(/-/g, "")}`;
+        return {
+          status: 201,
+          data: {
+            client_id: cid,
+            client_secret: csec,
+            name: cleanName,
+            client_name: cleanName,
+            redirect_uris: [cleanUri],
+            token_endpoint_auth_method: "client_secret_post",
+            created_at: new Date().toISOString(),
+          },
+        };
+      },
+    });
+    if (res.ok && res.data?.client_id && isAuthContextCurrent(startKey)) {
+      store.state.ui.latestMcpOAuthClient = res.data;
+      const existing = Array.isArray(store.state.ui.mcpOAuthClients) ? store.state.ui.mcpOAuthClients : [];
+      store.state.ui.mcpOAuthClients = [
+        {
+          client_id: res.data.client_id,
+          client_name: res.data.client_name || res.data.name || cleanName,
+          redirect_uris: Array.isArray(res.data.redirect_uris) ? res.data.redirect_uris : [cleanUri],
+          token_endpoint_auth_method: res.data.token_endpoint_auth_method || "client_secret_post",
+          created_at: res.data.created_at || new Date().toISOString(),
+        },
+        ...existing,
+      ];
+      store.emit();
+    }
+    return res;
+  },
+
+  async revokeManualMcpOAuthClient(clientId) {
+    if (!clientId) return { ok: false, status: 400, error: pickLang("ไม่พบ Client ID", "Client ID not found") };
+    const startKey = getAuthContextKey();
+    const res = await dispatchRequest({
+      method: "DELETE",
+      path: `/api/mcp/oauth-clients/${encodeURIComponent(clientId)}`,
+      body: null,
+      mockHandler: () => ({
+        status: 200,
+        data: { revoked: true, client_id: clientId, revoked_at: new Date().toISOString() },
+      }),
+    });
+    if (res.ok && isAuthContextCurrent(startKey)) {
+      store.state.ui.mcpOAuthClients = (store.state.ui.mcpOAuthClients || []).filter((c) => c.client_id !== clientId);
+      store.state.ui.mcpConnections = (store.state.ui.mcpConnections || []).filter((c) => c.client_id !== clientId);
+      store.emit();
+    }
+    return res;
+  },
+
+  async fetchMcpOAuthRequest(requestId, { _retried = false } = {}) {
+    const cleanId = String(requestId || "").trim();
+    if (!cleanId) {
+      return { ok: false, status: 400, error: pickLang("ไม่พบรหัสคำขอ OAuth", "Missing OAuth request ID") };
+    }
+    store.state.ui.mcpOAuthLoading = true;
+    store.state.ui.mcpOAuthError = "";
+    store.emit();
+
+    const res = await dispatchRequest({
+      method: "GET",
+      path: `/oauth/requests/${encodeURIComponent(cleanId)}`,
+      body: null,
+      skipAuthRefresh: true,
+      skipUnauthRedirect: true,
+      mockHandler: () => ({
+        status: 200,
+        data: {
+          request_id: cleanId,
+          client_name: "Gemini Web",
+          redirect_host: "gemini.google.com",
+          scope: "mcp:tools",
+          expires_at: new Date(Date.now() + 600_000).toISOString(),
+        },
+      }),
+    });
+    if (res?.stale && !_retried) {
+      return this.fetchMcpOAuthRequest(cleanId, { _retried: true });
+    }
+    store.state.ui.mcpOAuthLoading = false;
+    if (res.ok && res.data?.request_id) {
+      store.state.ui.mcpOAuthRequest = res.data;
+      store.state.ui.mcpOAuthError = "";
+    } else {
+      store.state.ui.mcpOAuthRequest = null;
+      if (res?.status === 404 || res?.status === 410) {
+        store.state.ui.mcpOAuthPendingId = "";
+        try {
+          if (typeof sessionStorage !== "undefined") {
+            sessionStorage.removeItem("sherlink_pending_mcp_oauth_v1");
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
+      store.state.ui.mcpOAuthError =
+        res?.error || pickLang("คำขอเชื่อมต่อหมดอายุหรือไม่ถูกต้อง กรุณาเริ่มเชื่อมต่อใหม่จากแอป AI", "This authorization request expired or is invalid. Please start again from your AI app.");
+    }
+    store.emit();
+    return res;
+  },
+
+  async submitMcpOAuthDecision(requestId, approved) {
+    const cleanId = String(requestId || "").trim();
+    if (!cleanId) {
+      return { ok: false, status: 400, error: pickLang("ไม่พบรหัสคำขอ OAuth", "Missing OAuth request ID") };
+    }
+    store.state.ui.mcpOAuthSubmitting = true;
+    store.emit();
+    const res = await dispatchRequest({
+      method: "POST",
+      path: "/oauth/authorize/decision",
+      body: { request_id: cleanId, approved: Boolean(approved) },
+      mockHandler: () => ({
+        status: 200,
+        data: {
+          redirect_url: approved
+            ? `https://gemini.google.com/oauth/callback?code=jsi_oc_mock_${cleanId}`
+            : "https://gemini.google.com/oauth/callback?error=access_denied",
+        },
+      }),
+    });
+    store.state.ui.mcpOAuthSubmitting = false;
+    store.emit();
+    return res;
+  },
+
   async deleteAccount() {
     const startKey = getAuthContextKey();
     const res = await dispatchRequest({

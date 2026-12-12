@@ -350,8 +350,12 @@ test("Web Push helper decodes VAPID key, deactivates safely, and Profile renders
   const secHtml = renderSecurityBody(store.state);
   assert.match(secHtml, /data-copy-extension-token="1"/);
   assert.match(secHtml, /data-action="connect-extension"/);
-  assert.match(secHtml, /data-action="create-mcp-token"/);
   assert.match(secHtml, /data-action="open-delete-account"/);
+  // S4: MCP controls moved to the dedicated MCP screen (NOT inside Account & Security)
+  assert.doesNotMatch(secHtml, /create-mcp-token/);
+  const { renderMcpBody } = await import("../src/screens/mcp.js");
+  const mcpHtml = renderMcpBody(store.state);
+  assert.match(mcpHtml, /data-action="create-mcp-token"/);
   const profHtml = renderProfileBody(store.state);
   assert.match(profHtml, /data-toggle-notif-setting="1"/);
 });

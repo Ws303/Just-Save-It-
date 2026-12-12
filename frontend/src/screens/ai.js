@@ -168,11 +168,11 @@ export function renderAiPanelBody(state) {
           type="button"
           class="settings-row"
           style="border:1px solid var(--border-card);border-radius:14px;padding:12px 14px;"
-          ${state.ui.viewportMode === "web" ? `data-pc-section="security"` : `data-go-screen="security"`}
+          ${state.ui.viewportMode === "web" ? `data-pc-section="mcp"` : `data-go-screen="mcp"`}
         >
           <div>
-            <div style="font-size:14px;font-weight:700;color:var(--ink-primary);">${escHtml(pickLang("เชื่อมต่อ AI ภายนอก (MCP Tokens)", "External AI Integrations (MCP Tokens)"))}</div>
-            <div class="tiny-hint">${escHtml(pickLang("สร้างหรือจัดการ Token สำหรับ Claude Desktop / Cursor", "Create or manage access tokens for Claude Desktop / Cursor"))}</div>
+            <div style="font-size:14px;font-weight:700;color:var(--ink-primary);">${escHtml(t("mcpTitle"))}</div>
+            <div class="tiny-hint">${escHtml(pickLang("เชื่อม Gemini, Claude, ChatGPT หรือจัดการ MCP Tokens", "Connect Gemini, Claude, ChatGPT, or manage MCP tokens"))}</div>
           </div>
           ${icons.chevronRight(16)}
         </button>
