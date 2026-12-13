@@ -245,6 +245,8 @@ function ensureActiveLinkDetailEngagementLoaded(state) {
   maybeFetchItemEngagement(activeId);
 }
 
+let _lastMobileDetailKey = "";
+
 function renderApp() {
   const state = store.state;
   ensureActiveLinkDetailEngagementLoaded(state);
@@ -274,6 +276,14 @@ function renderApp() {
     ".bottom-sheet",
     ".pc-modal-portal",
   ];
+  const isMobileDetail =
+    state.ui.viewportMode !== "web" &&
+    (state.ui.screen === "linkDetail" || state.ui.screen === "savedPreview");
+  const mobileDetailKey = isMobileDetail
+    ? `${state.ui.screen}|${state.ui.activeLinkId || ""}|${state.ui.previewIndex ?? ""}`
+    : "";
+  const resetMobileDetailScroll = Boolean(isMobileDetail && mobileDetailKey !== _lastMobileDetailKey);
+  _lastMobileDetailKey = mobileDetailKey;
   const savedScrolls = scrollSelectors.map((sel) => appEl.querySelector(sel)?.scrollTop || 0);
 
   const healthDotClass =
@@ -386,8 +396,16 @@ function renderApp() {
 
   scrollSelectors.forEach((sel, idx) => {
     const el = appEl.querySelector(sel);
-    if (el && savedScrolls[idx]) el.scrollTop = savedScrolls[idx];
+    if (!el) return;
+    if (resetMobileDetailScroll && (sel === ".figma-detail-scroll" || sel === ".screen-scroll")) {
+      el.scrollTop = 0;
+      return;
+    }
+    if (savedScrolls[idx]) el.scrollTop = savedScrolls[idx];
   });
+  if (resetMobileDetailScroll && typeof window !== "undefined" && typeof window.scrollTo === "function") {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }
 
   if (focusInfo) {
     const target = appEl.querySelector(focusInfo.selector);
