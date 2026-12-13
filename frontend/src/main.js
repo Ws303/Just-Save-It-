@@ -3772,9 +3772,10 @@ function parseInitialRouteParams() {
   const openSection = url.searchParams.get("section");
   const itemId = url.searchParams.get("item");
   const shareTarget = url.searchParams.get("share_target") === "1";
+  const rawSharedText = String(url.searchParams.get("text") || "").trim();
   const sharedUrl =
     extractFirstHttpUrl(url.searchParams.get("url") || "") ||
-    extractFirstHttpUrl(url.searchParams.get("text") || "");
+    extractFirstHttpUrl(rawSharedText);
   const sharedTitle = String(url.searchParams.get("title") || "").trim();
   const hasOAuthHash = /(?:access_token|refresh_token|error)=/i.test(url.hash || "");
   if (!inviteToken && (oauthCode || hasOAuthHash)) {
@@ -3804,6 +3805,7 @@ function parseInitialRouteParams() {
     shareTarget,
     sharedUrl,
     sharedTitle,
+    rawSharedText,
   };
 }
 
@@ -3811,9 +3813,16 @@ const bootParams = parseInitialRouteParams();
 let _pendingOpenItemId = bootParams.itemId || null;
 let _pendingOpenSection = bootParams.openSection || null;
 let _pendingShareDraft = null;
-if (bootParams.shareTarget && (bootParams.sharedUrl || bootParams.sharedTitle)) {
-  _pendingShareDraft = { url: bootParams.sharedUrl || "", title: bootParams.sharedTitle || "" };
-  savePendingShareDraft(_pendingShareDraft);
+if (bootParams.shareTarget) {
+  _pendingShareDraft = {
+    url: bootParams.sharedUrl || "",
+    title: bootParams.sharedTitle || "",
+    note: !bootParams.sharedUrl && bootParams.rawSharedText ? bootParams.rawSharedText : "",
+    emptyShareHint: !bootParams.sharedUrl && !bootParams.sharedTitle && !bootParams.rawSharedText,
+  };
+  if (_pendingShareDraft.url || _pendingShareDraft.title || _pendingShareDraft.note) {
+    savePendingShareDraft(_pendingShareDraft);
+  }
   cleanHandledQueryParams(["share_target", "url", "text", "title"]);
 } else if (bootParams.oauthCode || bootParams.hasOAuthHash) {
   _pendingShareDraft = loadPendingShareDraft();
@@ -3862,6 +3871,9 @@ function applyPendingDeepLinks() {
     savePendingShareDraft(null);
     store.state.ui.pendingShareUrl = "";
     cleanHandledQueryParams(["share_target", "url", "text", "title"]);
+    if (draft.emptyShareHint) {
+      store.showToast(pickLang("ไม่พบลิงก์ที่แชร์มา กรุณาวางลิงก์ที่ต้องการบันทึก", "No link found in shared item. Please paste your link below."));
+    }
     if (draft.url) {
       const reqSeq = ++_savePreviewReqSeq;
       const reqUrl = String(draft.url || "").trim();
