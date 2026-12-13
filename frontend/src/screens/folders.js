@@ -191,9 +191,8 @@ export function renderFoldersScreen(state) {
           ${renderFoldersGridInner(state)}
         </div>
       </div>
-
-      ${renderBottomNav("folders")}
     </div>
+    ${renderBottomNav("folders")}
   `;
 }
 
@@ -294,9 +293,8 @@ export function renderFolderDetailScreen(state) {
           ${renderFolderDetailLinksInner(state, folder)}
         </div>
       </div>
-
-      ${renderBottomNav("folders")}
     </div>
+    ${renderBottomNav("folders")}
   `;
 }
 

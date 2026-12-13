@@ -160,9 +160,8 @@ export function renderProfileScreen(state) {
       <div class="app-pad" style="display:flex;flex-direction:column;gap:16px;padding-top:4px;">
         ${renderProfileBody(state)}
       </div>
-
-      ${renderBottomNav("profile")}
     </div>
+    ${renderBottomNav("profile")}
   `;
 }
 

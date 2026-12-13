@@ -185,8 +185,7 @@ export function renderAiScreen(state) {
       <div class="app-pad" style="display:flex;flex-direction:column;gap:14px;padding-top:20px;">
         ${renderAiPanelBody(state)}
       </div>
-
-      ${renderBottomNav("ai")}
     </div>
+    ${renderBottomNav("ai")}
   `;
 }
