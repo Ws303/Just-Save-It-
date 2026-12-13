@@ -3754,9 +3754,29 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
 }
 
 // Initialize URL invite token, share target, cold-start ?item=, OAuth callback & responsive viewport
+// Apple Shortcuts (URL Encode + URL action) may double-encode params, e.g.
+// `url=https%253A%252F%252F...` -> after one decode `https%3A%2F%2F...`. Decode up to 3 times.
+function decodeSharedParam(rawValue = "") {
+  let val = String(rawValue || "").trim();
+  for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(val); i++) {
+    try {
+      const next = decodeURIComponent(val.replace(/\+/g, "%20"));
+      if (next === val) break;
+      val = next.trim();
+    } catch {
+      break;
+    }
+  }
+  return val;
+}
+
 function extractFirstHttpUrl(rawText = "") {
-  const match = String(rawText || "").match(/https?:\/\/[^\s<>"']+/i);
-  return match ? match[0] : "";
+  const text = decodeSharedParam(rawText);
+  const match = text.match(/https?:\/\/[^\s<>"']+/i);
+  if (match) return match[0];
+  // Scheme-less share (e.g. "www.instagram.com/p/xxx")
+  const bare = text.match(/(?:^|\s)((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\/[^\s<>"']*)/i);
+  return bare ? `https://${bare[1]}` : "";
 }
 
 function parseInitialRouteParams() {
@@ -3772,7 +3792,8 @@ function parseInitialRouteParams() {
   const openSection = url.searchParams.get("section");
   const itemId = url.searchParams.get("item");
   const shareTarget = url.searchParams.get("share_target") === "1";
-  const rawSharedText = String(url.searchParams.get("text") || "").trim();
+  const rawSharedUrlParam = decodeSharedParam(url.searchParams.get("url") || "");
+  const rawSharedText = decodeSharedParam(url.searchParams.get("text") || "") || rawSharedUrlParam;
   const sharedUrl =
     extractFirstHttpUrl(url.searchParams.get("url") || "") ||
     extractFirstHttpUrl(rawSharedText);
