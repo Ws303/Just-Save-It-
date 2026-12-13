@@ -1091,9 +1091,13 @@ function completePostAuthNavigation(fallbackScreen = "home") {
       activeFolderId: redirect.activeFolderId ?? store.state.ui.activeFolderId,
       activeLinkId: redirect.activeLinkId ?? store.state.ui.activeLinkId,
     });
+    applyPendingDeepLinks();
     return;
   }
-  store.navigate(fallbackScreen, { viewportMode: activeVp });
+  if (store.state.ui.activeSheet?.type !== "saveLink" || ["login", "emailLogin", "checkEmail"].includes(store.state.ui.screen)) {
+    store.navigate(fallbackScreen, { viewportMode: activeVp });
+  }
+  applyPendingDeepLinks();
 }
 
 const PASSIVE_DATASET_KEYS = new Set([
@@ -3955,6 +3959,9 @@ if (bootParams.inviteToken) {
 const scheduleRenderApp = createFrameCoalescer(renderApp);
 store.subscribe(scheduleRenderApp);
 renderApp();
+if (store.state.data.user?.isAuthenticated && _pendingShareDraft) {
+  applyPendingDeepLinks();
+}
 
 let _lastHydratedUserId = "";
 let _jwtRefreshTimer = null;
@@ -4005,8 +4012,8 @@ function hydrateOnceIfNeeded() {
   _lastHydratedUserId = identityKey;
   apiClient
     .hydrateWorkspace()
-    .then(() => applyPendingDeepLinks())
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => applyPendingDeepLinks());
   startRealtimeSync({
     getSupabaseConfig: () => ({
       url: store.state.api.supabaseUrl,
