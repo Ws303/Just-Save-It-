@@ -438,7 +438,7 @@ function openSaveSheet(prefill = {}) {
     ? state.ui.screen
     : "home";
   const allowed = store.navigate(targetScreen, { viewportMode: currentViewport });
-  if (!allowed) return;
+  if (!allowed) return false;
 
   if (typeof prefill.simulatedSourceApp !== "undefined") {
     store.state.ui.simulatedSourceApp = prefill.simulatedSourceApp;
@@ -473,6 +473,7 @@ function openSaveSheet(prefill = {}) {
       sourceApp: prefill.sourceApp || platform,
     },
   });
+  return true;
 }
 
 function clampReminderMonthAndDay(rawYm, rawDay) {
@@ -3830,6 +3831,7 @@ function cleanHandledQueryParams(keys = []) {
 
 function applyPendingDeepLinks() {
   if (!store.state.data.user?.isAuthenticated) return;
+  if (store.state.ui.authGuardEnabled !== false && !hasRefreshableSession(store.state)) return;
   if (_pendingOpenSection === "mcp") {
     _pendingOpenSection = null;
     cleanHandledQueryParams(["section"]);
@@ -3852,11 +3854,14 @@ function applyPendingDeepLinks() {
   }
   if (_pendingShareDraft) {
     const draft = _pendingShareDraft;
+    const opened = openSaveSheet({ ...draft, previewLoading: Boolean(draft.url) });
+    if (!opened && store.state.ui.activeSheet?.type !== "saveLink") {
+      return;
+    }
     _pendingShareDraft = null;
     savePendingShareDraft(null);
     store.state.ui.pendingShareUrl = "";
     cleanHandledQueryParams(["share_target", "url", "text", "title"]);
-    openSaveSheet({ ...draft, previewLoading: Boolean(draft.url) });
     if (draft.url) {
       const reqSeq = ++_savePreviewReqSeq;
       const reqUrl = String(draft.url || "").trim();

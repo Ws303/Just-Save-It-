@@ -1,7 +1,7 @@
 /**
  * Sherlink Service Worker for PWA shell caching & RFC 8291 Web Push notifications.
  */
-const CACHE_NAME = "sherlink-shell-v4";
+const CACHE_NAME = "sherlink-shell-v5";
 const PRECACHE_URLS = [
   "/",
   "/index.html",
