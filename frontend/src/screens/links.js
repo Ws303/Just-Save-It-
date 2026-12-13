@@ -2056,6 +2056,53 @@ function renderExternalShareSheet(state, sheet) {
   `;
 }
 
+function renderSaveLinkPreviewCard(d) {
+  const rawUrl = String(d?.url || "").trim();
+  if (!d?.previewLoading && !rawUrl) return "";
+  if (d?.previewLoading) {
+    return `
+      <div class="figma-save-preview-card is-loading" data-save-preview-card="1">
+        <div class="figma-save-preview-thumb figma-save-preview-skeleton"></div>
+        <div class="figma-save-preview-meta">
+          <div class="figma-save-preview-loading-text">${escHtml(pickLang("กำลังดึงพรีวิวลิงก์...", "Fetching link preview..."))}</div>
+        </div>
+      </div>
+    `;
+  }
+  let domainLabel = String(d?.domain || "").trim();
+  if (!domainLabel && rawUrl) {
+    try {
+      domainLabel = new URL(rawUrl).hostname.replace(/^www\./i, "");
+    } catch {}
+  }
+  const safeThumb = safeImgUrl(d?.coverUrl) || resolveMediaThumbUrl(d);
+  const platformLabel = formatPlatformDisplayName(d?.platform || "website") || "Website";
+  const titleLabel = String(d?.title || "").trim() || domainLabel || rawUrl;
+  return `
+    <div class="figma-save-preview-card" data-save-preview-card="1">
+      <div class="figma-save-preview-thumb">
+        ${
+          safeThumb
+            ? `<img src="${escHtml(safeThumb)}" alt="" referrerpolicy="no-referrer" />`
+            : `<span class="figma-save-preview-fallback">${icons.externalLink(20)}</span>`
+        }
+      </div>
+      <div class="figma-save-preview-meta">
+        <div class="figma-save-preview-source">
+          <span class="figma-save-preview-platform">${escHtml(platformLabel)}</span>
+          ${domainLabel ? `<span class="figma-save-preview-domain">${escHtml(domainLabel)}</span>` : ""}
+        </div>
+        <div class="figma-save-preview-title">${escHtml(titleLabel)}</div>
+        ${
+          d?.preview_status === "private_or_restricted"
+            ? `<div class="figma-save-preview-hint">${escHtml(pickLang("ลิงก์ส่วนตัว · บันทึกได้ปกติ", "Private link · Still saveable"))}</div>`
+            : ""
+        }
+      </div>
+    </div>
+  `;
+}
+
 export function renderSaveAndReminderSheets(state) {
   const sheet = state.ui.activeSheet;
   if (!sheet) return "";
@@ -2160,6 +2207,7 @@ export function renderSaveAndReminderSheets(state) {
                 </button>
               </div>
               <div data-dup-warning-host="1">${renderDuplicateUrlWarningBanner(d.url, state.data.links || [], folders, { existingCount: d.existingCount, existingItems: d.existingItems })}</div>
+              ${renderSaveLinkPreviewCard(d)}
             </div>
 
             <div class="figma-sheet-field">

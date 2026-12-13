@@ -1318,3 +1318,41 @@ export function canDeleteItem(item, folders = [], currentUserId = null) {
   }
   return !currentUserId || !ownerId || String(ownerId) === String(currentUserId);
 }
+
+export const PENDING_SHARE_DRAFT_STORAGE_KEY = "sherlink_pending_share_v1";
+export const PENDING_SHARE_DRAFT_TTL_MS = 15 * 60 * 1000;
+
+export function savePendingShareDraft(draft) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (draft && (draft.url || draft.title)) {
+      localStorage.setItem(
+        PENDING_SHARE_DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          url: String(draft.url || "").trim(),
+          title: String(draft.title || "").trim(),
+          savedAt: Date.now(),
+        }),
+      );
+    } else {
+      localStorage.removeItem(PENDING_SHARE_DRAFT_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+export function loadPendingShareDraft() {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(PENDING_SHARE_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || (!parsed.url && !parsed.title)) return null;
+    if (parsed.savedAt && Date.now() - Number(parsed.savedAt) > PENDING_SHARE_DRAFT_TTL_MS) {
+      localStorage.removeItem(PENDING_SHARE_DRAFT_STORAGE_KEY);
+      return null;
+    }
+    return { url: String(parsed.url || "").trim(), title: String(parsed.title || "").trim() };
+  } catch {
+    return null;
+  }
+}

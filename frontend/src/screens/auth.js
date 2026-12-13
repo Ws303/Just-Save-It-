@@ -44,6 +44,24 @@ function renderAuthBanner(state) {
       </div>`
     : "";
 
+  const rawPendingShare = String(state.ui.pendingShareUrl || "").trim();
+  let pendingShareDisplay = rawPendingShare;
+  if (rawPendingShare) {
+    try {
+      const parsed = new URL(rawPendingShare);
+      pendingShareDisplay = parsed.hostname.replace(/^www\./i, "") + (parsed.pathname !== "/" ? parsed.pathname : "");
+    } catch {}
+    if (pendingShareDisplay.length > 60) {
+      pendingShareDisplay = `${pendingShareDisplay.slice(0, 57)}…`;
+    }
+  }
+  const pendingShareNote = rawPendingShare
+    ? `<div class="figma-auth-share-banner" style="background:var(--theme-soft, #fff1f2);color:var(--ink-primary);border:1px solid var(--border-card);border-radius:10px;padding:10px 12px;font-size:12.5px;display:flex;flex-direction:column;gap:3px;">
+        <strong style="color:var(--theme-accent-text);font-weight:700;">${escHtml(pickLang("ล็อกอินเพื่อบันทึกลิงก์ที่เลือกต่อได้ทันที", "Sign in to continue saving your shared link"))}</strong>
+        <span style="color:var(--ink-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(pendingShareDisplay)}</span>
+      </div>`
+    : "";
+
   const errNote = authError
     ? `<div style="background:var(--bg-danger-soft);color:var(--ink-danger);border:1px solid var(--border-danger-soft);border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600;">
         ${escHtml(authError)}
@@ -57,7 +75,7 @@ function renderAuthBanner(state) {
   </div>`
     : "";
 
-  return `${modeBadge}${oauthNote}${redirectNote}${errNote}`;
+  return `${modeBadge}${pendingShareNote}${oauthNote}${redirectNote}${errNote}`;
 }
 
 function renderSharelyCherryWordmark({ size = "md", withCherry = false } = {}) {

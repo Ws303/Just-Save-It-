@@ -4658,6 +4658,101 @@ a {
   padding: 4px;
 }
 
+.figma-save-preview-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border-card);
+  background: var(--bg-soft);
+}
+
+.figma-save-preview-thumb {
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-secondary);
+}
+
+.figma-save-preview-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.figma-save-preview-skeleton {
+  background: linear-gradient(90deg, var(--bg-soft) 25%, var(--bg-surface) 50%, var(--bg-soft) 75%);
+  background-size: 200% 100%;
+  animation: figmaPreviewPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes figmaPreviewPulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.figma-save-preview-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.figma-save-preview-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.figma-save-preview-platform {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--theme-soft);
+  color: var(--theme-accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.figma-save-preview-domain {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figma-save-preview-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.figma-save-preview-hint,
+.figma-save-preview-loading-text {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
 .figma-select-control {
   height: 48px;
   border: 1px solid var(--border-card);

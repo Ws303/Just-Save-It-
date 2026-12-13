@@ -18,6 +18,8 @@ import {
   stepYearMonth,
   canEditItemContent,
   canDeleteItem,
+  savePendingShareDraft,
+  loadPendingShareDraft,
 } from "./state/store.js";
 import { apiClient } from "./services/apiClient.js";
 import {
@@ -456,6 +458,8 @@ function openSaveSheet(prefill = {}) {
       media_items: prefill.media_items || [],
       embed_url: prefill.embed_url || null,
       embed_type: prefill.embed_type || "none",
+      preview_status: prefill.preview_status || "ok",
+      previewLoading: Boolean(prefill.previewLoading),
       folderId,
       pinned: Boolean(prefill.pinned),
       showAdvanced: false,
@@ -716,6 +720,8 @@ appEl.addEventListener("input", (e) => {
       ui.activeSheet.draft.media_items = [];
       ui.activeSheet.draft.embed_url = null;
       ui.activeSheet.draft.embed_type = "none";
+      ui.activeSheet.draft.preview_status = "ok";
+      ui.activeSheet.draft.previewLoading = false;
       ui.activeSheet.draft.existingCount = 0;
       ui.activeSheet.draft.existingItems = [];
     }
@@ -1528,6 +1534,9 @@ appEl.addEventListener("click", async (e) => {
           return;
         }
         if (!store.state.data.user?.isAuthenticated) {
+          savePendingShareDraft(null);
+          _pendingShareDraft = null;
+          store.state.ui.pendingShareUrl = "";
           stopRealtimeSync();
           store.closeSheet();
           store.navigate("login", { allowGuestSwitch: true });
@@ -1681,6 +1690,8 @@ appEl.addEventListener("click", async (e) => {
       ui.activeSheet.draft.media_items = [];
       ui.activeSheet.draft.embed_url = null;
       ui.activeSheet.draft.embed_type = "none";
+      ui.activeSheet.draft.preview_status = "ok";
+      ui.activeSheet.draft.previewLoading = true;
       ui.activeSheet.draft.existingCount = 0;
       ui.activeSheet.draft.existingItems = [];
       ui.activeSheet.draft.url = trimmedClip;
@@ -1688,26 +1699,37 @@ appEl.addEventListener("click", async (e) => {
       ui.activeSheet.draft.platform = pastedPlatform.platform;
       ui.activeSheet.draft.domain = pastedPlatform.domain;
       store.emit();
-      const pv = await apiClient.previewUrl(trimmedClip);
-      if (
-        reqSeq === _savePreviewReqSeq &&
-        pv.ok &&
-        pv.data &&
-        ui.activeSheet?.type === "saveLink" &&
-        String(ui.activeSheet.draft.url || "").trim() === reqUrl
-      ) {
-        ui.activeSheet.draft.title = pv.data.title || ui.activeSheet.draft.title;
-        ui.activeSheet.draft.description = pv.data.description || "";
-        ui.activeSheet.draft.platform = pv.data.platform || ui.activeSheet.draft.platform;
-        ui.activeSheet.draft.domain = pv.data.domain || ui.activeSheet.draft.domain;
-        ui.activeSheet.draft.coverUrl = pv.data.image_url || pv.data.media_items?.[0] || ui.activeSheet.draft.coverUrl;
-        ui.activeSheet.draft.media_items = Array.isArray(pv.data.media_items) ? pv.data.media_items : [];
-        ui.activeSheet.draft.embed_url = pv.data.embed_url || null;
-        ui.activeSheet.draft.embed_type = pv.data.embed_type || "none";
-        ui.activeSheet.draft.existingCount = Number(pv.data.existing_count || 0);
-        ui.activeSheet.draft.existingItems = Array.isArray(pv.data.existing_items) ? pv.data.existing_items : [];
+      try {
+        const pv = await apiClient.previewUrl(trimmedClip);
+        if (
+          reqSeq === _savePreviewReqSeq &&
+          pv.ok &&
+          pv.data &&
+          ui.activeSheet?.type === "saveLink" &&
+          String(ui.activeSheet.draft.url || "").trim() === reqUrl
+        ) {
+          ui.activeSheet.draft.title = pv.data.title || ui.activeSheet.draft.title;
+          ui.activeSheet.draft.description = pv.data.description || "";
+          ui.activeSheet.draft.platform = pv.data.platform || ui.activeSheet.draft.platform;
+          ui.activeSheet.draft.domain = pv.data.domain || ui.activeSheet.draft.domain;
+          ui.activeSheet.draft.coverUrl = pv.data.image_url || pv.data.media_items?.[0] || ui.activeSheet.draft.coverUrl;
+          ui.activeSheet.draft.media_items = Array.isArray(pv.data.media_items) ? pv.data.media_items : [];
+          ui.activeSheet.draft.embed_url = pv.data.embed_url || null;
+          ui.activeSheet.draft.embed_type = pv.data.embed_type || "none";
+          ui.activeSheet.draft.preview_status = pv.data.preview_status || "ok";
+          ui.activeSheet.draft.existingCount = Number(pv.data.existing_count || 0);
+          ui.activeSheet.draft.existingItems = Array.isArray(pv.data.existing_items) ? pv.data.existing_items : [];
+        }
+      } finally {
+        if (
+          reqSeq === _savePreviewReqSeq &&
+          ui.activeSheet?.type === "saveLink" &&
+          String(ui.activeSheet.draft.url || "").trim() === reqUrl
+        ) {
+          ui.activeSheet.draft.previewLoading = false;
+        }
+        store.emit();
       }
-      store.emit();
       return;
     }
     if (act === "open-folder-picker-sheet") {
@@ -2186,6 +2208,7 @@ appEl.addEventListener("click", async (e) => {
   }
   if (d.oauthGoogle) {
     if (ui.pendingInviteToken) savePendingInvite(ui.pendingInviteToken, ui.pendingInviteRole || "viewer");
+    if (_pendingShareDraft) savePendingShareDraft(_pendingShareDraft);
     const res = await apiClient.signInGoogle();
     if (!res.ok) {
       store.showToast(res.error || pickLang("ไม่รองรับ Google OAuth ในการตั้งค่านี้", "Google OAuth is not supported in this configuration"));
@@ -2642,30 +2665,47 @@ appEl.addEventListener("click", async (e) => {
   if (d.runUnfurl && ui.activeSheet?.type === "saveLink") {
     const reqSeq = ++_savePreviewReqSeq;
     const reqUrl = String(ui.activeSheet.draft.url || "").trim();
-    const res = await apiClient.previewUrl(reqUrl);
-    if (
-      reqSeq !== _savePreviewReqSeq ||
-      ui.activeSheet?.type !== "saveLink" ||
-      String(ui.activeSheet.draft.url || "").trim() !== reqUrl
-    ) {
-      return;
-    }
-    if (res.ok && res.data) {
-      ui.activeSheet.draft.title = res.data.title || ui.activeSheet.draft.title;
-      ui.activeSheet.draft.description = res.data.description || "";
-      ui.activeSheet.draft.platform = res.data.platform || ui.activeSheet.draft.platform;
-      ui.activeSheet.draft.domain = res.data.domain || ui.activeSheet.draft.domain;
-      ui.activeSheet.draft.media_items = Array.isArray(res.data.media_items) ? res.data.media_items : [];
-      ui.activeSheet.draft.coverUrl = res.data.image_url || res.data.media_items?.[0] || ui.activeSheet.draft.coverUrl;
-      ui.activeSheet.draft.embed_url = res.data.embed_url || null;
-      ui.activeSheet.draft.embed_type = res.data.embed_type || "none";
-      ui.activeSheet.draft.existingCount = Number(res.data.existing_count || 0);
-      ui.activeSheet.draft.existingItems = Array.isArray(res.data.existing_items) ? res.data.existing_items : [];
-      if (res.data.suggested_tags?.length) ui.activeSheet.draft.tags = [...res.data.suggested_tags];
-      store.emit();
-      store.showToast(pickLang("ดึงข้อมูลตัวอย่างลิงก์แล้ว", "Link preview fetched"));
-    } else {
-      store.showToast(res.error || pickLang("ไม่สามารถดึงข้อมูลจาก /api/preview ได้", "Unable to fetch preview from /api/preview"));
+    ui.activeSheet.draft.previewLoading = true;
+    ui.activeSheet.draft.preview_status = "ok";
+    store.emit();
+    try {
+      const res = await apiClient.previewUrl(reqUrl);
+      if (
+        reqSeq !== _savePreviewReqSeq ||
+        ui.activeSheet?.type !== "saveLink" ||
+        String(ui.activeSheet.draft.url || "").trim() !== reqUrl
+      ) {
+        return;
+      }
+      ui.activeSheet.draft.previewLoading = false;
+      if (res.ok && res.data) {
+        ui.activeSheet.draft.title = res.data.title || ui.activeSheet.draft.title;
+        ui.activeSheet.draft.description = res.data.description || "";
+        ui.activeSheet.draft.platform = res.data.platform || ui.activeSheet.draft.platform;
+        ui.activeSheet.draft.domain = res.data.domain || ui.activeSheet.draft.domain;
+        ui.activeSheet.draft.media_items = Array.isArray(res.data.media_items) ? res.data.media_items : [];
+        ui.activeSheet.draft.coverUrl = res.data.image_url || res.data.media_items?.[0] || ui.activeSheet.draft.coverUrl;
+        ui.activeSheet.draft.embed_url = res.data.embed_url || null;
+        ui.activeSheet.draft.embed_type = res.data.embed_type || "none";
+        ui.activeSheet.draft.preview_status = res.data.preview_status || "ok";
+        ui.activeSheet.draft.existingCount = Number(res.data.existing_count || 0);
+        ui.activeSheet.draft.existingItems = Array.isArray(res.data.existing_items) ? res.data.existing_items : [];
+        if (res.data.suggested_tags?.length) ui.activeSheet.draft.tags = [...res.data.suggested_tags];
+        store.emit();
+        store.showToast(pickLang("ดึงข้อมูลตัวอย่างลิงก์แล้ว", "Link preview fetched"));
+      } else {
+        store.emit();
+        store.showToast(res.error || pickLang("ไม่สามารถดึงข้อมูลจาก /api/preview ได้", "Unable to fetch preview from /api/preview"));
+      }
+    } catch {
+      if (
+        reqSeq === _savePreviewReqSeq &&
+        ui.activeSheet?.type === "saveLink" &&
+        String(ui.activeSheet.draft.url || "").trim() === reqUrl
+      ) {
+        ui.activeSheet.draft.previewLoading = false;
+        store.emit();
+      }
     }
     return;
   }
@@ -3246,6 +3286,9 @@ appEl.addEventListener("click", async (e) => {
     return;
   }
   if (d.confirmLogout) {
+    savePendingShareDraft(null);
+    _pendingShareDraft = null;
+    ui.pendingShareUrl = "";
     await apiClient.signOut();
     return;
   }
@@ -3441,6 +3484,9 @@ appEl.addEventListener("click", async (e) => {
       const res = await apiClient.createMcpToken("Claude Desktop Test");
       store.showToast(res.ok ? `MCP Token: ${res.data.token_prefix}` : `${res.error}`);
     } else if (act === "logout") {
+      savePendingShareDraft(null);
+      _pendingShareDraft = null;
+      ui.pendingShareUrl = "";
       await apiClient.signOut();
       store.showToast("ออกจากระบบและล็อก Protected Routes แล้ว");
     }
@@ -3710,7 +3756,7 @@ function extractFirstHttpUrl(rawText = "") {
 
 function parseInitialRouteParams() {
   if (typeof window === "undefined") {
-    return { inviteToken: null, role: "viewer", oauthCode: null, mcpOAuthId: null, openSection: null, itemId: null, shareTarget: false, sharedUrl: "", sharedTitle: "" };
+    return { inviteToken: null, role: "viewer", oauthCode: null, hasOAuthHash: false, mcpOAuthId: null, openSection: null, itemId: null, shareTarget: false, sharedUrl: "", sharedTitle: "" };
   }
   const url = new URL(window.location.href);
   const pathMatch = url.pathname.match(/^\/invite\/([^/?#]+)/i);
@@ -3746,6 +3792,7 @@ function parseInitialRouteParams() {
     inviteToken: inviteToken ? String(inviteToken).trim() : null,
     role: role || "viewer",
     oauthCode,
+    hasOAuthHash: Boolean(hasOAuthHash),
     mcpOAuthId: mcpOAuthId ? String(mcpOAuthId).trim() : null,
     openSection: openSection ? String(openSection).trim() : null,
     itemId: itemId ? String(itemId).trim() : null,
@@ -3758,10 +3805,15 @@ function parseInitialRouteParams() {
 const bootParams = parseInitialRouteParams();
 let _pendingOpenItemId = bootParams.itemId || null;
 let _pendingOpenSection = bootParams.openSection || null;
-let _pendingShareDraft =
-  bootParams.shareTarget && (bootParams.sharedUrl || bootParams.sharedTitle)
-    ? { url: bootParams.sharedUrl || "", title: bootParams.sharedTitle || "" }
-    : null;
+let _pendingShareDraft = null;
+if (bootParams.shareTarget && (bootParams.sharedUrl || bootParams.sharedTitle)) {
+  _pendingShareDraft = { url: bootParams.sharedUrl || "", title: bootParams.sharedTitle || "" };
+  savePendingShareDraft(_pendingShareDraft);
+  cleanHandledQueryParams(["share_target", "url", "text", "title"]);
+} else if (bootParams.oauthCode || bootParams.hasOAuthHash) {
+  _pendingShareDraft = loadPendingShareDraft();
+}
+store.state.ui.pendingShareUrl = _pendingShareDraft ? (_pendingShareDraft.url || _pendingShareDraft.title || "") : "";
 
 function cleanHandledQueryParams(keys = []) {
   if (typeof window === "undefined" || !window.history?.replaceState) return;
@@ -3790,11 +3842,17 @@ function applyPendingDeepLinks() {
       navigateToLinkDetail(targetId);
     }
   }
+  if (!_pendingShareDraft) {
+    const restored = loadPendingShareDraft();
+    if (restored) _pendingShareDraft = restored;
+  }
   if (_pendingShareDraft) {
     const draft = _pendingShareDraft;
     _pendingShareDraft = null;
+    savePendingShareDraft(null);
+    store.state.ui.pendingShareUrl = "";
     cleanHandledQueryParams(["share_target", "url", "text", "title"]);
-    openSaveSheet(draft);
+    openSaveSheet({ ...draft, previewLoading: Boolean(draft.url) });
     if (draft.url) {
       const reqSeq = ++_savePreviewReqSeq;
       const reqUrl = String(draft.url || "").trim();
@@ -3809,16 +3867,28 @@ function applyPendingDeepLinks() {
           store.state.ui.activeSheet.draft.title = pv.data.title || store.state.ui.activeSheet.draft.title;
           store.state.ui.activeSheet.draft.description = pv.data.description || store.state.ui.activeSheet.draft.description || "";
           store.state.ui.activeSheet.draft.platform = pv.data.platform || store.state.ui.activeSheet.draft.platform;
-          store.state.ui.activeSheet.draft.coverUrl = pv.data.image_url || store.state.ui.activeSheet.draft.coverUrl;
+          store.state.ui.activeSheet.draft.domain = pv.data.domain || store.state.ui.activeSheet.draft.domain;
+          store.state.ui.activeSheet.draft.coverUrl = pv.data.image_url || pv.data.media_items?.[0] || store.state.ui.activeSheet.draft.coverUrl;
           store.state.ui.activeSheet.draft.media_items = pv.data.media_items || [];
           store.state.ui.activeSheet.draft.embed_url = pv.data.embed_url || store.state.ui.activeSheet.draft.embed_url || null;
           store.state.ui.activeSheet.draft.embed_type = pv.data.embed_type || store.state.ui.activeSheet.draft.embed_type || "none";
           store.state.ui.activeSheet.draft.preview_status = pv.data.preview_status || "ok";
           store.state.ui.activeSheet.draft.existingCount = Number(pv.data.existing_count || 0);
           store.state.ui.activeSheet.draft.existingItems = Array.isArray(pv.data.existing_items) ? pv.data.existing_items : [];
+          store.state.ui.activeSheet.draft.previewLoading = false;
           store.emit();
         }
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => {
+        if (
+          reqSeq === _savePreviewReqSeq &&
+          store.state.ui.activeSheet?.type === "saveLink" &&
+          String(store.state.ui.activeSheet.draft.url || "").trim() === reqUrl &&
+          store.state.ui.activeSheet.draft.previewLoading
+        ) {
+          store.state.ui.activeSheet.draft.previewLoading = false;
+          store.emit();
+        }
+      });
     }
   }
 }
